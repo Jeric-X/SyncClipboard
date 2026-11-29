@@ -48,10 +48,9 @@ internal class TrayIconImpl : TrayIconBase<BitmapImage>
         {
             _trayIcon.ToolTipText = text;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // A failed tooltip refresh must not interrupt clipboard synchronization.
-            return;
+            App.Current.Logger?.Write(nameof(TrayIconImpl), $"Skipped tray tooltip update. {ex}");
         }
     }
 
