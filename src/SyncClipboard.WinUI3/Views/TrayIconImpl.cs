@@ -41,7 +41,19 @@ internal class TrayIconImpl : TrayIconBase<BitmapImage>
     protected override void StartAnimationTimer() => _animationTimer.Start();
     protected override void StopAnimationTimer() => _animationTimer.Stop();
     protected override void SetIcon(BitmapImage icon) => _trayIcon.IconSource = icon;
-    protected override void SetToolTip(string text) => _trayIcon.ToolTipText = text;
+
+    protected override void SetToolTip(string text)
+    {
+        try
+        {
+            _trayIcon.ToolTipText = text;
+        }
+        catch (Exception)
+        {
+            // A failed tooltip refresh must not interrupt clipboard synchronization.
+            return;
+        }
+    }
 
     protected override BitmapImage[] UploadIcons()
     {
