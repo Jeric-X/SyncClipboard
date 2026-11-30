@@ -137,7 +137,8 @@ public class ServerConnectionWarningTests
                 .BuildServiceProvider();
             fixture._factory = new RemoteClipboardServerFactory(fixture._services);
             fixture.ViewModel = new AccountConfigEditViewModel(
-                fixture._services.GetRequiredService<AccountManager>(), fixture._factory, config, null!);
+                fixture._services.GetRequiredService<AccountManager>(), fixture._factory, config, null!,
+                fixture._services.GetRequiredService<ILogger>());
             fixture.ViewModel.LoadProperties(new AccountConfig { AccountType = OfficialConfig.ConfigTypeName });
             fixture.ViewModel.Properties.Single(p => p.PropertyName == nameof(OfficialConfig.RemoteURL)).Value = fixture._app.Urls.Single();
             return fixture;

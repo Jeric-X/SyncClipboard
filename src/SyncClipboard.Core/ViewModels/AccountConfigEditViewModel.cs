@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using SyncClipboard.Core.Attributes;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
+using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.RemoteServer;
 using SyncClipboard.Core.RemoteServer.Adapter;
@@ -15,7 +16,8 @@ public partial class AccountConfigEditViewModel(
     AccountManager accountManager,
     RemoteClipboardServerFactory serverFactory,
     ConfigManager configManager,
-    MainViewModel mainViewModel) : ObservableObject
+    MainViewModel mainViewModel,
+    ILogger logger) : ObservableObject
 {
     private readonly AccountManager _accountManager = accountManager;
     private readonly RemoteClipboardServerFactory _serverFactory = serverFactory;
@@ -361,6 +363,7 @@ public partial class AccountConfigEditViewModel(
         }
         catch (Exception ex)
         {
+            logger.Write(nameof(TestConnection), ex.ToString());
             TestResult = false;
             ErrorMessage = ex is InvalidOperationException
                 ? ex.Message
