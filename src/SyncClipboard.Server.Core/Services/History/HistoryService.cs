@@ -56,7 +56,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             dto.Tags = HistoryTags.Normalize(dto.Tags);
         dto.Title = HistoryTitles.Normalize(dto.Title);
 
-        var updated = ApplyMetadataUpdate(existing, dto);
+        var updated = await ApplyMetadataUpdateAsync(existing, dto, token);
         if (updated is null)
             return (null, null);
 
@@ -71,7 +71,8 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         return (updated, HistoryRecordDto.FromEntity(existing));
     }
 
-    private static bool? ApplyMetadataUpdate(HistoryRecordEntity existing, HistoryRecordUpdateDto dto)
+    private async Task<bool?> ApplyMetadataUpdateAsync(
+        HistoryRecordEntity existing, HistoryRecordUpdateDto dto, CancellationToken token)
     {
         dto.Version ??= existing.Version + 1;
         dto.LastModified ??= DateTimeOffset.UtcNow;
@@ -79,7 +80,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             new DateTimeOffset(existing.LastModified), dto.LastModified.Value))
             return false;
 
-        if (dto.IsDelete is false && existing.IsDeleted && !string.IsNullOrEmpty(existing.TransferDataFile))
+        if (existing.IsDeleted && dto.IsDelete is false && !await existing.ToProfile(_persistentDir).IsDataComplete(false, token))
             return null;
 
         existing.LastModified = ResolveModificationTime(existing, dto.IsDelete, dto.LastModified.Value.UtcDateTime);
