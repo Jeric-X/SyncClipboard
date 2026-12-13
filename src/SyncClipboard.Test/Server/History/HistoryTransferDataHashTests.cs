@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -8,9 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Data.Sqlite;
-using SyncClipboard.Core.Exceptions;
-using SyncClipboard.Core.Models;
-using SyncClipboard.Core.RemoteServer.Adapter.OfficialServer;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Hubs;
@@ -22,7 +18,7 @@ using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Shared.Utilities;
 
-namespace SyncClipboard.Test;
+namespace SyncClipboard.Test.Server.History;
 
 [TestClass]
 public class HistoryTransferDataHashTests
@@ -346,48 +342,6 @@ public class HistoryTransferDataHashTests
     }
 
     [TestMethod]
-    public void RemoteHistoryMetadata_DoesNotCreateLocalTransferDataHashBinding()
-    {
-        var record = CreateGroupDto(new string('E', 64)).ToHistoryRecord();
-
-        Assert.IsNull(record.TransferDataFile);
-        Assert.IsNull(record.TransferDataHash);
-        Assert.IsFalse(record.IsLocalFileReady);
-    }
-
-    [TestMethod]
-    public async Task SaveHistoryDataResponse_MatchingHeaderPublishesFileAndReturnsHash()
-    {
-        var token = TestContext.CancellationTokenSource.Token;
-        await using var fixture = await TestFixture.CreateAsync(token);
-        var bytes = Encoding.UTF8.GetBytes("downloaded history data");
-        var transferDataHash = await Utility.CalculateSHA256(bytes, token);
-        using var response = CreateTransferDataResponse(bytes, transferDataHash);
-        var localPath = Path.Combine(fixture.RootDirectory, "download", "data.bin");
-
-        var actualHash = await OfficialAdapter.SaveHistoryDataResponseAsync(response, localPath, progress: null, token);
-
-        Assert.AreEqual(transferDataHash, actualHash);
-        CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(localPath, token));
-    }
-
-    [TestMethod]
-    public async Task SaveHistoryDataResponse_MismatchedHeaderDoesNotReplaceExistingFile()
-    {
-        var token = TestContext.CancellationTokenSource.Token;
-        await using var fixture = await TestFixture.CreateAsync(token);
-        var localPath = Path.Combine(fixture.RootDirectory, "data.bin");
-        await File.WriteAllTextAsync(localPath, "existing", token);
-        using var response = CreateTransferDataResponse(Encoding.UTF8.GetBytes("rejected"), new string('A', 64));
-
-        await Assert.ThrowsExactlyAsync<RemoteHistoryDataRejectedException>(
-            () => OfficialAdapter.SaveHistoryDataResponseAsync(response, localPath, progress: null, token));
-
-        Assert.AreEqual("existing", await File.ReadAllTextAsync(localPath, token));
-        Assert.AreEqual(0, Directory.GetFiles(fixture.RootDirectory, "*.download").Length);
-    }
-
-    [TestMethod]
     public async Task PutSyncProfile_InvalidInlineTextDoesNotPersistOrPublish()
     {
         var token = TestContext.CancellationTokenSource.Token;
@@ -556,16 +510,6 @@ public class HistoryTransferDataHashTests
         };
     }
 
-    private static HttpResponseMessage CreateTransferDataResponse(byte[] bytes, string transferDataHash)
-    {
-        var response = new HttpResponseMessage
-        {
-            Content = new ByteArrayContent(bytes),
-        };
-        response.Headers.Add(HistoryTransferDataHeaders.TransferDataHash, transferDataHash);
-        return response;
-    }
-
     private static async Task CreateArchiveAsync(
         string archivePath, string entryName, string content, CancellationToken token)
     {
@@ -580,7 +524,7 @@ public class HistoryTransferDataHashTests
     [DataRow(true, true)]
     [DataRow(false, false)]
     [DataRow(true, false)]
-    public async Task UpdateDeletedRecord_RespectsConflictAndRequiresAttachmentUpload(bool attachment, bool localWins)
+    public async Task UpdateDeletedRecord_RespectsConflictAndRejectsMissingAttachment(bool attachment, bool localWins)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await TestFixture.CreateAsync(token);
@@ -589,7 +533,8 @@ public class HistoryTransferDataHashTests
         {
             UserId = "user",
             Type = attachment ? ProfileType.File : ProfileType.Text,
-            Hash = new string('A', 64),
+            Text = "example",
+            Hash = await Utility.CalculateSHA256("example", token),
             IsDeleted = true,
             TransferDataFile = attachment ? "removed.txt" : string.Empty,
             Version = 7,
@@ -615,6 +560,50 @@ public class HistoryTransferDataHashTests
             Assert.IsTrue(server.IsDeleted);
             Assert.AreEqual(7, server.Version);
         }
+    }
+
+    [TestMethod]
+    [DataRow(false, "intact", true)]
+    [DataRow(false, "missing", false)]
+    [DataRow(true, "intact", true)]
+    [DataRow(true, "missing", false)]
+    [DataRow(true, "corrupt", false)]
+    public async Task Patch_SameVersionRestoresOnlyCompleteLongText(bool pathsOnly, string attachment, bool canRestore)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        var text = new string('x', 15000);
+        var entity = await new TextProfile(text).ToHistoryEntity(
+            fixture.PersistentDirectory, HistoryService.HARD_CODED_USER_ID, token);
+        var path = Profile.GetFullPath(fixture.PersistentDirectory, entity.Type, entity.Hash, entity.FilePaths.Single());
+        if (pathsOnly)
+            entity.TransferDataFile = string.Empty;
+        if (attachment == "missing")
+            File.Delete(path);
+        else if (attachment == "corrupt")
+            await File.WriteAllTextAsync(path, "truncated", token);
+
+        entity.IsDeleted = true;
+        entity.Version = 11;
+        fixture.DbContext.HistoryRecords.Add(entity);
+        await fixture.DbContext.SaveChangesAsync(token);
+        var controller = new HistoryController(fixture.Service);
+        var result = await controller.Update(entity.Type, entity.Hash, new HistoryRecordUpdateDto
+        {
+            IsDelete = false,
+            Starred = true,
+            Version = 11,
+            LastModified = entity.LastModified
+        }, token);
+
+        if (canRestore)
+            Assert.IsInstanceOfType<OkObjectResult>(result);
+        else
+            Assert.IsInstanceOfType<NotFoundResult>(result);
+        await fixture.DbContext.Entry(entity).ReloadAsync(token);
+        Assert.AreEqual(!canRestore, entity.IsDeleted);
+        Assert.AreEqual(canRestore, entity.Stared);
+        Assert.AreEqual(11, entity.Version);
     }
 
     private sealed class TestFixture : IAsyncDisposable
