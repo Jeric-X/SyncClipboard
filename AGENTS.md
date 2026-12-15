@@ -2,6 +2,10 @@
 
 This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
 
+## Code Review Rules
+
+When reviewing pull requests on GitHub, write each review summary and inline comment in Simplified Chinese first, followed by an equivalent English version in the same comment. Include code snippets and suggested patches only once.
+
 ## Project Overview
 
 SyncClipboard is a cross-platform clipboard synchronization tool (Windows/macOS/Linux) with clipboard history management. It supports a standalone ASP.NET Core server, client-built-in server, WebDAV, or S3-compatible storage as the sync backend. Desktop clients use either Avalonia (cross-platform) or WinUI3 (Windows-native) for UI.
