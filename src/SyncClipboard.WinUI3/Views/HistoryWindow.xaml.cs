@@ -192,6 +192,9 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         this.ResizeDip(_viewModel.Width, _viewModel.Height);
 
         InitializeComponent();
+        // 首次激活窗口时 x:Bind 才会初始化，避免隐藏期间加载动画一直运行。
+        _LoadingProgressRing.IsActive = false;
+
         _PreviewPanel.TitleEditRequested += async record => await EditTitleAsync(record);
         _TagFilterItems.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(TagFilterScroll_PointerWheelChanged), true);
         _TagFilterScroll.ViewChanged += (_, e) =>

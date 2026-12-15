@@ -195,7 +195,8 @@
                         ToolTipService.ToolTip="{x:Bind i18n:Strings.Refresh}">
                     <Grid>
                         <FontIcon Glyph="&#xE72C;" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(_viewModel.IsLoading), Mode=OneWay}" />
-                        <ProgressRing Width="16"
+                        <ProgressRing x:Name="_LoadingProgressRing"
+                                      Width="16"
                                       Height="16"
                                       IsActive="{x:Bind _viewModel.IsLoading, Mode=OneWay}"
                                       Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.IsLoading), Mode=OneWay}" />
