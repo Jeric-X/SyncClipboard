@@ -3,8 +3,10 @@ using Moq;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Shared.Profiles;
 using SyncClipboard.WinUI3.ClipboardWinUI;
 using System.Runtime.InteropServices;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace SyncClipboard.Test.WinUI3.Clipboard;
 
@@ -12,6 +14,65 @@ namespace SyncClipboard.Test.WinUI3.Clipboard;
 public class ClipboardFactoryReadTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task DownloadSnapshot_AcceptsEmptyClipboardWithoutWaitingForAnotherCopy()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinRT clipboard formats require Windows.");
+
+        using var services = CreateServices();
+        var factory = new ClipboardFactory(services, DelayedText());
+        var token = TestContext.CancellationTokenSource.Token;
+
+        var snapshot = await factory.CreateProfileFromLocal(token, waitForFormats: false);
+        var next = await factory.CreateProfileFromLocal(token, waitForFormats: false);
+
+        Assert.IsInstanceOfType<TextProfile>(snapshot);
+        Assert.AreEqual(string.Empty, snapshot.DisplayText);
+        Assert.AreEqual("next copy", next.DisplayText);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CopyRead_WaitsForDelayedText(bool fromNotification)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinRT clipboard formats require Windows.");
+
+        using var services = CreateServices();
+        var factory = new ClipboardFactory(services, DelayedText());
+        var token = TestContext.CancellationTokenSource.Token;
+
+        var meta = fromNotification
+            ? await factory.GetMetaInfomation(new ClipboardChangeTokenSource().NotifyChange(), token)
+            : await factory.GetMetaInfomation(token);
+
+        Assert.AreEqual("next copy", meta?.Text);
+    }
+
+    private static Func<DataPackageView> DelayedText()
+    {
+        var empty = new DataPackage().GetView();
+        var text = new DataPackage();
+        text.SetText("next copy");
+        var views = new Queue<DataPackageView>([empty, text.GetView()]);
+        return views.Dequeue;
+    }
+
+    private static ServiceProvider CreateServices()
+    {
+        var dispatcher = new Mock<IThreadDispatcher>();
+        dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task<ClipboardMetaInfomation?>>>()))
+            .Returns<Func<Task<ClipboardMetaInfomation?>>>(action => action());
+        return new ServiceCollection()
+            .AddSingleton(Mock.Of<ILogger>())
+            .AddSingleton(dispatcher.Object)
+            .BuildServiceProvider();
+    }
 
     [TestMethod]
     public async Task RpcFailureWithNewNotification_SkipsOldRead()

@@ -113,7 +113,7 @@ public class ClipboardChangingListenerBaseTest
         public Task<Profile> CreateProfileFromMeta(ClipboardMetaInfomation metaInfomation, bool contentControl, CancellationToken ctk)
             => CreateProfileFromMeta(metaInfomation, ctk);
 
-        public Task<Profile> CreateProfileFromLocal(CancellationToken ctk)
+        public Task<Profile> CreateProfileFromLocal(CancellationToken ctk, bool waitForFormats = true)
             => CreateProfileFromMeta(new ClipboardMetaInfomation { Text = "test" }, ctk);
 
         public void SetClipboardOwner(ClipboardMetaInfomation meta) { }

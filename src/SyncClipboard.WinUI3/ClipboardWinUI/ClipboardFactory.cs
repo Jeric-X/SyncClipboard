@@ -25,6 +25,7 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
     protected override IServiceProvider ServiceProvider { get; set; }
 
     private readonly IThreadDispatcher _dispatcher;
+    private readonly Func<DataPackageView> _getContent;
     private const string LOG_TAG = nameof(ClipboardFactory);
 
     internal delegate Task FormatHandler(DataPackageView ClipboardData, ClipboardMetaInfomation meta, CancellationToken ctk);
@@ -166,27 +167,39 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
     private static async Task HanleText(DataPackageView ClipboardData, ClipboardMetaInfomation meta, CancellationToken ctk)
         => meta.Text = await ClipboardData.GetTextAsync().AsTask().WaitAsync(ctk);
 
-    public ClipboardFactory(IServiceProvider serviceProvider)
+    public ClipboardFactory(IServiceProvider serviceProvider) : this(serviceProvider, Clipboard.GetContent)
     {
+    }
+
+    internal ClipboardFactory(IServiceProvider serviceProvider, Func<DataPackageView> getContent)
+    {
+        _getContent = getContent;
         ServiceProvider = serviceProvider;
         Logger = ServiceProvider.GetRequiredService<ILogger>();
         _dispatcher = ServiceProvider.GetRequiredService<IThreadDispatcher>();
     }
 
-    public override async Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk)
-        => (await GetMetaInfomation(default, ctk))!;
+    public override Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk)
+        => GetMetaInfomation(ctk, waitForFormats: true);
 
-    public override async Task<ClipboardMetaInfomation?> GetMetaInfomation(ClipboardChangeToken changeToken, CancellationToken ctk)
+    protected override async Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk, bool waitForFormats)
+        => (await ReadClipboardAsync(default, waitForFormats, ctk))!;
+
+    public override Task<ClipboardMetaInfomation?> GetMetaInfomation(ClipboardChangeToken changeToken, CancellationToken ctk)
+        => ReadClipboardAsync(changeToken, waitForFormats: true, ctk);
+
+    private async Task<ClipboardMetaInfomation?> ReadClipboardAsync(
+        ClipboardChangeToken changeToken, bool waitForFormats, CancellationToken ctk)
     {
         using var nativeClipboardAccessGuard = await NativeClipboardAccess.AcquireAsync(ctk);
-        return await _dispatcher.RunOnMainThreadAsync(() => GetMetaInfomationCurrentThread(changeToken, ctk));
+        return await _dispatcher.RunOnMainThreadAsync(() => GetMetaInfomationCurrentThread(changeToken, waitForFormats, ctk));
     }
 
     private async Task<ClipboardMetaInfomation?> GetMetaInfomationCurrentThread(
-        ClipboardChangeToken changeToken, CancellationToken ctk)
+        ClipboardChangeToken changeToken, bool waitForFormats, CancellationToken ctk)
     {
         ClipboardMetaInfomation meta = new();
-        DataPackageView ClipboardData = Clipboard.GetContent();
+        DataPackageView ClipboardData = _getContent();
         if (ClipboardData is null)
         {
             return meta;
@@ -196,10 +209,10 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
         var formats = ClipboardData.AvailableFormats.ToHashSet(StringComparer.Ordinal);
         var formatWaitStart = Stopwatch.GetTimestamp();
         int formatRetryCount = 0;
-        while (formats.Count == 0 && Stopwatch.GetElapsedTime(formatWaitStart) < TimeSpan.FromSeconds(2))
+        while (waitForFormats && formats.Count == 0 && Stopwatch.GetElapsedTime(formatWaitStart) < TimeSpan.FromSeconds(2))
         {
             await Task.Delay(20, ctk);
-            ClipboardData = Clipboard.GetContent();
+            ClipboardData = _getContent();
             formats = ClipboardData.AvailableFormats.ToHashSet(StringComparer.Ordinal);
             formatRetryCount++;
         }

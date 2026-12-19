@@ -396,7 +396,7 @@ public class DownloadService : Service
         try
         {
             var applied = true;
-            var currentLocalProfile = await _clipboardFactory.CreateProfileFromLocal(token);
+            var currentLocalProfile = await _clipboardFactory.CreateProfileFromLocal(token, waitForFormats: false);
             if (await Profile.Same(currentLocalProfile, profile, token))
             {
                 await _logger.WriteAsync(LOG_TAG, "Local clipboard is already same as remote profile, skipping download");
@@ -540,7 +540,7 @@ public class DownloadService : Service
         {
             return false;
         }
-        var profile = await _clipboardFactory.CreateProfileFromLocal(token);
+        var profile = await _clipboardFactory.CreateProfileFromLocal(token, waitForFormats: false);
         return !await Profile.Same(profile, _localProfileCache, token);
     }
 
@@ -573,7 +573,7 @@ public class DownloadService : Service
                     _isQuickDownload = true;
                     try
                     {
-                        _localProfileCache = await _clipboardFactory.CreateProfileFromLocal(token);
+                        _localProfileCache = await _clipboardFactory.CreateProfileFromLocal(token, waitForFormats: false);
                         var remoteProfile = await remoteServer.GetProfileAsync(token);
                         var applied = await HandleRemoteProfileChange(remoteProfile, token);
                         token.ThrowIfCancellationRequested();

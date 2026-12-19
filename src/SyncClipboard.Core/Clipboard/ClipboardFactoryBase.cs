@@ -26,6 +26,9 @@ public abstract class ClipboardFactoryBase : IClipboardFactory
     }
 
     public abstract Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk);
+    protected virtual Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk, bool waitForFormats)
+        => GetMetaInfomation(ctk);
+
     public virtual async Task<ClipboardMetaInfomation?> GetMetaInfomation(ClipboardChangeToken changeToken, CancellationToken ctk)
         => await GetMetaInfomation(ctk);
 
@@ -108,9 +111,9 @@ public abstract class ClipboardFactoryBase : IClipboardFactory
         return imageProfile;
     }
 
-    public async Task<Profile> CreateProfileFromLocal(CancellationToken ctk)
+    public async Task<Profile> CreateProfileFromLocal(CancellationToken ctk, bool waitForFormats = true)
     {
-        var meta = await GetMetaInfomation(ctk);
+        var meta = await GetMetaInfomation(ctk, waitForFormats);
         return await CreateProfileFromMeta(meta, ctk);
     }
 }

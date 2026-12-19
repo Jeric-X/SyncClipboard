@@ -293,7 +293,7 @@ public class DownloadServiceQuickDownloadTests
             config.SetConfig(new HistoryConfig { EnableHistory = false });
 
             var clipboard = new Mock<IClipboardFactory>();
-            clipboard.Setup(factory => factory.CreateProfileFromLocal(It.IsAny<CancellationToken>()))
+            clipboard.Setup(factory => factory.CreateProfileFromLocal(It.IsAny<CancellationToken>(), false))
                 .Returns(() => Task.FromResult<Profile>(new TextProfile(LocalText)));
             var setter = new Mock<IClipboardSetter<TextProfile>>();
             setter.Setup(s => s.SetLocalClipboard(It.IsAny<ClipboardMetaInfomation>(), It.IsAny<CancellationToken>()))
