@@ -441,6 +441,9 @@
   <data name="FailedToSet" xml:space="preserve">
     <value>Failed to set</value>
   </data>
+  <data name="TrayIconCreationFailed" xml:space="preserve">
+    <value>SyncClipboard is running, but the tray icon couldn't be created. Launch SyncClipboard again to open the main window.</value>
+  </data>
   <data name="TrayIconContextMenuMinWidth" xml:space="preserve">
     <value>200</value>
   </data>

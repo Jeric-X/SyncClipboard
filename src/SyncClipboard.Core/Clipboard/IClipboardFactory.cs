@@ -11,6 +11,9 @@ public interface IClipboardFactory
 
     Task<Profile> CreateProfileFromMeta(ClipboardMetaInfomation metaInfomation, CancellationToken ctk);
     Task<Profile> CreateProfileFromMeta(ClipboardMetaInfomation metaInfomation, bool contentControl, CancellationToken ctk);
-    Task<Profile> CreateProfileFromLocal(CancellationToken ctk);
+
+    /// <summary>Set waitForFormats to false when an empty clipboard is a valid snapshot.</summary>
+    Task<Profile> CreateProfileFromLocal(CancellationToken ctk, bool waitForFormats = true);
+
     void SetClipboardOwner(ClipboardMetaInfomation meta);
 }
