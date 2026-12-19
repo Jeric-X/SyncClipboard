@@ -41,12 +41,9 @@ public static class DesktopEntryHelper
         var fileName = $"{Env.LinuxPackageAppId}.desktop";
         var filePath = Path.Combine(folder, fileName);
 
-        if (Env.GetAppImageExecPath() is not null)
+        if (File.Exists(filePath))
         {
-            if (File.Exists(filePath))
-            {
-                File.Delete(filePath);
-            }
+            File.Delete(filePath);
         }
     }
 }

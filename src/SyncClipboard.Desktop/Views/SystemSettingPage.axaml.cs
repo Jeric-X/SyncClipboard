@@ -79,7 +79,10 @@ public partial class SystemSettingPage : UserControl
 
     private static void RemoveAppImageFromUserAppLauncher()
     {
-        DesktopEntryHelper.RemvoeLinuxDesktopEntry(Core.Commons.Env.LinuxUserDesktopEntryFolder);
+        if (Core.Commons.Env.GetAppImageExecPath() is not null)
+        {
+            DesktopEntryHelper.RemvoeLinuxDesktopEntry(Core.Commons.Env.LinuxUserDesktopEntryFolder);
+        }
     }
 
     private static void CopyAppDataFolderPath()
