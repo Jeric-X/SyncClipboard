@@ -441,6 +441,9 @@
   <data name="FailedToSet" xml:space="preserve">
     <value>设置失败</value>
   </data>
+  <data name="TrayIconCreationFailed" xml:space="preserve">
+    <value>托盘图标创建失败，SyncClipboard 仍在运行。再次启动 SyncClipboard 即可打开主窗口。</value>
+  </data>
   <data name="TrayIconContextMenuMinWidth" xml:space="preserve">
     <value>200</value>
   </data>

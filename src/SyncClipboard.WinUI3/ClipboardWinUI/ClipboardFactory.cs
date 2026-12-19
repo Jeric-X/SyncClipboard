@@ -180,9 +180,9 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
     }
 
     public override Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk)
-        => GetMetaInfomation(ctk, waitForFormats: true);
+        => GetMetaInfomation(waitForFormats: true, ctk);
 
-    protected override async Task<ClipboardMetaInfomation> GetMetaInfomation(CancellationToken ctk, bool waitForFormats)
+    protected override async Task<ClipboardMetaInfomation> GetMetaInfomation(bool waitForFormats, CancellationToken ctk)
         => (await ReadClipboardAsync(default, waitForFormats, ctk))!;
 
     public override Task<ClipboardMetaInfomation?> GetMetaInfomation(ClipboardChangeToken changeToken, CancellationToken ctk)

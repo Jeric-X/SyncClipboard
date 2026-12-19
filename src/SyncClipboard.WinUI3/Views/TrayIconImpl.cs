@@ -1,7 +1,9 @@
 ﻿using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
+using NativeNotification.Interface;
 using SyncClipboard.Core.AbstractClasses;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
@@ -41,14 +43,15 @@ internal sealed class TrayIconImpl : TrayIconBase<BitmapImage>, IDisposable
     }
 
     public override void Create() => DelegateExtention.SafeFireAndForget(
-        () => CreateWithRetryAsync(() => _trayIcon.ForceCreate(false), App.Current.MainWindow.Show,
-            App.Current.Logger, TimeSpan.FromSeconds(1), _lifetime.Token),
+        () => CreateWithRetryAsync(() => _trayIcon.ForceCreate(false), App.Current.AppCore.NotificationManager,
+            App.Current.Logger, Task.Delay, _lifetime.Token),
         nameof(TrayIconImpl));
 
     internal static async Task CreateWithRetryAsync(
-        Action create, Action showMainWindow, ILogger logger, TimeSpan retryInterval, CancellationToken token)
+        Action create, INotificationManager notifications, ILogger logger,
+        Func<TimeSpan, CancellationToken, Task> delay, CancellationToken token)
     {
-        const int maxRetries = 30;
+        const int maxRetries = 60;
         for (int retry = 0; !token.IsCancellationRequested; retry++)
         {
             try
@@ -61,7 +64,7 @@ internal sealed class TrayIconImpl : TrayIconBase<BitmapImage>, IDisposable
                 if (retry == maxRetries)
                 {
                     logger.Write(nameof(TrayIconImpl), $"Tray icon creation failed after {retry} retries. {ex}");
-                    showMainWindow.Invoke();
+                    notifications.ShowText(Core.Commons.Env.SoftName, Strings.TrayIconCreationFailed);
                     return;
                 }
                 if (retry == 0)
@@ -71,7 +74,7 @@ internal sealed class TrayIconImpl : TrayIconBase<BitmapImage>, IDisposable
             // Resume on the UI thread without blocking the rest of startup.
             try
             {
-                await Task.Delay(retryInterval, token);
+                await delay.Invoke(TimeSpan.FromSeconds(1), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
