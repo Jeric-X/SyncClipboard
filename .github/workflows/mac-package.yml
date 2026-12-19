@@ -17,6 +17,9 @@ jobs:
         cpu: [x64, arm64]
 
     runs-on: macos-26
+    env:
+      # SDK 10.0.405 ships a macOS arm64 libclrgc.dylib with a mismatched signing timestamp (dotnet/dotnet#11831).
+      MACOS_DOTNET_SDK: '10.0.404'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -29,15 +32,22 @@ jobs:
           export HOMEBREW_NO_AUTO_UPDATE=true
           brew install create-dmg tree
 
-      # Install the .NET workload
       - name: Install .NET
         uses: actions/setup-dotnet@v5
+        env:
+          # Keep global.json's latestFeature policy from selecting a newer preinstalled SDK.
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet-macos
         with:
-          dotnet-version: | 
-            10.0.302
+          dotnet-version: ${{ env.MACOS_DOTNET_SDK }}
 
-      - name: Show selected SDK
-        run: dotnet --info
+      - name: Verify selected SDK
+        run: |
+          dotnet --info
+          actual=$(dotnet --version)
+          if [[ "$actual" != "$MACOS_DOTNET_SDK" ]]; then
+            echo "::error::Expected .NET SDK $MACOS_DOTNET_SDK, got $actual"
+            exit 1
+          fi
 
       - name: Select Xcode Version
         uses: maxim-lobanov/setup-xcode@v1
