@@ -2,15 +2,20 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SyncClipboard.Core.AbstractClasses;
+using SyncClipboard.Core.Interfaces;
+using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SyncClipboard.WinUI3.Views;
 
-internal class TrayIconImpl : TrayIconBase<BitmapImage>
+internal sealed class TrayIconImpl : TrayIconBase<BitmapImage>, IDisposable
 {
     private readonly TrayIcon _trayIcon;
+    private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _animationTimer = new() { Interval = AnimationInterval };
     private readonly ServiceStatusViewModel _serviceStatusViewModel;
     protected override ServiceStatusViewModel? ServiceStatusViewModel => _serviceStatusViewModel;
@@ -35,7 +40,52 @@ internal class TrayIconImpl : TrayIconBase<BitmapImage>
         _serviceStatusViewModel = serviceStatusViewModel;
     }
 
-    public override void Create() => _trayIcon.ForceCreate(false);
+    public override void Create() => DelegateExtention.SafeFireAndForget(
+        () => CreateWithRetryAsync(() => _trayIcon.ForceCreate(false), App.Current.MainWindow.Show,
+            App.Current.Logger, TimeSpan.FromSeconds(1), _lifetime.Token),
+        nameof(TrayIconImpl));
+
+    internal static async Task CreateWithRetryAsync(
+        Action create, Action showMainWindow, ILogger logger, TimeSpan retryInterval, CancellationToken token)
+    {
+        const int maxRetries = 30;
+        for (int retry = 0; !token.IsCancellationRequested; retry++)
+        {
+            try
+            {
+                create.Invoke();
+                return;
+            }
+            catch (InvalidOperationException ex)
+            {
+                if (retry == maxRetries)
+                {
+                    logger.Write(nameof(TrayIconImpl), $"Tray icon creation failed after {retry} retries. {ex}");
+                    showMainWindow.Invoke();
+                    return;
+                }
+                if (retry == 0)
+                    logger.Write(nameof(TrayIconImpl), $"Tray icon creation failed. Retrying. {ex.Message}");
+            }
+
+            // Resume on the UI thread without blocking the rest of startup.
+            try
+            {
+                await Task.Delay(retryInterval, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _animationTimer.Stop();
+    }
 
     protected override void PostToUIThread(Action action) => _trayIcon.DispatcherQueue.TryEnqueue(action.Invoke);
     protected override void StartAnimationTimer() => _animationTimer.Start();
