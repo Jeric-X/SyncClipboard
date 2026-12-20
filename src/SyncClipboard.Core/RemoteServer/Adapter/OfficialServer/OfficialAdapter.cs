@@ -40,6 +40,7 @@ public sealed class OfficialAdapter(
     private HubConnection? _hubConnection;
     private Task<ServerCapabilitiesDto>? _capabilitiesTask;
     private OfficialConfig _officialConfig = new OfficialConfig();
+    private TimeSpan _requestTimeout = TimeSpan.FromSeconds(100);
     private HttpClient _httpClient = new HttpClient();
     private IWebProxy _proxy = new WebProxy();
     private bool _notifyCapabilitiesOnApply = true;
@@ -59,6 +60,8 @@ public sealed class OfficialAdapter(
         }
         _notifyCapabilitiesOnApply |= !Equals(_officialConfig, config);
         _officialConfig = config;
+        var timeoutSeconds = syncConfig.TimeOut == 0 ? 100u : syncConfig.TimeOut;
+        _requestTimeout = TimeSpan.FromSeconds(Math.Min(timeoutSeconds, int.MaxValue / 1000u));
         _webDavAdapter.SetConfig(new WebDavConfig
         {
             RemoteURL = config.RemoteURL,
@@ -237,7 +240,7 @@ public sealed class OfficialAdapter(
         try
         {
             var url = $"{_officialConfig.RemoteURL.TrimEnd('/')}/api/time";
-            var response = await _httpClient.GetAsync(url, cancellationToken);
+            var response = await AwaitResponseAsync(_httpClient.GetAsync(url, cancellationToken));
             response.EnsureSuccessStatusCode();
 
             var result = await response.Content.ReadFromJsonAsync<DateTimeOffset>(JsonSerializerOptions.Web, cancellationToken);
@@ -337,7 +340,7 @@ public sealed class OfficialAdapter(
 
     internal static async Task<ServerCapabilitiesDto> CheckHistorySupportAsync(HttpClient client, CancellationToken token)
     {
-        using var response = await client.GetAsync("api/capabilities", token);
+        using var response = await AwaitResponseAsync(client.GetAsync("api/capabilities", token));
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             var version = await ReadVersionAsync(client, token);
@@ -369,7 +372,7 @@ public sealed class OfficialAdapter(
 
     private static async Task<string> ReadVersionAsync(HttpClient client, CancellationToken token)
     {
-        using var response = await client.GetAsync("api/version", token);
+        using var response = await AwaitResponseAsync(client.GetAsync("api/version", token));
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(token);
     }
@@ -379,7 +382,7 @@ public sealed class OfficialAdapter(
         try
         {
             var url = $"{_officialConfig.RemoteURL.TrimEnd('/')}/api/version";
-            var response = await _httpClient.GetAsync(url, cancellationToken);
+            var response = await AwaitResponseAsync(_httpClient.GetAsync(url, cancellationToken));
             response.EnsureSuccessStatusCode();
 
             var result = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -413,7 +416,7 @@ public sealed class OfficialAdapter(
                 { new StringContent(sortByLastAccessed.ToString()), nameof(HistoryQueryDto.SortByLastAccessed) }
             };
 
-            using var response = await _httpClient.PostAsync(url, content, token);
+            using var response = await AwaitResponseAsync(_httpClient.PostAsync(url, content, token));
             response.EnsureSuccessStatusCode();
 
             using var stream = await response.Content.ReadAsStreamAsync(token);
@@ -434,7 +437,7 @@ public sealed class OfficialAdapter(
         try
         {
             var url = new Uri(_httpClient.BaseAddress!, $"api/history/{HttpUtility.UrlEncode(profileId)}");
-            using var response = await _httpClient.GetAsync(url, cancellationToken);
+            using var response = await AwaitResponseAsync(_httpClient.GetAsync(url, cancellationToken));
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -463,7 +466,7 @@ public sealed class OfficialAdapter(
         try
         {
             var url = new Uri(_httpClient.BaseAddress!, $"api/history/{type}/{hash}");
-            using var response = await _httpClient.PatchAsJsonAsync(url, dto, cancellationToken);
+            using var response = await AwaitResponseAsync(_httpClient.PatchAsJsonAsync(url, dto, cancellationToken));
 
             if (response.IsSuccessStatusCode)
             {
@@ -542,7 +545,7 @@ public sealed class OfficialAdapter(
                 request.Headers.Add(HistoryTransferDataHeaders.TransferDataHash, normalizedTransferDataHash);
             }
 
-            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            using var response = await AwaitResponseAsync(_httpClient.SendAsync(request, cancellationToken));
             await EnsureHistoryUploadSucceeded(dto, response, cancellationToken);
             return await response.Content.ReadFromJsonAsync<HistoryRecordDto>(cancellationToken: cancellationToken)
                 ?? throw new InvalidDataException("History upload response did not contain a record.");
@@ -592,13 +595,23 @@ public sealed class OfficialAdapter(
         string profileId, string localPath, IProgress<HttpDownloadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        var client = _httpClient;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            var url = new Uri(_httpClient.BaseAddress!, $"api/history/{HttpUtility.UrlEncode(profileId)}/data");
-            using var response = await _httpClient.GetAsync(
-                url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            // ResponseHeadersRead 模式下，收到响应头后仍需限制正文的读取时间。
+            timeout.CancelAfter(client.Timeout);
+            var url = $"api/history/{HttpUtility.UrlEncode(profileId)}/data";
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             response.EnsureSuccessStatusCode();
-            return await SaveHistoryDataResponseAsync(response, localPath, progress, cancellationToken);
+            return await SaveHistoryDataResponseAsync(response, localPath, progress, timeout.Token);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested &&
+            (timeout.IsCancellationRequested || ex.InnerException is TimeoutException))
+        {
+            var message = $"History download timed out after {client.Timeout.TotalSeconds} seconds.";
+            _logger.Write($"[OFFICIAL_ADAPTER] Failed to download history data for {profileId}: {message}");
+            throw new TimeoutException(message, ex);
         }
         catch (Exception ex)
         {
@@ -704,7 +717,8 @@ public sealed class OfficialAdapter(
         try
         {
             var url = new Uri(_httpClient.BaseAddress!, "SyncClipboard.json");
-            using var response = await _httpClient.PutAsJsonAsync(url, dto, JsonSerializerOptions.Web, cancellationToken);
+            using var response = await AwaitResponseAsync(
+                _httpClient.PutAsJsonAsync(url, dto, JsonSerializerOptions.Web, cancellationToken));
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -725,7 +739,7 @@ public sealed class OfficialAdapter(
         try
         {
             var url = new Uri(_httpClient.BaseAddress!, "SyncClipboard.json");
-            using var response = await _httpClient.GetAsync(url, cancellationToken);
+            using var response = await AwaitResponseAsync(_httpClient.GetAsync(url, cancellationToken));
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -739,6 +753,19 @@ public sealed class OfficialAdapter(
         {
             _logger.Write($"[OFFICIAL_ADAPTER] Failed to get current profile: {ex.Message}");
             throw;
+        }
+    }
+
+    private static async Task<HttpResponseMessage> AwaitResponseAsync(Task<HttpResponseMessage> request)
+    {
+        try
+        {
+            return await request;
+        }
+        catch (OperationCanceledException ex) when (ex.InnerException is TimeoutException)
+        {
+            // HttpClient 将超时包装为取消异常，历史同步需要将其作为失败处理。
+            throw new TimeoutException(ex.Message, ex);
         }
     }
 
@@ -756,7 +783,8 @@ public sealed class OfficialAdapter(
             };
             _httpClient = new HttpClient(handler)
             {
-                BaseAddress = new Uri(_officialConfig.RemoteURL.TrimEnd('/') + '/')
+                BaseAddress = new Uri(_officialConfig.RemoteURL.TrimEnd('/') + '/'),
+                Timeout = _requestTimeout
             };
 
             var base64 = Convert.ToBase64String(
