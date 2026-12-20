@@ -7,7 +7,10 @@
 <p align="center"><a href="https://syncclipboard.top/en/">Documentation</a> · <a href="https://github.com/Jeric-X/SyncClipboard/releases/latest">Download the latest release</a></p>
 
 <p align="center">
-  <img src="docs/image/intro-history-light.webp" width="80%" alt="SyncClipboard history panels on Windows, Linux, and macOS">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/image/intro-history-en-dark.png">
+    <img src="docs/image/intro-history-en-light.png" width="80%" alt="SyncClipboard history on desktop and iPhone">
+  </picture>
 </p>
 
 SyncClipboard is a cross-platform clipboard sync tool. Copy text, images, or files on one device and paste them directly on another.

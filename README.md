@@ -7,7 +7,10 @@
 <p align="center"><a href="https://syncclipboard.top/">使用文档</a> · <a href="https://github.com/Jeric-X/SyncClipboard/releases/latest">下载最新版本</a></p>
 
 <p align="center">
-  <img src="docs/image/intro-history-light.webp" width="80%" alt="Windows、Linux 和 macOS 上的 SyncClipboard 历史记录面板">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/image/intro-history-zh-dark.png">
+    <img src="docs/image/intro-history-zh-light.png" width="80%" alt="桌面端和 iPhone 上的 SyncClipboard 历史记录">
+  </picture>
 </p>
 
 SyncClipboard 是一款跨平台剪贴板同步工具，在一台设备复制文本、图片和文件，直接在另一台设备粘贴。
