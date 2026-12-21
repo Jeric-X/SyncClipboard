@@ -2,9 +2,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.Options;
-using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 
 namespace SyncClipboard.Server.Core;
@@ -35,9 +33,13 @@ public class BasicAuthenticationHandler(
             }
         }
 
-        Response.StatusCode = 401;
-        Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
         return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
+    }
+
+    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
+        return base.HandleChallengeAsync(properties);
     }
 
     private ClaimsIdentity? Authenticate(string name, string password)
@@ -49,14 +51,7 @@ public class BasicAuthenticationHandler(
                 return null;
 
             identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
-
-            // Password changes validate the session at commit time and must return their own result.
-            var action = Context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-            if (action?.ControllerTypeInfo != typeof(PasswordController))
-            {
-                var revoked = credentials.GetSessionRevocation(sessionId);
-                Response.RegisterForDispose(revoked.Register(Context.Abort));
-            }
+            WebAuthentication.RegisterRevocation(Context, credentials.GetSessionRevocation(sessionId));
         }
         else if (!checker.Check(name, password))
         {

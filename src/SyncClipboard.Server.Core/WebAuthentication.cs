@@ -1,0 +1,127 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Services;
+using System.Security.Claims;
+
+namespace SyncClipboard.Server.Core;
+
+internal static class WebAuthentication
+{
+    private const string Basic = "BasicAuthentication";
+    public const string Cookie = "WebCookie";
+    public const string Session = "WebSession";
+    public const string Shared = "BasicOrWebCookie";
+    public const string PasswordChanged = "password_changed";
+
+    public static void Configure(IServiceCollection services, bool standalone)
+    {
+        // Select authentication per endpoint so Basic cannot challenge a login or a WebUI request.
+        var authentication = services.AddAuthentication()
+            .AddScheme<AuthenticationSchemeOptions, BasicAuthenticationHandler>(Basic, null);
+        var authorization = services.AddAuthorizationBuilder()
+            .AddDefaultPolicy(Basic, policy => policy.AddAuthenticationSchemes(Basic).RequireAuthenticatedUser());
+        if (!standalone)
+            return;
+
+        authentication.AddCookie(Cookie, options =>
+        {
+            options.Cookie.Path = "/";
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+            options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            options.ExpireTimeSpan = TimeSpan.FromDays(7);
+            options.SlidingExpiration = false;
+            options.DataProtectionProvider = new EphemeralDataProtectionProvider();
+            options.Events.OnValidatePrincipal = ValidateTicket;
+            options.Events.OnRedirectToLogin = context => Status(context, StatusCodes.Status401Unauthorized);
+            options.Events.OnRedirectToAccessDenied = context => Status(context, StatusCodes.Status403Forbidden);
+        });
+        services.AddOptions<CookieAuthenticationOptions>(Cookie).Configure<ServerEnvProvider>((options, env) =>
+        {
+            options.Cookie.Name = GetCookieName(env);
+        });
+
+        authentication.AddPolicyScheme(Shared, null, options =>
+        {
+            // Use exactly one identity. An invalid explicit credential must not fall back to a cookie.
+            options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("Authorization") ? Basic : Cookie;
+        });
+        authorization.AddPolicy(Session, policy => RequireWebUser(policy, Cookie, allowInitialPassword: true))
+            .AddPolicy(Cookie, policy => RequireWebUser(policy, Cookie, allowInitialPassword: false))
+            .AddPolicy(Shared, policy => RequireWebUser(policy, Shared, allowInitialPassword: false));
+    }
+
+    private static string GetCookieName(ServerEnvProvider env)
+    {
+        // Keep the public name stable across restarts without persisting any session or key.
+        var path = Path.Combine(env.GetDbDir(), "web-cookie-id");
+        if (File.Exists(path) && Guid.TryParseExact(File.ReadAllText(path), "N", out var id))
+            return $"sc-{id:N}";
+
+        id = Guid.NewGuid();
+        var temporary = $"{path}.{id:N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, id.ToString("N"));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+        return $"sc-{id:N}";
+    }
+
+    public static bool HasRequestHeader(HttpRequest request) => request.Headers["X-SyncClipboard-Request"] == "1";
+
+    private static void RequireWebUser(AuthorizationPolicyBuilder policy, string scheme, bool allowInitialPassword)
+    {
+        policy.AddAuthenticationSchemes(scheme).RequireAuthenticatedUser().RequireAssertion(context =>
+        {
+            if (context.User.Identity?.AuthenticationType == "Basic")
+                return true;
+
+            if (!allowInitialPassword && !context.User.HasClaim(PasswordChanged, "true"))
+                return false;
+
+            // Cross-origin scripts cannot send this header without a successful CORS preflight.
+            return context.Resource is HttpContext { Request: var request } &&
+                (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) || HasRequestHeader(request));
+        });
+    }
+
+    private static Task ValidateTicket(CookieValidatePrincipalContext context)
+    {
+        var http = context.HttpContext;
+        var credentials = (DatabaseCredentialChecker)http.RequestServices.GetRequiredService<ICredentialChecker>();
+        var revoked = credentials.GetSessionRevocation(context.Principal?.FindFirstValue(ClaimTypes.Sid));
+        if (revoked.IsCancellationRequested)
+        {
+            context.RejectPrincipal();
+        }
+        else
+        {
+            RegisterRevocation(http, revoked);
+        }
+        return Task.CompletedTask;
+    }
+
+    public static void RegisterRevocation(HttpContext http, CancellationToken revoked)
+    {
+        // Password changes check the session again at commit and must return their own response.
+        if (http.GetEndpoint()?.Metadata.GetMetadata<ChangesPasswordAttribute>() is null)
+            http.Response.RegisterForDispose(revoked.Register(http.Abort));
+    }
+
+    private static Task Status(RedirectContext<CookieAuthenticationOptions> context, int status)
+    {
+        context.Response.StatusCode = status;
+        return Task.CompletedTask;
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class ChangesPasswordAttribute : Attribute;

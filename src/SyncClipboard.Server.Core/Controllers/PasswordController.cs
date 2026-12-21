@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SyncClipboard.Server.Core.CredentialChecker;
@@ -8,8 +9,8 @@ using System.Security.Claims;
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
-[Authorize]
-[Route("api/password")]
+[Consumes("application/json")]
+[RequestSizeLimit(256 * 1024)]
 public class PasswordController(ICredentialChecker checker, ServerDbContext db,
     ILogger<PasswordController> logger) : ControllerBase
 {
@@ -19,10 +20,24 @@ public class PasswordController(ICredentialChecker checker, ServerDbContext db,
         public required string NewPassword { get; init; }
     }
 
-    [HttpPost]
-    [Consumes("application/json")]
-    [RequestSizeLimit(256 * 1024)]
-    public IActionResult ChangePassword(PasswordChangeRequest request)
+    [Authorize]
+    [ChangesPassword]
+    [HttpPost("api/password")]
+    public IActionResult ChangePassword(PasswordChangeRequest request) => Change(request);
+
+    [Authorize(Policy = WebAuthentication.Session)]
+    [ChangesPassword]
+    [HttpPut("api/account/password")]
+    public async Task<IActionResult> ChangeWebPassword(PasswordChangeRequest request)
+    {
+        var result = Change(request);
+        if (result is NoContentResult)
+            await HttpContext.SignOutAsync(WebAuthentication.Cookie);
+
+        return result;
+    }
+
+    private IActionResult Change(PasswordChangeRequest request)
     {
         if (checker is not DatabaseCredentialChecker credentials)
             return NotFound();

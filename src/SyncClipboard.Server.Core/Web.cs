@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -11,6 +11,7 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
+using System.Net;
 using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
@@ -20,10 +21,13 @@ namespace SyncClipboard.Server.Core;
 
 public class Web
 {
-    private sealed class ExcludePasswordController : IApplicationFeatureProvider<ControllerFeature>
+    private sealed class ExcludeStandaloneControllers : IApplicationFeatureProvider<ControllerFeature>
     {
-        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
+        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
+        {
             feature.Controllers.Remove(typeof(PasswordController).GetTypeInfo());
+            feature.Controllers.Remove(typeof(AccountController).GetTypeInfo());
+        }
     }
 
     public static WebApplication ConfigureStandalone(WebApplicationBuilder builder,
@@ -39,6 +43,12 @@ public class Web
         });
         builder.Services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<StandaloneCredentials>().Checker);
         builder.Services.AddSingleton(sp => Options.Create(sp.GetRequiredService<StandaloneCredentials>().Settings));
+        builder.Services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+            foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
+                options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
+        });
         return Configure(builder, useSwagger: false, standalone: true);
     }
 
@@ -48,9 +58,7 @@ public class Web
 
         services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = int.MaxValue);
 
-        services.AddAuthentication("BasicAuthentication")
-            .AddScheme<AuthenticationSchemeOptions, BasicAuthenticationHandler>("BasicAuthentication", null);
-        services.AddAuthorizationBuilder().AddDefaultPolicy("DefaultPolicy", policy => policy.RequireAuthenticatedUser());
+        WebAuthentication.Configure(services, standalone);
 
         var mvc = services.AddControllers()
             .AddJsonOptions(o =>
@@ -59,7 +67,7 @@ public class Web
             })
             .AddApplicationPart(typeof(SyncClipboardController).Assembly);
         if (!standalone)
-            mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new ExcludePasswordController()));
+            mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new ExcludeStandaloneControllers()));
 
         services.AddMemoryCache();
         services.AddSignalR();
@@ -103,6 +111,9 @@ public class Web
             app.UseSwagger();
             app.UseSwaggerUI();
         }
+
+        if (standalone)
+            app.UseForwardedHeaders();
 
         app.UseAuthentication();
         app.UseAuthorization();
