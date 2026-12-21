@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
+using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Hubs;
 using System.Net;
@@ -36,11 +37,11 @@ public class PasswordChangeTests
             .AddScheme<AuthenticationSchemeOptions, BasicAuthenticationHandler>("Basic", null);
         builder.Services.AddAuthorization();
         builder.Services.AddSignalR();
+        builder.Services.AddControllers().AddApplicationPart(typeof(PasswordController).Assembly);
         var app = builder.Build();
-        app.MapGet("/api/time", () => DateTimeOffset.Now).RequireAuthorization();
+        app.MapGet("/probe", () => "OK").RequireAuthorization();
         app.MapHub<SyncClipboardHub>(SignalRConstants.HubPath);
-        if (checker is FileCredentialChecker file)
-            app.MapPasswordChange(file);
+        app.MapControllers();
 
         await app.StartAsync(Token);
         return app;
@@ -83,7 +84,7 @@ public class PasswordChangeTests
 
         Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(oldClient, Original, Replacement));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-        using var denied = await oldClient.GetAsync("/api/time", Token);
+        using var denied = await oldClient.GetAsync("/probe", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
         await using var replacement = Hub(app, Replacement);
         await replacement.StartAsync(Token);
@@ -124,13 +125,20 @@ public class PasswordChangeTests
         await using var hub = Hub(app, Original);
         await hub.StartAsync(Token);
 
-        var busy = SettingsPath + ".init.tmp";
-        File.WriteAllText(busy, "");
-        Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangeAsync(client, Original, Replacement));
+        var offline = _root.FullName + ".offline";
+        Directory.Move(_root.FullName, offline);
+        try
+        {
+            Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangeAsync(client, Original, Replacement));
+        }
+        finally
+        {
+            Directory.Move(offline, _root.FullName);
+        }
+
         Assert.AreEqual(saved, File.ReadAllText(SettingsPath));
         Assert.IsTrue(checker.PasswordChangeRequired);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
-        File.Delete(busy);
         Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(client, Original, Replacement));
     }
 
@@ -154,7 +162,7 @@ public class PasswordChangeTests
     {
         await using var app = await StartAsync(new StaticCredentialChecker("user", Original));
         using var client = Client(app, Original);
-        using var response = await client.GetAsync("/api/time", Token);
+        using var response = await client.GetAsync("/probe", Token);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         await using var hub = Hub(app, Original);
         await hub.StartAsync(Token);

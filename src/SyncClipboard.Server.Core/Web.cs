@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
@@ -9,7 +11,7 @@ using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Server.Core.Utilities.History;
-using System.Net;
+using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
@@ -18,7 +20,14 @@ namespace SyncClipboard.Server.Core;
 
 public class Web
 {
-    public static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger = false)
+    private sealed class ExcludePasswordController : IApplicationFeatureProvider<ControllerFeature>
+    {
+        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
+            feature.Controllers.Remove(typeof(PasswordController).GetTypeInfo());
+    }
+
+    public static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger = false,
+        bool enablePasswordChange = true)
     {
         var services = builder.Services;
 
@@ -28,12 +37,15 @@ public class Web
             .AddScheme<AuthenticationSchemeOptions, BasicAuthenticationHandler>("BasicAuthentication", null);
         services.AddAuthorizationBuilder().AddDefaultPolicy("DefaultPolicy", policy => policy.RequireAuthenticatedUser());
 
-        services.AddControllers()
+        var mvc = services.AddControllers()
             .AddJsonOptions(o =>
             {
                 o.JsonSerializerOptions.Encoder = JavaScriptEncoder.Create(UnicodeRanges.All);
             })
             .AddApplicationPart(typeof(SyncClipboardController).Assembly);
+        if (!enablePasswordChange)
+            mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new ExcludePasswordController()));
+
         services.AddMemoryCache();
         services.AddSignalR();
 
@@ -125,7 +137,7 @@ public class Web
             option.ProtectTitledRecords = serverConfig.ProtectTitledRecords;
         });
         builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ => new StaticCredentialChecker(serverConfig.UserName, serverConfig.Password));
-        var app = Configure(builder, serverConfig.DiagnoseMode);
+        var app = Configure(builder, serverConfig.DiagnoseMode, enablePasswordChange: false);
         await app.StartAsync();
         return app;
     }

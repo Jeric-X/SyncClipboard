@@ -72,10 +72,6 @@ public sealed class FileCredentialChecker : ICredentialChecker
             if (_session != session)
                 return false;
 
-            using var writer = BeginWrite($"{_path}.init.tmp");
-            if (Load(_path) != session.Credentials)
-                throw new IOException("Stored credentials changed. Restart the server before retrying.");
-
             Save(_path, updated, overwrite: true);
             _session = new(updated);
         }
@@ -90,12 +86,12 @@ public sealed class FileCredentialChecker : ICredentialChecker
     {
         var path = Path.Combine(directory, "server-settings.json");
         if (Load(path) is { } existing)
-            return new(path, existing);
+            return existing;
 
         // Serialize first start across processes sharing a volume, before generating any secrets.
-        using var creation = BeginWrite($"{path}.init.tmp");
+        using var creation = BeginCreation($"{path}.init.tmp");
         if (Load(path) is { } created)
-            return new(path, created);
+            return created;
 
         var (initialUserName, initialPassword) = initialize();
         if (!ValidName(initialUserName) || string.IsNullOrWhiteSpace(initialPassword))
@@ -108,7 +104,7 @@ public sealed class FileCredentialChecker : ICredentialChecker
         return new(path, initial);
     }
 
-    private static SafeFileHandle BeginWrite(string path)
+    private static SafeFileHandle BeginCreation(string path)
     {
         try
         {
@@ -121,7 +117,7 @@ public sealed class FileCredentialChecker : ICredentialChecker
         }
     }
 
-    private static Credentials? Load(string path)
+    private static FileCredentialChecker? Load(string path)
     {
         try
         {
@@ -130,7 +126,7 @@ public sealed class FileCredentialChecker : ICredentialChecker
             if (credentials is null || !ValidName(credentials.UserName) || !ValidHash(credentials.PasswordHash))
                 throw new InvalidDataException($"Repair or restore {path}. Expected a UserName and a valid PasswordHash.");
 
-            return credentials;
+            return new(path, credentials);
         }
         catch (JsonException ex)
         {
