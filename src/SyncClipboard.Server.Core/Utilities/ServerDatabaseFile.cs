@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using SyncClipboard.Server.Core.Services;
+using System.Runtime.Versioning;
 
 namespace SyncClipboard.Server.Core.Utilities;
 
@@ -6,12 +8,27 @@ internal static class ServerDatabaseFile
 {
     public const string Name = "server.db";
 
-    public static void MigrateLegacyDatabase(string directory, ILogger logger)
+    private const UnixFileMode PrivateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private const UnixFileMode PrivateDirectory = PrivateFile | UnixFileMode.UserExecute;
+
+    public static void Prepare(ServerEnvProvider env, ILogger logger, bool standalone)
     {
+        var directory = env.GetDbDir();
         var target = Path.Combine(directory, Name);
         var source = Path.Combine(directory, "history.db");
-        if (File.Exists(target) || !File.Exists(source))
+        if (File.Exists(target))
             return;
+
+        if (!File.Exists(source))
+        {
+            if (standalone && !OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(env.GetDataRootPath(), PrivateDirectory);
+                Directory.CreateDirectory(directory, PrivateDirectory);
+                CreatePrivateDatabase(target);
+            }
+            return;
+        }
 
         if (HasJournalFiles(target))
             throw new IOException("Found SQLite journal files without server.db. Restore the database before upgrading.");
@@ -21,7 +38,17 @@ internal static class ServerDatabaseFile
         var temporary = $"{target}.{Guid.NewGuid():N}.tmp";
         try
         {
-            File.Copy(source, temporary);
+            if (standalone && !OperatingSystem.IsWindows())
+            {
+                // File.Copy would inherit the old history database's potentially broader permissions.
+                using var input = File.OpenRead(source);
+                using var output = CreatePrivateFile(temporary);
+                input.CopyTo(output);
+            }
+            else
+            {
+                File.Copy(source, temporary);
+            }
             File.Move(temporary, target);
         }
         finally
@@ -34,7 +61,10 @@ internal static class ServerDatabaseFile
         var staging = $"{source}.{Guid.NewGuid():N}.backup";
         try
         {
-            Directory.CreateDirectory(staging);
+            if (standalone && !OperatingSystem.IsWindows())
+                Directory.CreateDirectory(staging, PrivateDirectory);
+            else
+                Directory.CreateDirectory(staging);
             File.Move(source, Path.Combine(staging, "history.db.bak"));
             Directory.Move(staging, source);
         }
@@ -47,6 +77,35 @@ internal static class ServerDatabaseFile
 
         WriteDowngradeNotice(source, logger);
         logger.LogInformation("Migrated history.db to server.db. Original database retained in history.db/history.db.bak.");
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static FileStream CreatePrivateFile(string path) => new(path, new FileStreamOptions
+    {
+        Mode = FileMode.CreateNew,
+        Access = FileAccess.Write,
+        UnixCreateMode = PrivateFile
+    });
+
+    [UnsupportedOSPlatform("windows")]
+    private static void CreatePrivateDatabase(string path)
+    {
+        try
+        {
+            CreatePrivateFile(path).Dispose();
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // Another starter created the database first.
+            return;
+        }
+
+        // EF skips its usual WAL setup when the database file already exists.
+        using var connection = CreateConnection(path);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode=WAL";
+        command.ExecuteNonQuery();
     }
 
     private static void WriteDowngradeNotice(string path, ILogger logger)
@@ -78,15 +137,16 @@ internal static class ServerDatabaseFile
         }
     }
 
+    private static SqliteConnection CreateConnection(string path) => new(new SqliteConnectionStringBuilder
+    {
+        DataSource = path,
+        Mode = SqliteOpenMode.ReadWrite,
+        Pooling = false
+    }.ToString());
+
     private static void PrepareForCopy(string source)
     {
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = source,
-            Mode = SqliteOpenMode.ReadWrite,
-            Pooling = false
-        }.ToString();
-        using (var connection = new SqliteConnection(connectionString))
+        using (var connection = CreateConnection(source))
         {
             connection.Open();
             using var command = connection.CreateCommand();

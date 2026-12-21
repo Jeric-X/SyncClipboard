@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Hubs;
@@ -25,8 +26,23 @@ public class Web
             feature.Controllers.Remove(typeof(PasswordController).GetTypeInfo());
     }
 
-    public static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger = false,
-        bool enablePasswordChange = true)
+    public static WebApplication ConfigureStandalone(WebApplicationBuilder builder,
+        Func<string, string?> getEnvironment, TextWriter? output = null)
+    {
+        builder.Services.AddSingleton(provider =>
+        {
+            using var scope = provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+            var root = provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath;
+            ServerAccountInitializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>(), getEnvironment, output);
+            return StandaloneCredentials.Load(db);
+        });
+        builder.Services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<StandaloneCredentials>().Checker);
+        builder.Services.AddSingleton(sp => Options.Create(sp.GetRequiredService<StandaloneCredentials>().Settings));
+        return Configure(builder, useSwagger: false, standalone: true);
+    }
+
+    private static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, bool standalone)
     {
         var services = builder.Services;
 
@@ -42,7 +58,7 @@ public class Web
                 o.JsonSerializerOptions.Encoder = JavaScriptEncoder.Create(UnicodeRanges.All);
             })
             .AddApplicationPart(typeof(SyncClipboardController).Assembly);
-        if (!enablePasswordChange)
+        if (!standalone)
             mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new ExcludePasswordController()));
 
         services.AddMemoryCache();
@@ -72,7 +88,9 @@ public class Web
 
         try
         {
-            MigrationHelper.EnsureDBMigrations(app.Services, app.Lifetime);
+            MigrationHelper.EnsureDBMigrations(app.Services, app.Lifetime, standalone);
+            if (standalone)
+                app.Services.GetRequiredService<StandaloneCredentials>();
         }
         catch
         {
@@ -144,7 +162,7 @@ public class Web
             option.ProtectTitledRecords = serverConfig.ProtectTitledRecords;
         });
         builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ => new StaticCredentialChecker(serverConfig.UserName, serverConfig.Password));
-        var app = Configure(builder, serverConfig.DiagnoseMode, enablePasswordChange: false);
+        var app = Configure(builder, serverConfig.DiagnoseMode, standalone: false);
         await app.StartAsync();
         return app;
     }

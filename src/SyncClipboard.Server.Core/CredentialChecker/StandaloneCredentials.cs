@@ -1,23 +1,31 @@
+using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Utilities;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace SyncClipboard.Server.Core.CredentialChecker;
 
-public static class StandaloneCredentials
+internal sealed record StandaloneCredentials(DatabaseCredentialChecker Checker, AppSettings Settings)
 {
     // Old Basic authentication splits on every colon, and a null password falls back to "admin".
     private const string MigratedPassword = ":migrated:";
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
-    public static FileCredentialChecker Open(string directory, IConfiguration configuration,
-        Func<string, string?> getEnvironment, TextWriter? output = null)
+    public static StandaloneCredentials Load(ServerDbContext db)
     {
-        var initial = new InitialCredentials();
-        var checker = FileCredentialChecker.Open(directory, () =>
-            initial.Read(configuration, getEnvironment, requireCredentials: Path.Exists(Path.Combine(directory, "server"))));
-        initial.AfterSave(directory, output);
-        return checker;
+        const string ownerId = HistoryService.HARD_CODED_USER_ID;
+        var owner = db.Users.AsNoTracking().Single(user => user.UserId == ownerId);
+        var settings = db.UserHistorySettings.AsNoTracking().Single(row => row.UserId == ownerId);
+        return new(new DatabaseCredentialChecker(owner), new AppSettings
+        {
+            MaxSavedHistoryCount = settings.MaxSavedHistoryCount,
+            HistoryRetentionMinutes = settings.HistoryRetentionMinutes,
+            ProtectTaggedRecords = settings.ProtectTaggedRecords,
+            ProtectTitledRecords = settings.ProtectTitledRecords
+        });
     }
 
     internal sealed class InitialCredentials
@@ -27,7 +35,7 @@ public static class StandaloneCredentials
         private string? _generatedPassword;
 
         public (string UserName, string Password) Read(IConfiguration configuration,
-            Func<string, string?> getEnvironment, bool requireCredentials = false)
+            Func<string, string?> getEnvironment)
         {
             var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
             var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
@@ -45,10 +53,6 @@ public static class StandaloneCredentials
 
                 return (settings["UserName"] ?? "admin", _importedPassword);
             }
-
-            if (requireCredentials)
-                throw new InvalidDataException(
-                    "Existing server data found. Supply the original server credentials.");
 
             if (name?.Any(char.IsControl) == true)
                 throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");

@@ -5,11 +5,11 @@ namespace SyncClipboard.Server.Core.Utilities;
 
 public static class MigrationHelper
 {
-    public static void ApplyMigrations(IServiceProvider services, ILogger logger)
+    public static void ApplyMigrations(IServiceProvider services, ILogger logger, bool standalone = false)
     {
         using var scope = services.CreateScope();
         var env = scope.ServiceProvider.GetRequiredService<ServerEnvProvider>();
-        ServerDatabaseFile.MigrateLegacyDatabase(env.GetDbDir(), logger);
+        ServerDatabaseFile.Prepare(env, logger, standalone);
         var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
 
         var clearLock = Environment.GetEnvironmentVariable("CLEAR_SQLITE_LOCK");
@@ -37,7 +37,7 @@ public static class MigrationHelper
         }
     }
 
-    public static void EnsureDBMigrations(IServiceProvider services, IHostApplicationLifetime lifetime)
+    public static void EnsureDBMigrations(IServiceProvider services, IHostApplicationLifetime lifetime, bool standalone)
     {
         var cts = new CancellationTokenSource();
         lifetime.ApplicationStopping.Register(cts.Cancel);
@@ -51,7 +51,7 @@ public static class MigrationHelper
 
         try
         {
-            ApplyMigrations(services, logger);
+            ApplyMigrations(services, logger, standalone);
         }
         catch (Exception ex)
         {

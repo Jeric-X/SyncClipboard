@@ -1,6 +1,4 @@
 using SyncClipboard.Server.Core;
-using SyncClipboard.Server.Core.CredentialChecker;
-using SyncClipboard.Server.Core.Models;
 
 namespace SyncClipboard.Server;
 
@@ -26,14 +24,10 @@ public class Program
 
         EnsureAppSettingsExists(builder.Environment.ContentRootPath, builder.Configuration);
 
-        var credentials = StandaloneCredentials.Open(builder.Environment.ContentRootPath,
-            builder.Configuration, Environment.GetEnvironmentVariable);
-        builder.Services.AddSingleton<ICredentialChecker>(credentials);
-        builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
         WebApplication app;
         try
         {
-            app = Web.Configure(builder);
+            app = Web.ConfigureStandalone(builder, Environment.GetEnvironmentVariable);
         }
         catch (Exception ex)
         {
