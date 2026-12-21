@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -9,6 +10,7 @@ using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 
 namespace SyncClipboard.Test.Server.Authentication;
@@ -42,11 +44,25 @@ public class WebAuthenticationTests
         return response.StatusCode;
     }
 
-    private async Task<HttpStatusCode> ChangePassword(HttpClient client, string currentPassword = Original)
+    private async Task<HttpStatusCode> ChangePassword(HttpClient client, string currentPassword = Original,
+        string newPassword = Replacement)
     {
-        var change = new { currentPassword, newPassword = Replacement };
+        var change = new { currentPassword, newPassword };
         using var response = await client.PutAsJsonAsync("/api/account/password", change, Token);
         return response.StatusCode;
+    }
+
+    private async Task<HttpStatusCode> Rename(HttpClient client, string userName)
+    {
+        using var response = await client.PutAsJsonAsync("/api/account/username", new { userName }, Token);
+        return response.StatusCode;
+    }
+
+    private async Task CompleteInitialChange(HttpClient browser)
+    {
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
     }
 
     private async Task CheckAccount(HttpClient client, bool? pending, string userName = "user")
@@ -252,6 +268,181 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
+    public async Task Rename_RequiresCompletedPasswordChangeAndOnlyAcceptsAValidName()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
+        Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(browser, "new"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
+        browser.DefaultRequestHeaders.Remove(Header);
+        Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(browser, "new"));
+        browser.DefaultRequestHeaders.Add(Header, "1");
+
+        foreach (var name in new[] { " ", "a:b", "a\0b", "user" })
+            Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, name));
+
+        var extra = new { userName = "new", userId = "other" };
+        using var rejected = await browser.PutAsJsonAsync("/api/account/username", extra, Token);
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        using var db = _host.OpenDatabase();
+        db.Users.Add(new()
+        {
+            UserId = "other",
+            UserName = "taken",
+            PasswordHash = _host.Owner().PasswordHash,
+            PasswordChangeRequired = false
+        });
+        db.SaveChanges();
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, "taken"));
+        await CheckAccount(browser, false);
+        Assert.AreEqual("user", _host.Owner().UserName);
+    }
+
+    [TestMethod]
+    public async Task Rename_CountsUnicodeCodePointsAndAllowsShorteningLegacyNames()
+    {
+        var legacy = new string('名', 65);
+        await using var app = _host.Configure(legacy, Original);
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Original, legacy));
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, legacy));
+
+        var limit = new string('名', 63) + "😀";
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, limit + "a"));
+        await CheckAccount(browser, false, legacy);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, limit));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, limit));
+    }
+
+    [TestMethod]
+    public async Task Rename_RespectsCombinedBasicCredentialSize()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        var password = new string('a', 16 * 1024 - 4);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser, Original, password));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, password));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, "名字"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, "名A"));
+    }
+
+    [TestMethod]
+    public async Task Rename_PreservesOwnerPasswordSettingsHistoryAndClipboardAcrossRestart()
+    {
+        const string name = "新用户";
+        const string text = "clipboard before rename";
+        string hash;
+        await using (var app = _host.Configure("user", Original))
+        {
+            await app.StartAsync(Token);
+            using var browser = Browser(app);
+            using var other = Browser(app);
+            await CompleteInitialChange(browser);
+            Assert.AreEqual(HttpStatusCode.NoContent, await Login(other, Replacement));
+            hash = _host.Owner().PasswordHash;
+            using var db = _host.OpenDatabase();
+            db.UserHistorySettings.Single().MaxSavedHistoryCount = 73;
+            db.SaveChanges();
+
+            using var basic = Browser(app);
+            basic.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("user:replacement"u8));
+            using var saved = await basic.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = text }, Token);
+            Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, name));
+            await CheckAccount(browser, null);
+            await CheckAccount(other, null);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(browser, Replacement));
+            using var denied = await basic.GetAsync("/api/time", Token);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, name));
+            await CheckAccount(browser, false, name);
+        }
+
+        await using var restarted = _host.Configure("user", Original);
+        await restarted.StartAsync(Token);
+        using var client = Browser(restarted);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Replacement, name));
+        await CheckAccount(client, false, name);
+        var login = Encoding.UTF8.GetBytes($"{name}:{Replacement}");
+        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(login));
+        var clipboard = await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json", Token);
+        Assert.AreEqual(text, clipboard?.Text);
+        using var database = _host.OpenDatabase();
+        var owner = database.Users.Single();
+        Assert.AreEqual("default_user", owner.UserId);
+        Assert.AreEqual(hash, owner.PasswordHash);
+        Assert.AreEqual(73u, database.UserHistorySettings.Single(s => s.UserId == owner.UserId).MaxSavedHistoryCount);
+        Assert.AreEqual(text, database.HistoryRecords.Single(r => r.UserId == owner.UserId).Text);
+    }
+
+    [TestMethod]
+    public async Task Rename_RevokesConnectionOnlyAfterSuccessfulWrite()
+    {
+        await using var app = _host.Configure("user", Original);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.MapPost("/pending", (CancellationToken aborted) =>
+        {
+            started.SetResult();
+            return Task.Delay(Timeout.Infinite, aborted);
+        }).RequireAuthorization();
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        await CompleteInitialChange(browser);
+        using var basic = Browser(app);
+        basic.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("user:replacement"u8));
+        var pending = basic.PostAsync("/pending", null, Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        await using var hub = new HubConnectionBuilder().WithUrl(app.Urls.Single() + SignalRConstants.HubPath,
+            options => options.Headers["Authorization"] = basic.DefaultRequestHeaders.Authorization.ToString()).Build();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await hub.StartAsync(Token);
+        using var db = _host.OpenDatabase();
+        db.Database.ExecuteSqlRaw("""
+            CREATE TRIGGER reject_rename BEFORE UPDATE OF UserName ON Users
+            BEGIN SELECT RAISE(ABORT, 'blocked'); END
+            """);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, await Rename(browser, "new"));
+        Assert.AreEqual("user", _host.Owner().UserName);
+        await CheckAccount(browser, false);
+        Assert.AreEqual(HubConnectionState.Connected, hub.State);
+        Assert.IsFalse(pending.IsCompleted);
+        db.Database.ExecuteSqlRaw("DROP TRIGGER reject_rename");
+        Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, "new"));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        await Assert.ThrowsAsync<HttpRequestException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    [TestMethod]
+    public async Task ConcurrentRenameAndPasswordChange_OnlyOneCommits()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        using var other = Browser(app);
+        await CompleteInitialChange(browser);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(other, Replacement));
+        var results = await Task.WhenAll(Rename(browser, "new"), ChangePassword(other, Replacement, "changed"));
+        CollectionAssert.AreEquivalent(new[] { HttpStatusCode.NoContent, HttpStatusCode.Unauthorized }, results);
+        var renamed = results[0] == HttpStatusCode.NoContent;
+        var name = renamed ? "new" : "user";
+        var password = renamed ? Replacement : "changed";
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, password, name));
+        Assert.IsTrue(_host.Open().Check(name, password));
+    }
+
+    [TestMethod]
     public async Task BasicAndCookie_OnlyAuthenticateTheirOwnRoutes()
     {
         await using var app = _host.Configure("user", Original);
@@ -260,6 +451,7 @@ public class WebAuthenticationTests
         client.DefaultRequestHeaders.Authorization = Basic;
         await CheckAccount(client, null);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangePassword(client));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await Rename(client, "new"));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", "invalid");
         await CheckAccount(client, true);
@@ -371,6 +563,7 @@ public class WebAuthenticationTests
         browser.DefaultRequestHeaders.Authorization = Basic;
         Assert.AreEqual(HttpStatusCode.NotFound, await Login(browser));
         Assert.AreEqual(HttpStatusCode.NotFound, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NotFound, await Rename(browser, "new"));
         using var account = await browser.GetAsync("/api/account", Token);
         Assert.AreEqual(HttpStatusCode.NotFound, account.StatusCode);
         var swagger = await browser.GetStringAsync("/swagger/v1/swagger.json", Token);

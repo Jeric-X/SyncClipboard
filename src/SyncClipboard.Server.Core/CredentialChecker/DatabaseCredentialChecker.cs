@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Cryptography.KeyDerivation;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
@@ -13,6 +14,10 @@ namespace SyncClipboard.Server.Core.CredentialChecker;
 public sealed class DatabaseCredentialChecker : ICredentialChecker
 {
     private const int MaxWebSessions = 32;
+    private const int MaxUserNameRunes = 64;
+
+    // Leave room for Base64 expansion and other headers in subsequent Basic requests.
+    private const int MaxCredentialBytes = 16 * 1024;
 
     private sealed record WebSession(string Id, DateTimeOffset ExpiresUtc);
 
@@ -21,6 +26,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         public string UserName { get; } = userName;
         public string PasswordHash { get; } = passwordHash;
         public bool PasswordChangeRequired { get; } = passwordChangeRequired;
+        public int MaxUserNameBytes { get; set; }
         public List<WebSession> WebSessions { get; } = [];
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public CancellationTokenSource Revoked { get; } = new();
@@ -62,12 +68,16 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return version.Id == versionId ? version.Revoked.Token : new CancellationToken(canceled: true);
     }
 
-    internal string? StartWebSession(string versionId, string? previousId, DateTimeOffset now, DateTimeOffset expiresUtc)
+    internal string? StartWebSession(string versionId, string? previousId, DateTimeOffset now,
+        DateTimeOffset expiresUtc, int passwordBytes)
     {
         lock (_gate)
         {
             if (_current.Id != versionId)
                 return null;
+
+            // A later rename supplies only the new name. Keep the remaining Basic header budget in memory.
+            _current.MaxUserNameBytes = MaxCredentialBytes - passwordBytes;
 
             // Each credential version owns its logins, in creation order. Basic requests never take a slot.
             var sessions = _current.WebSessions;
@@ -101,24 +111,50 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (versionId != version.Id || !Check(name, currentPassword))
             return false;
 
-        // Leave room for Base64 expansion and other headers in subsequent Basic requests.
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword == currentPassword ||
-            Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(newPassword) > 16 * 1024)
+            Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes)
             throw new ArgumentException("Choose a different, non-blank password that fits in the Basic header.");
 
         var updated = new CredentialVersion(name, Hasher.HashPassword(name, newPassword), passwordChangeRequired: false);
+        return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
+            .SetProperty(user => user.PasswordHash, updated.PasswordHash)
+            .SetProperty(user => user.PasswordChangeRequired, false)));
+    }
+
+    internal bool ChangeUserName(ServerDbContext db, string? versionId, string? webSessionId, string userName)
+    {
+        var version = _current;
+        if (versionId != version.Id || version.PasswordChangeRequired)
+            return false;
+
+        if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
+            userName.EnumerateRunes().Count() > MaxUserNameRunes || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
+            throw new ArgumentException("Choose a different, valid username that fits in the Basic header.");
+
+        var updated = new CredentialVersion(userName, version.PasswordHash, version.PasswordChangeRequired);
+        try
+        {
+            return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
+                .SetProperty(user => user.UserName, userName)));
+        }
+        catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == SQLitePCL.raw.SQLITE_CONSTRAINT_UNIQUE)
+        {
+            throw new ArgumentException("The username is already in use.", nameof(userName), ex);
+        }
+    }
+
+    private bool CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,
+        CredentialVersion updated, Func<IQueryable<UserEntity>, int> save)
+    {
         lock (_gate)
         {
             if (_current != version || !version.WebSessions.Exists(s => s.Id == webSessionId))
                 return false;
 
-            // A single SQLite statement commits both fields before the active version changes.
-            var changed = db.Users
-                .Where(user => user.UserId == _userId && user.PasswordHash == version.PasswordHash)
-                .ExecuteUpdate(setters => setters
-                    .SetProperty(user => user.PasswordHash, updated.PasswordHash)
-                    .SetProperty(user => user.PasswordChangeRequired, false));
-            if (changed != 1)
+            // Commit only the requested fields before switching credentials and revoking old connections.
+            var owner = db.Users.Where(user => user.UserId == _userId &&
+                user.UserName == version.UserName && user.PasswordHash == version.PasswordHash);
+            if (save(owner) != 1)
                 return false;
 
             _current = updated;
