@@ -37,7 +37,6 @@ public class FileCredentialCheckerTests
             JsonSerializer.Deserialize<JsonElement>(second).GetProperty("PasswordHash").GetString());
 
         var checker = FileCredentialChecker.Open(_root.FullName, "replacement", "different");
-        Assert.IsNotNull(checker);
         Assert.IsTrue(checker.Check("user", password));
         Assert.IsFalse(checker.Check("wrong", password));
         Assert.IsFalse(checker.Check("user", "example"));
@@ -61,6 +60,7 @@ public class FileCredentialCheckerTests
     }
 
     [TestMethod]
+    [DataRow(null, null)]
     [DataRow(null, "secret")]
     [DataRow("user", null)]
     [DataRow("user:name", "secret")]
@@ -70,7 +70,6 @@ public class FileCredentialCheckerTests
         Assert.ThrowsExactly<InvalidDataException>(() => FileCredentialChecker.Open(_root.FullName, name, password));
         Assert.IsFalse(File.Exists(SettingsPath));
         var checker = FileCredentialChecker.Open(_root.FullName, "user", "secret");
-        Assert.IsNotNull(checker);
         Assert.IsTrue(checker.Check("user", "secret"));
     }
 
@@ -80,7 +79,6 @@ public class FileCredentialCheckerTests
         const string password = "example:password";
         FileCredentialChecker.Open(_root.FullName, "user", password);
         var checker = FileCredentialChecker.Open(_root.FullName, null, null);
-        Assert.IsNotNull(checker);
         var token = TestContext.CancellationTokenSource.Token;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");

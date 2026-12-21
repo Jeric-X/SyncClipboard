@@ -49,9 +49,9 @@ Once the file exists, changing environment variables will not reset the password
 
 ## 已有部署 | Existing installations
 
-已有部署请保留原配置。没有新凭据文件且未提供首次设置变量时，服务优先使用原有的 `SYNCCLIPBOARD_USERNAME` 和 `SYNCCLIPBOARD_PASSWORD`，其次使用 `appsettings.json` 中的 `AppSettings.UserName` 和 `AppSettings.Password`。请提供完整的一对凭据。本版本不会自动迁移旧配置。
+如果数据目录中还没有 `server-settings.json`，请保留原数据目录并按首次启动步骤设置凭据。本版本不使用旧环境变量或 `appsettings.json` 中的账号密码登录，也不会自动迁移或删除旧凭据。
 
-Keep your existing configuration when upgrading. Without a credentials file or initial variables, the server uses the existing `SYNCCLIPBOARD_USERNAME` and `SYNCCLIPBOARD_PASSWORD` pair first, then `AppSettings.UserName` and `AppSettings.Password` in `appsettings.json`. Both values are required. This version does not automatically migrate legacy credentials.
+If your data directory has no `server-settings.json`, keep the same directory and follow the first-start instructions to set credentials. This version does not authenticate with, migrate, or delete credentials from the old environment variables or `appsettings.json`.
 
 ## 服务端配置 | Server configuration
 
