@@ -26,9 +26,8 @@ public class Program
 
         EnsureAppSettingsExists(builder.Environment.ContentRootPath, builder.Configuration);
 
-        var credentials = FileCredentialChecker.Open(builder.Environment.ContentRootPath,
-            Environment.GetEnvironmentVariable("SYNCCLIPBOARD_INITIAL_USERNAME"),
-            Environment.GetEnvironmentVariable("SYNCCLIPBOARD_INITIAL_PASSWORD"));
+        var credentials = StandaloneCredentials.Open(builder.Environment.ContentRootPath,
+            builder.Configuration, Environment.GetEnvironmentVariable);
         builder.Services.AddSingleton<ICredentialChecker>(credentials);
         builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
         var app = Web.Configure(builder);

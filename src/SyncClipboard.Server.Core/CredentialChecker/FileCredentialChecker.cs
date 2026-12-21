@@ -9,7 +9,7 @@ namespace SyncClipboard.Server.Core.CredentialChecker;
 
 public sealed class FileCredentialChecker : ICredentialChecker
 {
-    private sealed record Credentials(string UserName, string PasswordHash);
+    private sealed record Credentials(string UserName, string PasswordHash, bool PasswordChangeRequired = false);
 
     private const int Iterations = 100_000;
     private static readonly PasswordHasher<string> Hasher = new(Options.Create(new PasswordHasherOptions
@@ -21,11 +21,16 @@ public sealed class FileCredentialChecker : ICredentialChecker
 
     private FileCredentialChecker(Credentials credentials) => _credentials = credentials;
 
+    public bool PasswordChangeRequired => _credentials.PasswordChangeRequired;
+
     public bool Check(string name, string password) =>
         name == _credentials.UserName &&
         Hasher.VerifyHashedPassword(name, _credentials.PasswordHash, password) != PasswordVerificationResult.Failed;
 
-    public static FileCredentialChecker Open(string directory, string? initialUserName, string? initialPassword)
+    public static FileCredentialChecker Open(string directory, string? initialUserName, string? initialPassword) =>
+        Open(directory, () => (initialUserName, initialPassword));
+
+    internal static FileCredentialChecker Open(string directory, Func<(string? UserName, string? Password)> initialize)
     {
         var path = Path.Combine(directory, "server-settings.json");
         try
@@ -43,11 +48,13 @@ public sealed class FileCredentialChecker : ICredentialChecker
         }
         catch (FileNotFoundException) when (new FileInfo(path).LinkTarget is null)
         {
+            var (initialUserName, initialPassword) = initialize();
             if (!ValidName(initialUserName) || string.IsNullOrWhiteSpace(initialPassword))
                 throw new InvalidDataException(
-                    "Set SYNCCLIPBOARD_INITIAL_USERNAME (without ':') and SYNCCLIPBOARD_INITIAL_PASSWORD on first start.");
+                    "Set SYNCCLIPBOARD_USERNAME (without ':') and SYNCCLIPBOARD_PASSWORD on first start.");
 
-            var initial = new Credentials(initialUserName, Hasher.HashPassword(initialUserName, initialPassword));
+            var initial = new Credentials(initialUserName, Hasher.HashPassword(initialUserName, initialPassword),
+                PasswordChangeRequired: true);
             SaveNew(path, initial);
             return new(initial);
         }

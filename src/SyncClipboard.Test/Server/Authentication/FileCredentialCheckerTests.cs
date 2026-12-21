@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SyncClipboard.Core.Interfaces;
@@ -17,6 +18,7 @@ public class FileCredentialCheckerTests
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
     private string SettingsPath => Path.Combine(_root.FullName, "server-settings.json");
+    private string LegacyPath => Path.Combine(_root.FullName, "appsettings.json");
     public TestContext TestContext { get; set; } = null!;
 
     [TestCleanup]
@@ -73,12 +75,113 @@ public class FileCredentialCheckerTests
         Assert.IsTrue(checker.Check("user", "secret"));
     }
 
+    private FileCredentialChecker OpenStandalone(string? name = null, string? password = null)
+    {
+        using var configuration = new ConfigurationManager();
+        configuration.AddJsonFile(LegacyPath, optional: true, reloadOnChange: false);
+        return StandaloneCredentials.Open(_root.FullName, configuration, key => key switch
+        {
+            "SYNCCLIPBOARD_USERNAME" => name,
+            "SYNCCLIPBOARD_PASSWORD" => password,
+            _ => null
+        });
+    }
+
+    [TestMethod]
+    public void EnvironmentCredentials_WinOnceEvenWithOldVolumeTemplate()
+    {
+        File.WriteAllText(LegacyPath, """{"AppSettings":{"UserName":"your_username","Password":"your_password"}}""");
+        var checker = OpenStandalone("env", "old:secret");
+        Assert.IsTrue(checker.Check("env", "old:secret"));
+        Assert.DoesNotContain("old:secret", File.ReadAllText(SettingsPath));
+
+        File.WriteAllText(LegacyPath, """{"AppSettings":{"UserName":"file","Password":"new"}}""");
+        var restarted = OpenStandalone("changed", "different");
+        Assert.IsTrue(restarted.Check("env", "old:secret"));
+        Assert.IsTrue(restarted.PasswordChangeRequired);
+        Assert.IsFalse(restarted.Check("changed", "different"));
+        Assert.IsFalse(restarted.Check("file", "new"));
+    }
+
+    [TestMethod]
+    public void LegacyConfiguration_CanRetryAndOnlyClearsImportedPassword()
+    {
+        const string json = """
+            {
+              // Keep deployment settings
+              "appSettings": { "UserName": "admin", "PASSWORD": "old\u003Asecret", "MaxSavedHistoryCount": 12, },
+              "Other": { "Password": "unrelated" }
+            }
+            """;
+        var invalid = json.Replace("admin", "invalid:name");
+        File.WriteAllText(LegacyPath, invalid);
+        Assert.ThrowsExactly<InvalidDataException>(() => OpenStandalone());
+        Assert.AreEqual(invalid, File.ReadAllText(LegacyPath));
+        Assert.IsFalse(File.Exists(SettingsPath));
+
+        File.WriteAllText(LegacyPath, json);
+        var checker = OpenStandalone("ignored", null);
+        Assert.IsTrue(checker.Check("admin", "old:secret"));
+        var cleaned = File.ReadAllText(LegacyPath);
+        Assert.Contains("// Keep deployment settings", cleaned);
+        Assert.Contains("\"MaxSavedHistoryCount\": 12", cleaned);
+        Assert.Contains("\"Password\": \"unrelated\"", cleaned);
+        using var legacy = new ConfigurationManager();
+        legacy.AddJsonFile(LegacyPath);
+        // A rolled-back server uses "admin" for null and never passes a colon through Basic authentication.
+        Assert.AreNotEqual("old:secret", legacy["AppSettings:Password"]);
+        Assert.Contains(":", legacy["AppSettings:Password"] ?? "admin");
+        var restarted = OpenStandalone();
+        Assert.IsTrue(restarted.Check("admin", "old:secret"));
+        Assert.IsTrue(restarted.PasswordChangeRequired);
+
+        File.Delete(SettingsPath);
+        Assert.ThrowsExactly<InvalidDataException>(() => OpenStandalone());
+    }
+
+    [TestMethod]
+    public void NumericConfigurationPassword_IsImportedAndCleared()
+    {
+        File.WriteAllText(LegacyPath, """{"AppSettings":{"Password":123456789}}""");
+        Assert.IsTrue(OpenStandalone().Check("admin", "123456789"));
+        Assert.DoesNotContain("123456789", File.ReadAllText(LegacyPath));
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    [TestCategory("PlatformLinux")]
+    [TestCategory("PlatformMacOS")]
+    public void ReadOnlyConfiguration_IsImportedWithoutReplacement()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            Assert.Inconclusive("Requires read-only file attribute support.");
+
+        const string json = """{"AppSettings":{"UserName":"your_username","Password":"custom"}}""";
+        File.WriteAllText(LegacyPath, json);
+        File.SetAttributes(LegacyPath, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.IsTrue(OpenStandalone().Check("your_username", "custom"));
+            Assert.AreEqual(json, File.ReadAllText(LegacyPath));
+            Assert.IsTrue(File.GetAttributes(LegacyPath).HasFlag(FileAttributes.ReadOnly));
+        }
+        finally
+        {
+            File.SetAttributes(LegacyPath, FileAttributes.Normal);
+        }
+
+        File.WriteAllText(LegacyPath, """{"AppSettings":{"UserName":"other","Password":"replacement"}}""");
+        Assert.IsTrue(OpenStandalone().Check("your_username", "custom"));
+    }
+
     [TestMethod]
     public async Task OfficialClient_AuthenticatesWithFullPasswordAfterRestart()
     {
         const string password = "example:password";
-        FileCredentialChecker.Open(_root.FullName, "user", password);
-        var checker = FileCredentialChecker.Open(_root.FullName, null, null);
+        var initial = OpenStandalone("user", password);
+        Assert.IsTrue(initial.PasswordChangeRequired);
+        var checker = OpenStandalone();
+        Assert.IsTrue(checker.PasswordChangeRequired);
         var token = TestContext.CancellationTokenSource.Token;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
