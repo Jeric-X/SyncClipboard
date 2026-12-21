@@ -1,4 +1,3 @@
-using System.Security.AccessControl;
 using System.Text;
 using System.Text.Json;
 
@@ -39,10 +38,6 @@ public static class StandaloneCredentials
         if (importedPassword is not null)
             RemoveImportedPassword(Path.Combine(directory, "appsettings.json"), importedPassword);
 
-        if (checker.PasswordChangeRequired)
-            Console.Error.WriteLine("Change the password and remove any legacy credentials " +
-                "from environment variables, mounted configuration files and backups.");
-
         return checker;
     }
 
@@ -60,7 +55,7 @@ public static class StandaloneCredentials
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // A bind mount can reject replacement even when the file looks writable.
         }
@@ -68,39 +63,23 @@ public static class StandaloneCredentials
         Console.Error.WriteLine("Credentials saved. Remove the legacy AppSettings password from the external configuration.");
     }
 
-    private static FileStream CreateTemporaryFile(string path, string temporary)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            // Protect other secrets in the temporary copy before writing any bytes.
-            var security = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);
-            return new FileInfo(temporary).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None,
-                4096, FileOptions.None, security);
-        }
-
-        return new FileStream(temporary, new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.Write,
-            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
-        });
-    }
-
     private static void ReplacePassword(string path, byte[] json, Range range)
     {
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
         try
         {
-            using (var file = CreateTemporaryFile(path, temporary))
+            using (var file = new FileStream(temporary, options))
             {
                 file.Write(json.AsSpan(0, range.Start.Value));
                 JsonSerializer.Serialize(file, MigratedPassword);
                 file.Write(json.AsSpan(range.End.Value));
                 file.Flush(true);
             }
-            File.Replace(temporary, path, null);
+            File.Move(temporary, path, overwrite: true);
         }
         finally
         {
