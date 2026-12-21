@@ -10,14 +10,7 @@ internal static class ServerDatabaseFile
     {
         var target = Path.Combine(directory, Name);
         var source = Path.Combine(directory, "history.db");
-        if (File.Exists(target))
-        {
-            // Retry after an interruption between archiving the old file and creating the downgrade guard.
-            if (!Path.Exists(source) && File.Exists(source + ".bak"))
-                Directory.CreateDirectory(source);
-            return;
-        }
-        if (!File.Exists(source))
+        if (File.Exists(target) || !File.Exists(source))
             return;
 
         if (HasJournalFiles(target))
@@ -36,24 +29,53 @@ internal static class ServerDatabaseFile
             File.Delete(temporary);
         }
 
-        var backup = source + ".bak";
-        if (Path.Exists(backup) || HasJournalFiles(backup))
-            backup = $"{source}.{Guid.NewGuid():N}.bak";
-
+        // Stage the backup beside the original so the final directory also blocks older servers
+        // from creating an empty history.db and deleting attachments as orphans.
+        var staging = $"{source}.{Guid.NewGuid():N}.backup";
         try
         {
-            File.Move(source, backup);
+            Directory.CreateDirectory(staging);
+            File.Move(source, Path.Combine(staging, "history.db.bak"));
+            Directory.Move(staging, source);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            logger.LogWarning(ex, "Could not rename history.db after migration. Using server.db and leaving history.db in place.");
+            if (logger.IsEnabled(LogLevel.Warning))
+                logger.LogWarning(ex, "Could not finish archiving history.db. Using server.db. Check {Staging} before downgrading.", staging);
             return;
         }
 
-        // An older server would otherwise create an empty history.db and delete all attachments as orphans.
-        Directory.CreateDirectory(source);
-        if (logger.IsEnabled(LogLevel.Information))
-            logger.LogInformation("Migrated history.db to server.db. Original database retained at {Backup}", backup);
+        WriteDowngradeNotice(source, logger);
+        logger.LogInformation("Migrated history.db to server.db. Original database retained in history.db/history.db.bak.");
+    }
+
+    private static void WriteDowngradeNotice(string path, ILogger logger)
+    {
+        const string notice = """
+            SyncClipboard 服务端数据库降级保护
+
+            当前数据库是上一级目录中的 server.db，请勿删除。本目录中的 history.db.bak 是升级前的数据库备份。
+            此目录防止旧版服务端创建空的 history.db，误删已有的历史附件。
+            只有确认升级后数据没有丢失，并且确定以后不会降级，才可以自行删除整个目录及其中的备份。
+
+            SyncClipboard server database downgrade protection
+
+            Do not delete server.db in the parent directory. It is the active database.
+            This directory holds the pre-upgrade backup, history.db.bak, and prevents older servers
+            from creating an empty history.db and deleting existing history attachments.
+            You may delete this entire directory and its backup only after confirming that no data
+            was lost during the upgrade and that you will not downgrade.
+            """;
+        try
+        {
+            using var file = new FileStream(Path.Combine(path, "NOTICE.txt"), FileMode.CreateNew, FileAccess.Write);
+            using var writer = new StreamWriter(file);
+            writer.WriteLine(notice);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not write the downgrade notice in the history.db directory.");
+        }
     }
 
     private static void PrepareForCopy(string source)

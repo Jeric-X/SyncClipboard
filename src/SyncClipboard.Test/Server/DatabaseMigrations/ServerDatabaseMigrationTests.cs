@@ -18,6 +18,7 @@ public class ServerDatabaseMigrationTests
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
     private string DataDir => Path.Combine(_root.FullName, "server", "data");
     private string Legacy => Path.Combine(DataDir, "history.db");
+    private string Backup => Path.Combine(Legacy, "history.db.bak");
     private string Current => Path.Combine(DataDir, "server.db");
 
     [TestCleanup]
@@ -91,7 +92,11 @@ public class ServerDatabaseMigrationTests
         Start();
         using (var downgraded = Open(Legacy))
             Assert.Throws<SqliteException>(() => downgraded.Database.OpenConnection());
-        foreach (var path in new[] { Current, Legacy + ".bak" })
+        var notice = File.ReadAllText(Path.Combine(Legacy, "NOTICE.txt"));
+        Assert.Contains("server.db", notice);
+        Assert.Contains("history.db.bak", notice);
+
+        foreach (var path in new[] { Current, Backup })
         {
             using var db = Open(path);
             var row = db.HistoryRecords.Single();
@@ -104,7 +109,7 @@ public class ServerDatabaseMigrationTests
         using (var db = Open(Current))
             db.HistoryRecords.ExecuteDelete();
         Start();
-        using var backup = Open(Legacy + ".bak");
+        using var backup = Open(Backup);
         Assert.AreEqual("saved", backup.HistoryRecords.Single().Title);
         using var active = Open(Current);
         Assert.IsEmpty(active.HistoryRecords);
@@ -126,11 +131,10 @@ public class ServerDatabaseMigrationTests
     }
 
     [TestMethod]
-    public void FailedUpgrade_LeavesSourceForRetryAndPreservesPreviousBackup()
+    public void FailedUpgrade_LeavesSourceForRetryAndAllowsBackupRemovalAfterRecovery()
     {
         Directory.CreateDirectory(DataDir);
         File.WriteAllText(Legacy, "invalid database");
-        File.WriteAllText(Legacy + ".bak", "earlier backup");
         Assert.Throws<SqliteException>(Start);
         Assert.IsFalse(File.Exists(Current));
         Assert.AreEqual("invalid database", File.ReadAllText(Legacy));
@@ -144,10 +148,11 @@ public class ServerDatabaseMigrationTests
         }
         Start();
 
-        Assert.AreEqual("earlier backup", File.ReadAllText(Legacy + ".bak"));
-        Assert.IsTrue(Directory.Exists(Legacy));
-        using var backup = Open(Directory.GetFiles(DataDir, "history.db.*.bak").Single());
-        Assert.AreEqual("recovered", backup.HistoryRecords.Single().Text);
+        using (var backup = Open(Backup))
+            Assert.AreEqual("recovered", backup.HistoryRecords.Single().Text);
+
+        Directory.Delete(Legacy, recursive: true);
+        Start();
         using var active = Open(Current);
         Assert.AreEqual("recovered", active.HistoryRecords.Single().Text);
     }
