@@ -2,7 +2,9 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.Options;
+using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 
 namespace SyncClipboard.Server.Core;
@@ -47,6 +49,14 @@ public class BasicAuthenticationHandler(
                 return null;
 
             identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
+
+            // Password changes validate the session at commit time and must return their own result.
+            var action = Context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+            if (action?.ControllerTypeInfo != typeof(PasswordController))
+            {
+                var revoked = file.GetSessionRevocation(sessionId);
+                Response.RegisterForDispose(revoked.Register(Context.Abort));
+            }
         }
         else if (!checker.Check(name, password))
         {
