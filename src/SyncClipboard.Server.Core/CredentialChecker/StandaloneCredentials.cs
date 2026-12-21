@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -7,28 +8,56 @@ public static class StandaloneCredentials
 {
     // Old Basic authentication splits on every colon, and a null password falls back to "admin".
     private const string MigratedPassword = ":migrated:";
+    private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
     public static FileCredentialChecker Open(string directory, IConfiguration configuration,
-        Func<string, string?> getEnvironment)
+        Func<string, string?> getEnvironment, TextWriter? output = null)
     {
         string? importedPassword = null;
+        string? displayName = null;
+        string? generatedPassword = null;
         var checker = FileCredentialChecker.Open(directory, () =>
         {
             var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
             var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
             // The old host ignored both variables unless both were non-empty.
-            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(password))
-            {
-                name = configuration["AppSettings:UserName"] ?? "admin";
-                password = configuration["AppSettings:Password"];
-                if (password == MigratedPassword)
-                    throw new InvalidDataException("Restore server-settings.json. The old password was already migrated.");
+            if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(password))
+                return (name, password);
 
-                importedPassword = password;
+            var settings = configuration.GetSection("AppSettings");
+            if (settings.GetChildren().Any(section => section.Key.Equals("UserName", StringComparison.OrdinalIgnoreCase)
+                || section.Key.Equals("Password", StringComparison.OrdinalIgnoreCase)))
+            {
+                importedPassword = settings["Password"];
+                if (string.IsNullOrWhiteSpace(importedPassword) || importedPassword == MigratedPassword)
+                    throw new InvalidDataException("Restore server-settings.json or supply the original credentials.");
+
+                return (settings["UserName"] ?? "admin", importedPassword);
             }
 
-            return (name, password);
+            // The server creates its data directory on startup, even with no clipboard history.
+            if (Path.Exists(Path.Combine(directory, "server")))
+                throw new InvalidDataException(
+                    "Existing server data found. Restore server-settings.json or the original credentials.");
+
+            if (name?.Any(char.IsControl) == true)
+                throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
+
+            displayName = name ?? RandomNumberGenerator.GetString(Alphabet, 12);
+            if (password is null)
+                generatedPassword = RandomNumberGenerator.GetString(Alphabet, 24);
+
+            return (displayName, password ?? generatedPassword);
         });
+
+        // Only the creator reaches this point with a generated value, after the atomic save.
+        if (displayName is not null)
+        {
+            output ??= Console.Out;
+            output.WriteLine($"Initial username: {displayName}");
+            if (generatedPassword is not null)
+                output.WriteLine($"Initial password: {generatedPassword}");
+        }
 
         if (importedPassword is not null)
             RemoveImportedPassword(Path.Combine(directory, "appsettings.json"), importedPassword);
