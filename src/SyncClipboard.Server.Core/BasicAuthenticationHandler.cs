@@ -16,29 +16,27 @@ public class BasicAuthenticationHandler(
 {
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var authHeader = Request.Headers.Authorization.ToString();
-        if (authHeader?.StartsWith("basic", StringComparison.OrdinalIgnoreCase) == true)
+        const string prefix = "Basic ";
+        var header = Request.Headers.Authorization.ToString();
+        if (header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {
-            var token = authHeader["Basic ".Length..].Trim();
-            var credentialstring = Encoding.UTF8.GetString(Convert.FromBase64String(token));
-            var credentials = credentialstring.Split(':');
-            if (checker.Check(credentials[0], credentials[1]))
+            var token = header.AsSpan(prefix.Length).Trim();
+            var bytes = new byte[token.Length];
+            if (Convert.TryFromBase64Chars(token, bytes, out var length))
             {
-                var claims = new[] { new Claim("name", credentials[0]), new Claim(ClaimTypes.Role, "Admin") };
-                var identity = new ClaimsIdentity(claims, "Basic");
-                var claimsPrincipal = new ClaimsPrincipal(identity);
-                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(claimsPrincipal, Scheme.Name)));
+                var credentials = Encoding.UTF8.GetString(bytes, 0, length).Split(':', 2);
+                if (credentials.Length == 2 && checker.Check(credentials[0], credentials[1]))
+                {
+                    var claims = new[] { new Claim("name", credentials[0]), new Claim(ClaimTypes.Role, "Admin") };
+                    var identity = new ClaimsIdentity(claims, "Basic");
+                    var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name);
+                    return Task.FromResult(AuthenticateResult.Success(ticket));
+                }
             }
+        }
 
-            Response.StatusCode = 401;
-            Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
-            return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
-        }
-        else
-        {
-            Response.StatusCode = 401;
-            Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
-            return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
-        }
+        Response.StatusCode = 401;
+        Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
+        return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
     }
 }

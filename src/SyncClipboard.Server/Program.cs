@@ -28,21 +28,34 @@ public class Program
 
         EnsureAppSettingsExists(builder.Environment.ContentRootPath, builder.Configuration);
 
-        var envUsername = Environment.GetEnvironmentVariable(ENV_VAR_USERNAME);
-        var envPassword = Environment.GetEnvironmentVariable(ENV_VAR_PASSWORD);
-        if (!string.IsNullOrEmpty(envUsername) && !string.IsNullOrEmpty(envPassword))
-        {
-            builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ =>
-                new StaticCredentialChecker(envUsername, envPassword)
-            );
-        }
-        else
-        {
-            builder.Services.AddSingleton<ICredentialChecker, FileCredentialChecker>();
-        }
+        var credentials = FileCredentialChecker.Open(builder.Environment.ContentRootPath,
+            Environment.GetEnvironmentVariable("SYNCCLIPBOARD_INITIAL_USERNAME"),
+            Environment.GetEnvironmentVariable("SYNCCLIPBOARD_INITIAL_PASSWORD"));
+        builder.Services.AddSingleton<ICredentialChecker>(credentials ?? GetLegacyCredentials(builder.Configuration));
         builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
         var app = Web.Configure(builder);
         app.Run();
+    }
+
+    private static ICredentialChecker GetLegacyCredentials(ConfigurationManager configuration)
+    {
+        var userName = Environment.GetEnvironmentVariable(ENV_VAR_USERNAME);
+        var password = Environment.GetEnvironmentVariable(ENV_VAR_PASSWORD);
+        if (!string.IsNullOrEmpty(userName) && !string.IsNullOrEmpty(password))
+            return new StaticCredentialChecker(userName, password);
+
+        if (!string.IsNullOrEmpty(configuration["AppSettings:UserName"]) &&
+            !string.IsNullOrEmpty(configuration["AppSettings:Password"]))
+            return new LegacyCredentialChecker(configuration);
+
+        throw new InvalidDataException("Set SYNCCLIPBOARD_INITIAL_USERNAME and SYNCCLIPBOARD_INITIAL_PASSWORD on first start.");
+    }
+
+    private sealed class LegacyCredentialChecker(IConfiguration configuration) : ICredentialChecker
+    {
+        public bool Check(string name, string password) =>
+            name.Length > 0 && password.Length > 0 &&
+            name == configuration["AppSettings:UserName"] && password == configuration["AppSettings:Password"];
     }
 
     private static void EnsureAppSettingsExists(string contentRootPath, ConfigurationManager configurationManager)
