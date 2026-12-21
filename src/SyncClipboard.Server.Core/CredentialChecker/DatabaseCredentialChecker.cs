@@ -93,8 +93,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             _current.WebSessions.RemoveAll(s => s.Id == sessionId);
     }
 
-    internal bool ChangePassword(ServerDbContext db, string? versionId, string currentPassword, string newPassword,
-        string? webSessionId = null)
+    internal bool ChangePassword(ServerDbContext db, string? versionId, string? webSessionId,
+        string currentPassword, string newPassword)
     {
         var version = _current;
         var name = version.UserName;
@@ -109,7 +109,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         var updated = new CredentialVersion(name, Hasher.HashPassword(name, newPassword), passwordChangeRequired: false);
         lock (_gate)
         {
-            if (_current != version || (webSessionId != null && !version.WebSessions.Exists(s => s.Id == webSessionId)))
+            if (_current != version || !version.WebSessions.Exists(s => s.Id == webSessionId))
                 return false;
 
             // A single SQLite statement commits both fields before the active version changes.

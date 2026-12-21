@@ -252,7 +252,7 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
-    public async Task BasicAndCookie_OnlyAuthenticateTheirOwnRoutesAndShareRevocation()
+    public async Task BasicAndCookie_OnlyAuthenticateTheirOwnRoutes()
     {
         await using var app = _host.Configure("user", Original);
         await app.StartAsync(Token);
@@ -272,13 +272,6 @@ public class WebAuthenticationTests
         }
         using var negotiate = await client.PostAsync(SignalRConstants.HubPath + "/negotiate", null, Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, negotiate.StatusCode);
-        var change = new { currentPassword = Original, newPassword = Replacement };
-        using var denied = await client.PostAsJsonAsync("/api/password", change, Token);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
-        client.DefaultRequestHeaders.Authorization = Basic;
-        using var changed = await client.PostAsJsonAsync("/api/password", change, Token);
-        Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
-        await CheckAccount(client, null);
     }
 
     [TestMethod]

@@ -11,7 +11,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 [ApiController]
 [Consumes("application/json")]
 [RequestSizeLimit(256 * 1024)]
-public class PasswordController(ICredentialChecker checker, ServerDbContext db,
+public class PasswordController(DatabaseCredentialChecker credentials, ServerDbContext db,
     ILogger<PasswordController> logger) : ControllerBase
 {
     public sealed class PasswordChangeRequest
@@ -20,35 +20,17 @@ public class PasswordController(ICredentialChecker checker, ServerDbContext db,
         public required string NewPassword { get; init; }
     }
 
-    [Authorize]
-    [ChangesPassword]
-    [HttpPost("api/password")]
-    public IActionResult ChangePassword(PasswordChangeRequest request) => Change(request);
-
     [Authorize(Policy = WebAuthentication.Session)]
     [ChangesPassword]
     [HttpPut("api/account/password")]
-    public async Task<IActionResult> ChangeWebPassword(PasswordChangeRequest request)
+    public async Task<IActionResult> ChangePassword(PasswordChangeRequest request)
     {
-        var result = Change(request);
-        if (result is NoContentResult)
-            await HttpContext.SignOutAsync(WebAuthentication.Cookie);
-
-        return result;
-    }
-
-    private IActionResult Change(PasswordChangeRequest request)
-    {
-        if (checker is not DatabaseCredentialChecker credentials)
-            return NotFound();
-
         try
         {
             var versionId = User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
             var webSessionId = User.FindFirstValue(ClaimTypes.Sid);
-            return credentials.ChangePassword(db, versionId, request.CurrentPassword, request.NewPassword, webSessionId)
-                ? NoContent()
-                : Unauthorized();
+            if (!credentials.ChangePassword(db, versionId, webSessionId, request.CurrentPassword, request.NewPassword))
+                return Unauthorized();
         }
         catch (ArgumentException)
         {
@@ -59,5 +41,8 @@ public class PasswordController(ICredentialChecker checker, ServerDbContext db,
             logger.LogError(ex, "Failed to save the new server password.");
             return Problem("Unable to update the server credentials.");
         }
+
+        await HttpContext.SignOutAsync(WebAuthentication.Cookie);
+        return NoContent();
     }
 }
