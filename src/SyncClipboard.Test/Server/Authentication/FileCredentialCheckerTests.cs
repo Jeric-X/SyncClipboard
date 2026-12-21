@@ -75,7 +75,7 @@ public class FileCredentialCheckerTests
         Assert.IsTrue(checker.Check("user", "secret"));
     }
 
-    private FileCredentialChecker OpenStandalone(string? name = null, string? password = null)
+    private FileCredentialChecker OpenStandalone(string? name = null, string? password = null, TextWriter? output = null)
     {
         using var configuration = new ConfigurationManager();
         configuration.AddJsonFile(LegacyPath, optional: true, reloadOnChange: false);
@@ -84,7 +84,98 @@ public class FileCredentialCheckerTests
             "SYNCCLIPBOARD_USERNAME" => name,
             "SYNCCLIPBOARD_PASSWORD" => password,
             _ => null
-        });
+        }, output ?? TextWriter.Null);
+    }
+
+    private static (string Name, string Password) ReadGeneratedCredentials(StringWriter output)
+    {
+        using var reader = new StringReader(output.ToString());
+        var name = reader.ReadLine();
+        var password = reader.ReadLine();
+        Assert.IsTrue(name is not null && name.StartsWith("Initial username: ", StringComparison.Ordinal));
+        Assert.IsTrue(password is not null && password.StartsWith("Initial password: ", StringComparison.Ordinal));
+        Assert.AreEqual(-1, reader.Peek());
+        return (name["Initial username: ".Length..], password["Initial password: ".Length..]);
+    }
+
+    [TestMethod]
+    [DataRow(null, null)]
+    [DataRow("specified", null)]
+    [DataRow(null, "explicit:secret")]
+    [DataRow("specified", "explicit:secret")]
+    public void FreshInstance_ReportsOnlyGeneratedCredentialsOnce(string? name, string? password)
+    {
+        using var output = new StringWriter();
+        var initial = OpenStandalone(name, password, output);
+        Assert.IsTrue(initial.PasswordChangeRequired);
+        var saved = File.ReadAllText(SettingsPath);
+        var savedName = JsonSerializer.Deserialize<JsonElement>(saved).GetProperty("UserName").GetString()!;
+        Assert.IsFalse(string.IsNullOrWhiteSpace(savedName) || savedName.Contains(':'));
+        Assert.IsTrue(name is null || name == savedName);
+        if (password is null)
+        {
+            var (generatedName, generatedPassword) = ReadGeneratedCredentials(output);
+            Assert.IsTrue(initial.Check(generatedName, generatedPassword));
+            password = generatedPassword;
+        }
+        else
+        {
+            var expected = name is null ? $"Initial username: {savedName}{output.NewLine}" : "";
+            Assert.IsTrue(output.ToString().AsSpan().SequenceEqual(expected));
+        }
+
+        Assert.IsFalse(saved.Contains(password, StringComparison.Ordinal));
+        Assert.IsTrue(initial.Check(savedName, password));
+        output.GetStringBuilder().Clear();
+        var restarted = OpenStandalone(output: output);
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
+        Assert.IsTrue(restarted.PasswordChangeRequired);
+        Assert.IsTrue(restarted.Check(savedName, password));
+    }
+
+    [TestMethod]
+    public void FreshInstances_GenerateDifferentNamesAndPasswords()
+    {
+        using var first = new StringWriter();
+        using var second = new StringWriter();
+        OpenStandalone(output: first);
+        using var configuration = new ConfigurationManager();
+        StandaloneCredentials.Open(_root.CreateSubdirectory("other").FullName, configuration, _ => null, second);
+        var (firstName, firstPassword) = ReadGeneratedCredentials(first);
+        var (secondName, secondPassword) = ReadGeneratedCredentials(second);
+        Assert.IsTrue(firstName != secondName && firstPassword != secondPassword);
+    }
+
+    [TestMethod]
+    [DataRow("", null)]
+    [DataRow(" ", null)]
+    [DataRow("bad:name", null)]
+    [DataRow("bad\nname", null)]
+    [DataRow(null, "")]
+    [DataRow(null, " ")]
+    public void InvalidExplicitValue_FailsWithoutPrintingCredentials(string? name, string? password)
+    {
+        using var output = new StringWriter();
+        Assert.ThrowsExactly<InvalidDataException>(() => OpenStandalone(name, password, output));
+        Assert.IsFalse(File.Exists(SettingsPath));
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("""{"AppSettings":{"UserName":"old"}}""")]
+    [DataRow("""{"AppSettings":{"Password":null}}""")]
+    public void IncompleteLegacyInstance_RequiresRecovery(string? legacy)
+    {
+        if (legacy is null)
+            _root.CreateSubdirectory("server");
+        else
+            File.WriteAllText(LegacyPath, legacy);
+
+        using var output = new StringWriter();
+        Assert.ThrowsExactly<InvalidDataException>(() => OpenStandalone("specified", null, output));
+        Assert.IsFalse(File.Exists(SettingsPath));
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
     }
 
     [TestMethod]
@@ -175,10 +266,13 @@ public class FileCredentialCheckerTests
     }
 
     [TestMethod]
-    public async Task OfficialClient_AuthenticatesWithFullPasswordAfterRestart()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OfficialClient_AuthenticatesWithFullPasswordAfterRestart(bool generate)
     {
-        const string password = "example:password";
-        var initial = OpenStandalone("user", password);
+        using var output = new StringWriter();
+        var initial = generate ? OpenStandalone(output: output) : OpenStandalone("user", "example:password");
+        var (name, password) = generate ? ReadGeneratedCredentials(output) : ("user", "example:password");
         Assert.IsTrue(initial.PasswordChangeRequired);
         var checker = OpenStandalone();
         Assert.IsTrue(checker.PasswordChangeRequired);
@@ -196,7 +290,7 @@ public class FileCredentialCheckerTests
 
         var config = Mock.Of<IAppConfig>(c => c.AppStringId == "SyncClipboardTests/" && c.AppVersion == "1.0");
         using var adapter = new OfficialAdapter(Mock.Of<ILogger>(), config);
-        var account = new OfficialConfig { RemoteURL = app.Urls.Single(), UserName = "user", Password = password };
+        var account = new OfficialConfig { RemoteURL = app.Urls.Single(), UserName = name, Password = password };
         adapter.SetConfig(account, new());
         await adapter.TestConfigurationAsync(token);
 

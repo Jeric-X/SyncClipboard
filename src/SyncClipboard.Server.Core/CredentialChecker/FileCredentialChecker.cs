@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Cryptography.KeyDerivation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
+using Microsoft.Win32.SafeHandles;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
@@ -33,6 +34,40 @@ public sealed class FileCredentialChecker : ICredentialChecker
     internal static FileCredentialChecker Open(string directory, Func<(string? UserName, string? Password)> initialize)
     {
         var path = Path.Combine(directory, "server-settings.json");
+        if (Load(path) is { } existing)
+            return existing;
+
+        // Serialize first start across processes sharing a volume, before generating any secrets.
+        using var creation = BeginCreation($"{path}.init.tmp");
+        if (Load(path) is { } created)
+            return created;
+
+        var (initialUserName, initialPassword) = initialize();
+        if (!ValidName(initialUserName) || string.IsNullOrWhiteSpace(initialPassword))
+            throw new InvalidDataException(
+                "Check SYNCCLIPBOARD_USERNAME (non-blank, without ':') and SYNCCLIPBOARD_PASSWORD (non-blank).");
+
+        var initial = new Credentials(initialUserName, Hasher.HashPassword(initialUserName, initialPassword),
+            PasswordChangeRequired: true);
+        SaveNew(path, initial);
+        return new(initial);
+    }
+
+    private static SafeFileHandle BeginCreation(string path)
+    {
+        try
+        {
+            return File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.DeleteOnClose);
+        }
+        catch (IOException ex) when (File.Exists(path))
+        {
+            throw new IOException(
+                $"Credential setup in progress. Retry later. If interrupted, stop all instances and remove {path}.", ex);
+        }
+    }
+
+    private static FileCredentialChecker? Load(string path)
+    {
         try
         {
             using var file = File.OpenRead(path);
@@ -48,15 +83,7 @@ public sealed class FileCredentialChecker : ICredentialChecker
         }
         catch (FileNotFoundException) when (new FileInfo(path).LinkTarget is null)
         {
-            var (initialUserName, initialPassword) = initialize();
-            if (!ValidName(initialUserName) || string.IsNullOrWhiteSpace(initialPassword))
-                throw new InvalidDataException(
-                    "Set SYNCCLIPBOARD_USERNAME (without ':') and SYNCCLIPBOARD_PASSWORD on first start.");
-
-            var initial = new Credentials(initialUserName, Hasher.HashPassword(initialUserName, initialPassword),
-                PasswordChangeRequired: true);
-            SaveNew(path, initial);
-            return new(initial);
+            return null;
         }
     }
 

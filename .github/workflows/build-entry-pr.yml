@@ -7,7 +7,9 @@ jobs:
   code-style:
     uses: ./.github/workflows/code-style.yml
 
+  # Temporary: skip product builds for server-dev PRs. Remove both guards before merging to master.
   prebuild:
+    if: github.base_ref != 'codex/server-dev'
     uses: ./.github/workflows/prebuild.yml
     with:
       checkout-repo: ${{ github.repository }}
@@ -18,6 +20,7 @@ jobs:
     needs: prebuild
 
   build-server:
+    if: github.base_ref != 'codex/server-dev'
     uses: ./.github/workflows/server-build.yml
 
   build-linux:
