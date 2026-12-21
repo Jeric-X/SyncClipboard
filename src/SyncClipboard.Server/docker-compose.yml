@@ -8,5 +8,7 @@ services:
     environment:
       - SYNCCLIPBOARD_INITIAL_USERNAME
       - SYNCCLIPBOARD_INITIAL_PASSWORD
+      - SYNCCLIPBOARD_USERNAME
+      - SYNCCLIPBOARD_PASSWORD
     volumes:
       - /data/syncclipboard-server:/app/data
