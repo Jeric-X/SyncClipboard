@@ -5,14 +5,15 @@ using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Utilities;
 using System.Data.Common;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
 [Consumes("application/json")]
 [RequestSizeLimit(256 * 1024)]
-public class PasswordController(DatabaseCredentialChecker credentials, ServerDbContext db,
-    ILogger<PasswordController> logger) : ControllerBase
+public class CredentialsController(DatabaseCredentialChecker credentials, ServerDbContext db,
+    ILogger<CredentialsController> logger) : ControllerBase
 {
     public sealed class PasswordChangeRequest
     {
@@ -20,16 +21,32 @@ public class PasswordController(DatabaseCredentialChecker credentials, ServerDbC
         public required string NewPassword { get; init; }
     }
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed class UserNameChangeRequest
+    {
+        public required string UserName { get; init; }
+    }
+
+    [Authorize(Policy = WebAuthentication.Cookie)]
+    [ChangesCredentials]
+    [HttpPut("api/account/username")]
+    public Task<IActionResult> ChangeUserName(UserNameChangeRequest request) =>
+        SaveChange((version, session) => credentials.ChangeUserName(db, version, session, request.UserName));
+
     [Authorize(Policy = WebAuthentication.Session)]
-    [ChangesPassword]
+    [ChangesCredentials]
     [HttpPut("api/account/password")]
-    public async Task<IActionResult> ChangePassword(PasswordChangeRequest request)
+    public Task<IActionResult> ChangePassword(PasswordChangeRequest request) =>
+        SaveChange((version, session) =>
+            credentials.ChangePassword(db, version, session, request.CurrentPassword, request.NewPassword));
+
+    private async Task<IActionResult> SaveChange(Func<string?, string?, bool> change)
     {
         try
         {
             var versionId = User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
             var webSessionId = User.FindFirstValue(ClaimTypes.Sid);
-            if (!credentials.ChangePassword(db, versionId, webSessionId, request.CurrentPassword, request.NewPassword))
+            if (!change(versionId, webSessionId))
                 return Unauthorized();
         }
         catch (ArgumentException)
@@ -38,7 +55,7 @@ public class PasswordController(DatabaseCredentialChecker credentials, ServerDbC
         }
         catch (DbException ex)
         {
-            logger.LogError(ex, "Failed to save the new server password.");
+            logger.LogError(ex, "Failed to save the new server credentials.");
             return Problem("Unable to update the server credentials.");
         }
 

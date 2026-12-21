@@ -114,8 +114,8 @@ internal static class WebAuthentication
 
     public static void RegisterRevocation(HttpContext http, CancellationToken revoked)
     {
-        // Password changes check the credential version again at commit and must return their own response.
-        if (http.GetEndpoint()?.Metadata.GetMetadata<ChangesPasswordAttribute>() is null)
+        // Credential changes check the credential version again at commit and must return their own response.
+        if (http.GetEndpoint()?.Metadata.GetMetadata<ChangesCredentialsAttribute>() is null)
             http.Response.RegisterForDispose(revoked.Register(http.Abort));
     }
 
@@ -127,4 +127,4 @@ internal static class WebAuthentication
 }
 
 [AttributeUsage(AttributeTargets.Method)]
-internal sealed class ChangesPasswordAttribute : Attribute;
+internal sealed class ChangesCredentialsAttribute : Attribute;

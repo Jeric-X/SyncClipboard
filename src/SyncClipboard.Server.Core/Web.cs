@@ -25,7 +25,7 @@ public class Web
     {
         public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
         {
-            feature.Controllers.Remove(typeof(PasswordController).GetTypeInfo());
+            feature.Controllers.Remove(typeof(CredentialsController).GetTypeInfo());
             feature.Controllers.Remove(typeof(AccountController).GetTypeInfo());
         }
     }

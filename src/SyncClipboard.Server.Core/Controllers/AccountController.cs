@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Services.History;
 using System.Security.Claims;
+using System.Text;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
@@ -36,7 +37,8 @@ public class AccountController(DatabaseCredentialChecker credentials,
         var now = (cookie.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var expires = now + cookie.ExpireTimeSpan;
         var previousId = previous.Principal?.FindFirstValue(ClaimTypes.Sid);
-        if (credentials.StartWebSession(versionId, previousId, now, expires) is not { } sessionId)
+        var passwordBytes = Encoding.UTF8.GetByteCount(request.Password);
+        if (credentials.StartWebSession(versionId, previousId, now, expires, passwordBytes) is not { } sessionId)
             return Unauthorized();
 
         var identity = new ClaimsIdentity(WebAuthentication.Cookie);
