@@ -8,7 +8,7 @@ using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Shared.Utilities;
 
@@ -397,7 +397,7 @@ public class ServerHistoryTagWriteTests
     {
         private const string Text = "tagged text";
         public string Root { get; } = Path.Combine(Path.GetTempPath(), $"SyncClipboard-TagWrites-{Guid.NewGuid():N}");
-        public HistoryDbContext Db { get; } = new();
+        public ServerDbContext Db { get; } = new();
         public List<HistoryRecordDto> Notifications { get; } = [];
         public HistoryService Service { get; private set; } = null!;
         private HistoryController Controller { get; set; } = null!;

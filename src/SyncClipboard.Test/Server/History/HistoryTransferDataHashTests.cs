@@ -13,7 +13,7 @@ using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Shared.Utilities;
@@ -609,7 +609,7 @@ public class HistoryTransferDataHashTests
     private sealed class TestFixture : IAsyncDisposable
     {
         private TestFixture(
-            string rootDirectory, string persistentDirectory, HistoryDbContext dbContext, ServerEnvProvider serverEnv,
+            string rootDirectory, string persistentDirectory, ServerDbContext dbContext, ServerEnvProvider serverEnv,
             HistoryService service)
         {
             RootDirectory = rootDirectory;
@@ -621,7 +621,7 @@ public class HistoryTransferDataHashTests
 
         public string RootDirectory { get; }
         public string PersistentDirectory { get; }
-        public HistoryDbContext DbContext { get; }
+        public ServerDbContext DbContext { get; }
         public ServerEnvProvider ServerEnv { get; }
         public HistoryService Service { get; }
 
@@ -631,12 +631,12 @@ public class HistoryTransferDataHashTests
                 Path.GetTempPath(),
                 $"SyncClipboard-HistoryTransferDataHashTests-{Guid.NewGuid():N}");
             Directory.CreateDirectory(rootDirectory);
-            var dbPath = Path.Combine(rootDirectory, "history.db");
-            var options = new DbContextOptionsBuilder<HistoryDbContext>()
+            var dbPath = Path.Combine(rootDirectory, "server.db");
+            var options = new DbContextOptionsBuilder<ServerDbContext>()
                 .UseSqlite($"Data Source={dbPath}")
                 .Options;
             var serverEnv = new ServerEnvProvider(new TestWebHostEnvironment(rootDirectory));
-            var dbContext = new HistoryDbContext(options, serverEnv);
+            var dbContext = new ServerDbContext(options, serverEnv);
             await dbContext.Database.EnsureCreatedAsync(token);
             var persistentDirectory = serverEnv.GetPersistentDir();
             Directory.CreateDirectory(persistentDirectory);

@@ -5,7 +5,7 @@ using Moq;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
 
@@ -31,7 +31,7 @@ public class ServerHistoryRetentionSettingsTests
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationTokenSource.Token);
         cts.CancelAfter(TimeSpan.FromMinutes(1));
         var token = cts.Token;
-        await using var db = new HistoryDbContext();
+        await using var db = new ServerDbContext();
         db.Database.SetConnectionString("Data Source=:memory:");
         await db.Database.OpenConnectionAsync(token);
         await db.Database.MigrateAsync(token);

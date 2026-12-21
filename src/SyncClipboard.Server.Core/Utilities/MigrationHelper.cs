@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Services;
+
 namespace SyncClipboard.Server.Core.Utilities;
 
 public static class MigrationHelper
@@ -7,7 +8,9 @@ public static class MigrationHelper
     public static void ApplyMigrations(IServiceProvider services, ILogger logger)
     {
         using var scope = services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<HistoryDbContext>();
+        var env = scope.ServiceProvider.GetRequiredService<ServerEnvProvider>();
+        ServerDatabaseFile.MigrateLegacyDatabase(env.GetDbDir(), logger);
+        var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
 
         var clearLock = Environment.GetEnvironmentVariable("CLEAR_SQLITE_LOCK");
         if (!string.IsNullOrEmpty(clearLock) && clearLock.Equals("true", StringComparison.OrdinalIgnoreCase) && db.Database.IsSqlite())
@@ -53,7 +56,7 @@ public static class MigrationHelper
         catch (Exception ex)
         {
             logger?.LogError(ex, "Failed to apply database migrations");
-            Environment.Exit(1);
+            throw;
         }
         finally
         {
