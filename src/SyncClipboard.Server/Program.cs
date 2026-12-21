@@ -30,7 +30,17 @@ public class Program
             builder.Configuration, Environment.GetEnvironmentVariable);
         builder.Services.AddSingleton<ICredentialChecker>(credentials);
         builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
-        var app = Web.Configure(builder);
+        WebApplication app;
+        try
+        {
+            app = Web.Configure(builder);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Failed to configure SyncClipboard Server: {ex.Message}");
+            Environment.ExitCode = 1;
+            return;
+        }
         app.Run();
     }
 

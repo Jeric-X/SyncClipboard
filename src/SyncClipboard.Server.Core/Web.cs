@@ -10,7 +10,6 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
-using SyncClipboard.Server.Core.Utilities.History;
 using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
@@ -49,7 +48,7 @@ public class Web
         services.AddMemoryCache();
         services.AddSignalR();
 
-        services.AddDbContext<HistoryDbContext>();
+        services.AddDbContext<ServerDbContext>();
         services.AddScoped<HistoryService>();
 
         // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
@@ -71,7 +70,15 @@ public class Web
         });
         var app = builder.Build();
 
-        MigrationHelper.EnsureDBMigrations(app.Services, app.Lifetime);
+        try
+        {
+            MigrationHelper.EnsureDBMigrations(app.Services, app.Lifetime);
+        }
+        catch
+        {
+            ((IDisposable)app).Dispose();
+            throw;
+        }
 
         if (app.Environment.IsDevelopment() || useSwagger)
         {

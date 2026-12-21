@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Shared.Models;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Server.Core.Utilities.History;
 using SyncClipboard.Shared.Utilities;
 using Microsoft.AspNetCore.SignalR;
@@ -16,13 +17,13 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
     public const string HARD_CODED_USER_ID = "default_user";
 
     private readonly IOptions<AppSettings> _options;
-    private readonly HistoryDbContext _dbContext;
+    private readonly ServerDbContext _dbContext;
     private readonly string _persistentDir;
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext;
     private static readonly SemaphoreSlim _processSem = new(1, 1);
     private readonly SemaphoreSlim _sem;
 
-    public HistoryService(HistoryDbContext dbContext,
+    public HistoryService(ServerDbContext dbContext,
         IProfileEnv profileEnv,
         IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
         IOptions<AppSettings>? options = null)

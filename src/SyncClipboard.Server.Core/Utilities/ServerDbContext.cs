@@ -1,29 +1,25 @@
-
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 
-namespace SyncClipboard.Server.Core.Utilities.History;
+namespace SyncClipboard.Server.Core.Utilities;
 
-public class HistoryDbContext : DbContext
+public class ServerDbContext : DbContext
 {
     private readonly string _dbPath;
 
-    public HistoryDbContext()
+    public ServerDbContext()
     {
         // Default constructor for design-time services like migrations
-        _dbPath = "history.db";
+        _dbPath = ServerDatabaseFile.Name;
     }
 
-    public HistoryDbContext(DbContextOptions<HistoryDbContext> options, ServerEnvProvider serverEnv) : base(options)
+    public ServerDbContext(DbContextOptions<ServerDbContext> options, ServerEnvProvider serverEnv) : base(options)
     {
         var dataFolder = serverEnv.GetDbDir();
-        if (!Directory.Exists(dataFolder))
-        {
-            Directory.CreateDirectory(dataFolder);
-        }
-        _dbPath = Path.Combine(dataFolder, "history.db");
+        Directory.CreateDirectory(dataFolder);
+        _dbPath = Path.Combine(dataFolder, ServerDatabaseFile.Name);
     }
 
     public DbSet<HistoryRecordEntity> HistoryRecords { get; set; } = null!;

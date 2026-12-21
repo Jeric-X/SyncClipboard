@@ -14,7 +14,7 @@ using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Profiles;
 
 namespace SyncClipboard.Test.Server.History;
@@ -321,7 +321,7 @@ public class ServerHistoryTagQueryTests
 
     private sealed class Fixture : IAsyncDisposable
     {
-        public HistoryDbContext Db { get; } = new();
+        public ServerDbContext Db { get; } = new();
         public HistoryService Service { get; private set; } = null!;
         public HistoryController Controller { get; private set; } = null!;
 
