@@ -34,11 +34,25 @@ public class PasswordChangeTests
     private static AuthenticationHeaderValue Basic(string password) =>
         new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"user:{password}")));
 
-    private static HttpClient Client(WebApplication app, string password)
+    private static HttpClient BasicClient(WebApplication app, string password)
     {
         var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         client.DefaultRequestHeaders.Authorization = Basic(password);
         return client;
+    }
+
+    private static HttpClient Browser(WebApplication app)
+    {
+        var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+        return client;
+    }
+
+    private async Task LoginAsync(HttpClient browser)
+    {
+        var login = new { userName = "user", password = Original };
+        using var response = await browser.PostAsJsonAsync("/api/session", login, Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
     }
 
     private static HubConnection Hub(WebApplication app, string password) =>
@@ -47,7 +61,7 @@ public class PasswordChangeTests
 
     private async Task<HttpStatusCode> ChangeAsync(HttpClient client, string currentPassword, string newPassword)
     {
-        using var response = await client.PostAsJsonAsync("/api/password", new { currentPassword, newPassword }, Token);
+        using var response = await client.PutAsJsonAsync("/api/account/password", new { currentPassword, newPassword }, Token);
         return response.StatusCode;
     }
 
@@ -56,7 +70,7 @@ public class PasswordChangeTests
     {
         await using var app = await StartAsync();
         var checker = AuthenticationTestHost.Credentials(app);
-        using var oldClient = Client(app, Original);
+        using var oldClient = BasicClient(app, Original);
         await using var hub = Hub(app, Original);
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         hub.Closed += _ =>
@@ -66,7 +80,9 @@ public class PasswordChangeTests
         };
         await hub.StartAsync(Token);
 
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(oldClient, Original, Replacement));
+        using var browser = Browser(app);
+        await LoginAsync(browser);
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(browser, Original, Replacement));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
         using var denied = await oldClient.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
@@ -88,9 +104,9 @@ public class PasswordChangeTests
         await using var app = await StartAsync();
         var checker = AuthenticationTestHost.Credentials(app);
         var saved = _host.Owner().PasswordHash;
-        using var client = Client(app, Original);
-        using var unauthorized = Client(app, "wrong");
-        Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(unauthorized, Original, Replacement));
+        using var client = Browser(app);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(client, Original, Replacement));
+        await LoginAsync(client);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(client, "wrong", Replacement));
         Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, Original));
         Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, " "));
@@ -105,7 +121,8 @@ public class PasswordChangeTests
         await using var app = await StartAsync();
         var checker = AuthenticationTestHost.Credentials(app);
         var saved = _host.Owner().PasswordHash;
-        using var client = Client(app, Original);
+        using var client = Browser(app);
+        await LoginAsync(client);
         await using var hub = Hub(app, Original);
         await hub.StartAsync(Token);
 
@@ -129,7 +146,8 @@ public class PasswordChangeTests
     {
         await using var app = await StartAsync();
         var checker = AuthenticationTestHost.Credentials(app);
-        using var client = Client(app, Original);
+        using var client = Browser(app);
+        await LoginAsync(client);
         string[] passwords = [Replacement, "other:password"];
         var results = await Task.WhenAll(passwords.Select(password => ChangeAsync(client, Original, password)));
         CollectionAssert.AreEquivalent(new[] { HttpStatusCode.NoContent, HttpStatusCode.Unauthorized }, results);
@@ -147,10 +165,9 @@ public class PasswordChangeTests
         File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
         var config = new ServerPara(0, _host.Root, "user", Original, false, "", "", true, path, false, 0, 0, services);
         await using var app = await Web.StartAsync(config);
-        using var client = Client(app, Original);
+        using var client = BasicClient(app, Original);
         using var response = await client.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        Assert.AreEqual(HttpStatusCode.NotFound, await ChangeAsync(client, Original, Replacement));
         using var db = _host.OpenDatabase();
         Assert.IsEmpty(db.Users);
         await using var hub = Hub(app, Original);

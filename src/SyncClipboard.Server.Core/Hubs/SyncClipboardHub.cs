@@ -19,7 +19,8 @@ public class SyncClipboardHub(ICredentialChecker checker) : Hub<ISyncClipboardCl
     {
         if (checker is DatabaseCredentialChecker credentials)
         {
-            var revoked = credentials.GetSessionRevocation(Context.User?.FindFirstValue(ClaimTypes.Sid));
+            var versionId = Context.User?.FindFirstValue(WebAuthentication.CredentialVersionClaim);
+            var revoked = credentials.GetCredentialRevocation(versionId);
             var registration = revoked.Register(Context.Abort);
             Context.ConnectionAborted.Register(registration.Dispose);
         }
