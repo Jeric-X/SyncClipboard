@@ -28,10 +28,9 @@ public sealed class FileCredentialChecker : ICredentialChecker
         Hasher.VerifyHashedPassword(name, _credentials.PasswordHash, password) != PasswordVerificationResult.Failed;
 
     public static FileCredentialChecker Open(string directory, string? initialUserName, string? initialPassword) =>
-        Open(directory, () => (initialUserName, initialPassword, false));
+        Open(directory, () => (initialUserName, initialPassword));
 
-    internal static FileCredentialChecker Open(string directory,
-        Func<(string? UserName, string? Password, bool PasswordChangeRequired)> initialize)
+    internal static FileCredentialChecker Open(string directory, Func<(string? UserName, string? Password)> initialize)
     {
         var path = Path.Combine(directory, "server-settings.json");
         try
@@ -49,13 +48,13 @@ public sealed class FileCredentialChecker : ICredentialChecker
         }
         catch (FileNotFoundException) when (new FileInfo(path).LinkTarget is null)
         {
-            var (initialUserName, initialPassword, passwordChangeRequired) = initialize();
+            var (initialUserName, initialPassword) = initialize();
             if (!ValidName(initialUserName) || string.IsNullOrWhiteSpace(initialPassword))
                 throw new InvalidDataException(
-                    "Set SYNCCLIPBOARD_INITIAL_USERNAME (without ':') and SYNCCLIPBOARD_INITIAL_PASSWORD on first start.");
+                    "Set SYNCCLIPBOARD_USERNAME (without ':') and SYNCCLIPBOARD_PASSWORD on first start.");
 
             var initial = new Credentials(initialUserName, Hasher.HashPassword(initialUserName, initialPassword),
-                passwordChangeRequired);
+                PasswordChangeRequired: true);
             SaveNew(path, initial);
             return new(initial);
         }

@@ -75,8 +75,7 @@ public class FileCredentialCheckerTests
         Assert.IsTrue(checker.Check("user", "secret"));
     }
 
-    private FileCredentialChecker OpenStandalone(string? name = null, string? password = null,
-        string? initialName = null, string? initialPassword = null)
+    private FileCredentialChecker OpenStandalone(string? name = null, string? password = null)
     {
         using var configuration = new ConfigurationManager();
         configuration.AddJsonFile(LegacyPath, optional: true, reloadOnChange: false);
@@ -84,14 +83,12 @@ public class FileCredentialCheckerTests
         {
             "SYNCCLIPBOARD_USERNAME" => name,
             "SYNCCLIPBOARD_PASSWORD" => password,
-            "SYNCCLIPBOARD_INITIAL_USERNAME" => initialName,
-            "SYNCCLIPBOARD_INITIAL_PASSWORD" => initialPassword,
             _ => null
         });
     }
 
     [TestMethod]
-    public void LegacyEnvironment_WinsOnceEvenWithOldVolumeTemplate()
+    public void EnvironmentCredentials_WinOnceEvenWithOldVolumeTemplate()
     {
         File.WriteAllText(LegacyPath, """{"AppSettings":{"UserName":"your_username","Password":"your_password"}}""");
         var checker = OpenStandalone("env", "old:secret");
@@ -99,27 +96,11 @@ public class FileCredentialCheckerTests
         Assert.DoesNotContain("old:secret", File.ReadAllText(SettingsPath));
 
         File.WriteAllText(LegacyPath, """{"AppSettings":{"UserName":"file","Password":"new"}}""");
-        var restarted = OpenStandalone("changed", "different", "initial", "another");
+        var restarted = OpenStandalone("changed", "different");
         Assert.IsTrue(restarted.Check("env", "old:secret"));
         Assert.IsTrue(restarted.PasswordChangeRequired);
         Assert.IsFalse(restarted.Check("changed", "different"));
-        Assert.IsFalse(restarted.Check("initial", "another"));
         Assert.IsFalse(restarted.Check("file", "new"));
-    }
-
-    [TestMethod]
-    public void ExplicitSetup_TakesPriorityAndDoesNotRequirePasswordChange()
-    {
-        var checker = OpenStandalone("env", "secret", "owner", "custom");
-        Assert.IsTrue(checker.Check("owner", "custom"));
-        Assert.IsFalse(OpenStandalone().PasswordChangeRequired);
-    }
-
-    [TestMethod]
-    public void InvalidInitialSetup_DoesNotFallBackToLegacyCredentials()
-    {
-        Assert.ThrowsExactly<InvalidDataException>(() => OpenStandalone("env", "secret", "owner"));
-        Assert.IsFalse(File.Exists(SettingsPath));
     }
 
     [TestMethod]
@@ -197,8 +178,10 @@ public class FileCredentialCheckerTests
     public async Task OfficialClient_AuthenticatesWithFullPasswordAfterRestart()
     {
         const string password = "example:password";
-        OpenStandalone("user", password);
+        var initial = OpenStandalone("user", password);
+        Assert.IsTrue(initial.PasswordChangeRequired);
         var checker = OpenStandalone();
+        Assert.IsTrue(checker.PasswordChangeRequired);
         var token = TestContext.CancellationTokenSource.Token;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");

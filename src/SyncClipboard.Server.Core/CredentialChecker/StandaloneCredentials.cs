@@ -14,13 +14,8 @@ public static class StandaloneCredentials
         string? importedPassword = null;
         var checker = FileCredentialChecker.Open(directory, () =>
         {
-            var name = getEnvironment("SYNCCLIPBOARD_INITIAL_USERNAME");
-            var password = getEnvironment("SYNCCLIPBOARD_INITIAL_PASSWORD");
-            if (name is not null || password is not null)
-                return (name, password, false);
-
-            name = getEnvironment("SYNCCLIPBOARD_USERNAME");
-            password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
+            var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
+            var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
             // The old host ignored both variables unless both were non-empty.
             if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(password))
             {
@@ -32,7 +27,7 @@ public static class StandaloneCredentials
                 importedPassword = password;
             }
 
-            return (name, password, true);
+            return (name, password);
         });
 
         if (importedPassword is not null)
