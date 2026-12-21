@@ -13,10 +13,21 @@ public static class StandaloneCredentials
     public static FileCredentialChecker Open(string directory, IConfiguration configuration,
         Func<string, string?> getEnvironment, TextWriter? output = null)
     {
-        string? importedPassword = null;
-        string? displayName = null;
-        string? generatedPassword = null;
+        var initial = new InitialCredentials();
         var checker = FileCredentialChecker.Open(directory, () =>
+            initial.Read(configuration, getEnvironment, requireCredentials: Path.Exists(Path.Combine(directory, "server"))));
+        initial.AfterSave(directory, output);
+        return checker;
+    }
+
+    internal sealed class InitialCredentials
+    {
+        private string? _importedPassword;
+        private string? _displayName;
+        private string? _generatedPassword;
+
+        public (string UserName, string Password) Read(IConfiguration configuration,
+            Func<string, string?> getEnvironment, bool requireCredentials = false)
         {
             var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
             var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
@@ -28,41 +39,41 @@ public static class StandaloneCredentials
             if (settings.GetChildren().Any(section => section.Key.Equals("UserName", StringComparison.OrdinalIgnoreCase)
                 || section.Key.Equals("Password", StringComparison.OrdinalIgnoreCase)))
             {
-                importedPassword = settings["Password"];
-                if (string.IsNullOrWhiteSpace(importedPassword) || importedPassword == MigratedPassword)
-                    throw new InvalidDataException("Restore server-settings.json or supply the original credentials.");
+                _importedPassword = settings["Password"];
+                if (string.IsNullOrWhiteSpace(_importedPassword) || _importedPassword == MigratedPassword)
+                    throw new InvalidDataException("Supply the original server credentials.");
 
-                return (settings["UserName"] ?? "admin", importedPassword);
+                return (settings["UserName"] ?? "admin", _importedPassword);
             }
 
-            // The server creates its data directory on startup, even with no clipboard history.
-            if (Path.Exists(Path.Combine(directory, "server")))
+            if (requireCredentials)
                 throw new InvalidDataException(
-                    "Existing server data found. Restore server-settings.json or the original credentials.");
+                    "Existing server data found. Supply the original server credentials.");
 
             if (name?.Any(char.IsControl) == true)
                 throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
 
-            displayName = name ?? RandomNumberGenerator.GetString(Alphabet, 12);
-            if (password is null)
-                generatedPassword = RandomNumberGenerator.GetString(Alphabet, 24);
+            _displayName = name ?? RandomNumberGenerator.GetString(Alphabet, 12);
+            if (password is not null)
+                return (_displayName, password);
 
-            return (displayName, password ?? generatedPassword);
-        });
-
-        // Only the creator reaches this point with a generated value, after the atomic save.
-        if (displayName is not null)
-        {
-            output ??= Console.Out;
-            output.WriteLine($"Initial username: {displayName}");
-            if (generatedPassword is not null)
-                output.WriteLine($"Initial password: {generatedPassword}");
+            _generatedPassword = RandomNumberGenerator.GetString(Alphabet, 24);
+            return (_displayName, _generatedPassword);
         }
 
-        if (importedPassword is not null)
-            RemoveImportedPassword(Path.Combine(directory, "appsettings.json"), importedPassword);
+        public void AfterSave(string directory, TextWriter? output)
+        {
+            if (_displayName is not null)
+            {
+                output ??= Console.Out;
+                output.WriteLine($"Initial username: {_displayName}");
+                if (_generatedPassword is not null)
+                    output.WriteLine($"Initial password: {_generatedPassword}");
+            }
 
-        return checker;
+            if (_importedPassword is not null)
+                RemoveImportedPassword(Path.Combine(directory, "appsettings.json"), _importedPassword);
+        }
     }
 
     private static void RemoveImportedPassword(string path, string password)
