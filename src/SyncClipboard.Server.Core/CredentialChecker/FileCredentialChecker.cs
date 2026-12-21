@@ -94,14 +94,19 @@ public sealed class FileCredentialChecker : ICredentialChecker
             return created;
 
         var (initialUserName, initialPassword) = initialize();
-        if (!ValidName(initialUserName) || string.IsNullOrWhiteSpace(initialPassword))
+        var hash = HashInitialPassword(initialUserName, initialPassword);
+        var initial = new Credentials(initialUserName, hash, PasswordChangeRequired: true);
+        Save(path, initial, overwrite: false);
+        return new(path, initial);
+    }
+
+    internal static string HashInitialPassword([NotNull] string? name, string? password)
+    {
+        if (!ValidName(name) || string.IsNullOrWhiteSpace(password))
             throw new InvalidDataException(
                 "Check SYNCCLIPBOARD_USERNAME (non-blank, without ':') and SYNCCLIPBOARD_PASSWORD (non-blank).");
 
-        var initial = new Credentials(initialUserName, Hasher.HashPassword(initialUserName, initialPassword),
-            PasswordChangeRequired: true);
-        Save(path, initial, overwrite: false);
-        return new(path, initial);
+        return Hasher.HashPassword(name, password);
     }
 
     private static SafeFileHandle BeginCreation(string path)
