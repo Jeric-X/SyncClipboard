@@ -1,12 +1,17 @@
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using SyncClipboard.Server.Core;
+using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 
@@ -15,6 +20,8 @@ namespace SyncClipboard.Test.Server.DatabaseMigrations;
 [TestClass]
 public class ServerDatabaseMigrationTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
     private string DataDir => Path.Combine(_root.FullName, "server", "data");
     private string Legacy => Path.Combine(DataDir, "history.db");
@@ -24,9 +31,14 @@ public class ServerDatabaseMigrationTests
     [TestCleanup]
     public void Cleanup()
     {
+        ClearCurrentPool();
+        _root.Delete(true);
+    }
+
+    private void ClearCurrentPool()
+    {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Current }.ToString());
         SqliteConnection.ClearPool(connection);
-        _root.Delete(true);
     }
 
     private static ServerDbContext Open(string path)
@@ -53,6 +65,8 @@ public class ServerDatabaseMigrationTests
         Start();
         using (var db = Open(Current))
         {
+            Assert.IsEmpty(db.Users);
+            Assert.IsEmpty(db.UserHistorySettings);
             db.HistoryRecords.Add(new HistoryRecordEntity { Text = "current" });
             db.SaveChanges();
         }
@@ -69,11 +83,12 @@ public class ServerDatabaseMigrationTests
     public void Upgrade_PreservesCommittedWalRecordsInDatabaseAndBackup()
     {
         Directory.CreateDirectory(DataDir);
+        const string historyOnlyMigration = "20261117053700_AddHistoryTitle";
         var original = Path.Combine(_root.FullName, "original.db");
         using (var db = Open(original))
         {
             db.Database.OpenConnection();
-            db.Database.Migrate();
+            db.GetService<IMigrator>().Migrate(historyOnlyMigration);
             db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL");
             db.Database.ExecuteSqlRaw("PRAGMA wal_checkpoint(TRUNCATE)");
             db.HistoryRecords.Add(new HistoryRecordEntity
@@ -103,7 +118,14 @@ public class ServerDatabaseMigrationTests
             Assert.AreEqual("default_user", row.UserId);
             Assert.AreEqual("saved", row.Title);
             Assert.AreEqual("photo.png", row.FilePaths.Single());
-            Assert.IsEmpty(db.Database.GetPendingMigrations());
+            if (path == Backup)
+                Assert.AreEqual(historyOnlyMigration, db.Database.GetAppliedMigrations().Last());
+            else
+            {
+                Assert.IsEmpty(db.Database.GetPendingMigrations());
+                Assert.IsEmpty(db.Users);
+                Assert.IsEmpty(db.UserHistorySettings);
+            }
         }
 
         using (var db = Open(Current))
@@ -113,6 +135,90 @@ public class ServerDatabaseMigrationTests
         Assert.AreEqual("saved", backup.HistoryRecords.Single().Title);
         using var active = Open(Current);
         Assert.IsEmpty(active.HistoryRecords);
+    }
+
+    private static UserEntity CreateUser(string id, string name) => new()
+    {
+        UserId = id,
+        UserName = name,
+        PasswordHash = $"hash-{id}",
+        PasswordChangeRequired = true
+    };
+
+    [TestMethod]
+    public async Task UserSettings_SurviveRenameHistoryClearAndRestart()
+    {
+        const string id = "default_user";
+        Start();
+        using (var db = Open(Current))
+        {
+            db.Users.AddRange(CreateUser(id, "Alice"), CreateUser("other", "alice"));
+            db.UserHistorySettings.AddRange(
+                new UserHistorySettingsEntity { UserId = id },
+                new UserHistorySettingsEntity { UserId = "other", MaxSavedHistoryCount = 42, ProtectTaggedRecords = false });
+            db.HistoryRecords.AddRange(new HistoryRecordEntity { UserId = id }, new HistoryRecordEntity { UserId = "other" });
+            db.SaveChanges();
+        }
+
+        using (var db = Open(Current))
+        {
+            var settings = db.UserHistorySettings.Single(row => row.UserId == id);
+            Assert.AreEqual(1000u, settings.MaxSavedHistoryCount);
+            Assert.AreEqual(0u, settings.HistoryRetentionMinutes);
+            Assert.IsTrue(settings.ProtectTaggedRecords);
+            Assert.IsTrue(settings.ProtectTitledRecords);
+            settings.HistoryRetentionMinutes = 60;
+            settings.ProtectTitledRecords = false;
+            db.SaveChanges();
+
+            db.Users.Single(user => user.UserId == id).UserName = "renamed";
+            db.UserHistorySettings.Single(row => row.UserId == "other").MaxSavedHistoryCount = 0;
+            db.SaveChanges();
+
+            var env = new ServerEnvProvider(Mock.Of<IWebHostEnvironment>(e => e.ContentRootPath == _root.FullName));
+            var service = new HistoryService(db, env, Mock.Of<IHubContext<SyncClipboardHub, ISyncClipboardClient>>());
+            Assert.AreEqual(1, await service.ClearAllAsync(id, TestContext.CancellationTokenSource.Token));
+        }
+
+        Start();
+        using var reopened = Open(Current);
+        Assert.AreEqual("other", reopened.HistoryRecords.Single().UserId);
+        var account = reopened.Users.Single(user => user.UserId == id);
+        Assert.AreEqual("renamed", account.UserName);
+        Assert.AreEqual($"hash-{id}", account.PasswordHash);
+        Assert.IsTrue(account.PasswordChangeRequired);
+        Assert.AreEqual("alice", reopened.Users.Single(user => user.UserId == "other").UserName);
+        var saved = reopened.UserHistorySettings.ToDictionary(row => row.UserId);
+        Assert.AreEqual(1000u, saved[id].MaxSavedHistoryCount);
+        Assert.AreEqual(60u, saved[id].HistoryRetentionMinutes);
+        Assert.IsTrue(saved[id].ProtectTaggedRecords);
+        Assert.IsFalse(saved[id].ProtectTitledRecords);
+        Assert.AreEqual(0u, saved["other"].MaxSavedHistoryCount);
+        Assert.AreEqual(0u, saved["other"].HistoryRetentionMinutes);
+        Assert.IsFalse(saved["other"].ProtectTaggedRecords);
+        Assert.IsTrue(saved["other"].ProtectTitledRecords);
+    }
+
+    [TestMethod]
+    public void Users_RejectDuplicateNamesDuplicateSettingsAndOrphanSettings()
+    {
+        Start();
+        using var db = Open(Current);
+        db.Users.Add(CreateUser("first", "user"));
+        db.UserHistorySettings.Add(new UserHistorySettingsEntity { UserId = "first" });
+        db.SaveChanges();
+
+        AssertConstraintViolation(CreateUser("second", "user"));
+        AssertConstraintViolation(new UserHistorySettingsEntity { UserId = "first" });
+        AssertConstraintViolation(new UserHistorySettingsEntity { UserId = "missing" });
+
+        void AssertConstraintViolation(object entity)
+        {
+            db.ChangeTracker.Clear();
+            db.Add(entity);
+            var error = Assert.Throws<DbUpdateException>(() => db.SaveChanges());
+            Assert.IsTrue(error.InnerException is SqliteException { SqliteErrorCode: 19 }, error.Message);
+        }
     }
 
     [TestMethod]
@@ -126,6 +232,8 @@ public class ServerDatabaseMigrationTests
 
         await Assert.ThrowsAsync<SqliteException>(() => Web.StartAsync(config));
 
+        // A pooled SQLite handle prevents File.ReadAllText from opening the file on Windows.
+        ClearCurrentPool();
         Assert.AreEqual("invalid database", File.ReadAllText(Current));
         Assert.AreEqual("original", File.ReadAllText(Legacy));
     }
