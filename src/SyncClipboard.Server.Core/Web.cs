@@ -46,7 +46,7 @@ public class Web
         builder.Services.AddSingleton(sp => Options.Create(sp.GetRequiredService<StandaloneCredentials>().Settings));
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
             foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
                 options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
         });

@@ -115,6 +115,28 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
+    public async Task TrustedProxy_CookieIsScopedToExternalPathAndClearedOnLogout()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        var cookies = new CookieContainer();
+        using var client = Browser(app, cookies);
+        client.DefaultRequestHeaders.Add("X-Forwarded-Prefix", "/sync");
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(client));
+        Assert.AreEqual("/sync", cookies.GetAllCookies().Single().Path);
+        Assert.IsEmpty(cookies.GetCookieHeader(new Uri(client.BaseAddress!, "/other/api/account")));
+
+        // The proxy forwards the browser's cookie and strips /sync from the request path.
+        var external = new Uri(client.BaseAddress!, "/sync/api/account");
+        client.DefaultRequestHeaders.Add("Cookie", cookies.GetCookieHeader(external));
+        await CheckAccount(client, true);
+        using var logout = await client.DeleteAsync("/api/session", Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.IsEmpty(cookies.GetCookieHeader(external));
+        await CheckAccount(client, null);
+    }
+
+    [TestMethod]
     public async Task LoginAndLogout_RequireHeaderAndOnlyAffectCurrentBrowser()
     {
         await using var app = _host.Configure("user", Original);

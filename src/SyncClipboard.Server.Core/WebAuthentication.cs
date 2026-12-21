@@ -29,7 +29,6 @@ internal static class WebAuthentication
 
         authentication.AddCookie(Cookie, options =>
         {
-            options.Cookie.Path = "/";
             options.Cookie.HttpOnly = true;
             options.Cookie.SameSite = SameSiteMode.Strict;
             options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
