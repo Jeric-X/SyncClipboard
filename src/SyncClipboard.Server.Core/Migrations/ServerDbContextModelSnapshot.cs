@@ -107,6 +107,61 @@ namespace SyncClipboard.Server.Core.Migrations
 
                     b.ToTable("HistoryRecords");
                 });
+
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserEntity", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("PasswordChangeRequired")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("UserName")
+                        .IsUnique();
+
+                    b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("HistoryRetentionMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<uint>("MaxSavedHistoryCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ProtectTaggedRecords")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ProtectTitledRecords")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserHistorySettings");
+                });
+
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", b =>
+                {
+                    b.HasOne("SyncClipboard.Server.Core.Models.UserEntity", null)
+                        .WithOne()
+                        .HasForeignKey("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
 #pragma warning restore 612, 618
         }
     }

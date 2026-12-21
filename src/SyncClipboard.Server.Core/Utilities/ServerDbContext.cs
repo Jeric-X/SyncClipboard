@@ -22,6 +22,8 @@ public class ServerDbContext : DbContext
         _dbPath = Path.Combine(dataFolder, ServerDatabaseFile.Name);
     }
 
+    public DbSet<UserEntity> Users { get; set; } = null!;
+    public DbSet<UserHistorySettingsEntity> UserHistorySettings { get; set; } = null!;
     public DbSet<HistoryRecordEntity> HistoryRecords { get; set; } = null!;
 
     protected override void OnConfiguring(DbContextOptionsBuilder options)
@@ -34,6 +36,15 @@ public class ServerDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<UserEntity>().HasKey(user => user.UserId);
+        modelBuilder.Entity<UserEntity>().HasIndex(user => user.UserName).IsUnique();
+
+        modelBuilder.Entity<UserHistorySettingsEntity>().HasKey(settings => settings.UserId);
+        modelBuilder.Entity<UserHistorySettingsEntity>()
+            .HasOne<UserEntity>()
+            .WithOne()
+            .HasForeignKey<UserHistorySettingsEntity>(settings => settings.UserId);
+
         modelBuilder.Entity<HistoryRecordEntity>()
             .HasIndex(e => new { e.UserId, e.CreateTime, e.ID })
             .HasDatabaseName("IX_History_User_CreateTime_ID");
