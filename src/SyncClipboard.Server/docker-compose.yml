@@ -6,7 +6,7 @@ services:
     ports:
       - "5033:5033"
     environment:
-      - SYNCCLIPBOARD_USERNAME=you_username
-      - SYNCCLIPBOARD_PASSWORD=you_password
+      - SYNCCLIPBOARD_INITIAL_USERNAME
+      - SYNCCLIPBOARD_INITIAL_PASSWORD
     volumes:
       - /data/syncclipboard-server:/app/data

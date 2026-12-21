@@ -6,8 +6,6 @@ namespace SyncClipboard.Server;
 
 public class Program
 {
-    private const string ENV_VAR_USERNAME = "SYNCCLIPBOARD_USERNAME";
-    private const string ENV_VAR_PASSWORD = "SYNCCLIPBOARD_PASSWORD";
     private const string ENV_VAR_RELOAD_ON_CHANGE = "ASPNETCORE_hostBuilder__reloadConfigOnChange";
 
     public static void Main(string[] args)
@@ -28,18 +26,10 @@ public class Program
 
         EnsureAppSettingsExists(builder.Environment.ContentRootPath, builder.Configuration);
 
-        var envUsername = Environment.GetEnvironmentVariable(ENV_VAR_USERNAME);
-        var envPassword = Environment.GetEnvironmentVariable(ENV_VAR_PASSWORD);
-        if (!string.IsNullOrEmpty(envUsername) && !string.IsNullOrEmpty(envPassword))
-        {
-            builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ =>
-                new StaticCredentialChecker(envUsername, envPassword)
-            );
-        }
-        else
-        {
-            builder.Services.AddSingleton<ICredentialChecker, FileCredentialChecker>();
-        }
+        var credentials = FileCredentialChecker.Open(builder.Environment.ContentRootPath,
+            Environment.GetEnvironmentVariable("SYNCCLIPBOARD_INITIAL_USERNAME"),
+            Environment.GetEnvironmentVariable("SYNCCLIPBOARD_INITIAL_PASSWORD"));
+        builder.Services.AddSingleton<ICredentialChecker>(credentials);
         builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
         var app = Web.Configure(builder);
         app.Run();
