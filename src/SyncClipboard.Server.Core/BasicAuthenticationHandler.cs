@@ -25,10 +25,8 @@ public class BasicAuthenticationHandler(
             if (Convert.TryFromBase64Chars(token, bytes, out var length))
             {
                 var credentials = Encoding.UTF8.GetString(bytes, 0, length).Split(':', 2);
-                if (credentials.Length == 2 && checker.Check(credentials[0], credentials[1]))
+                if (credentials.Length == 2 && Authenticate(credentials[0], credentials[1]) is { } identity)
                 {
-                    var claims = new[] { new Claim("name", credentials[0]), new Claim(ClaimTypes.Role, "Admin") };
-                    var identity = new ClaimsIdentity(claims, "Basic");
                     var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name);
                     return Task.FromResult(AuthenticateResult.Success(ticket));
                 }
@@ -38,5 +36,25 @@ public class BasicAuthenticationHandler(
         Response.StatusCode = 401;
         Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
         return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
+    }
+
+    private ClaimsIdentity? Authenticate(string name, string password)
+    {
+        var identity = new ClaimsIdentity("Basic");
+        if (checker is FileCredentialChecker file)
+        {
+            if (file.Authenticate(name, password) is not { } sessionId)
+                return null;
+
+            identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
+        }
+        else if (!checker.Check(name, password))
+        {
+            return null;
+        }
+
+        identity.AddClaim(new Claim("name", name));
+        identity.AddClaim(new Claim(ClaimTypes.Role, "Admin"));
+        return identity;
     }
 }

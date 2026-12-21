@@ -31,6 +31,7 @@ public class Program
         builder.Services.AddSingleton<ICredentialChecker>(credentials);
         builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
         var app = Web.Configure(builder);
+        app.MapPasswordChange(credentials);
         app.Run();
     }
 
