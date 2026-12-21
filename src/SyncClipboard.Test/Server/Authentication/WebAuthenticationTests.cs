@@ -119,7 +119,8 @@ public class WebAuthenticationTests
     {
         await using var app = _host.Configure("user", Original);
         await app.StartAsync(Token);
-        using var first = Browser(app);
+        var cookies = new CookieContainer();
+        using var first = Browser(app, cookies);
         using var second = Browser(app);
         await CheckAccount(first, null);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(first, "wrong"));
@@ -137,10 +138,52 @@ public class WebAuthenticationTests
         await CheckAccount(first, true);
         first.DefaultRequestHeaders.Remove(Header);
         first.DefaultRequestHeaders.Add(Header, "1");
+        using var copy = Browser(app);
+        copy.DefaultRequestHeaders.Add("Cookie", cookies.GetCookieHeader(first.BaseAddress!));
+        await CheckAccount(copy, true);
         using var logout = await first.DeleteAsync("/api/session", Token);
         Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
         await CheckAccount(first, null);
+        await CheckAccount(copy, null);
         await CheckAccount(second, true);
+    }
+
+    [TestMethod]
+    public async Task SessionLimit_ReclaimsExpiredAndReplacedLoginsBeforeEvictingOldest()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        var clock = new Clock();
+        var options = app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+        options.Get("WebCookie").TimeProvider = clock;
+        using var oldest = Browser(app);
+        using var second = Browser(app);
+        using var expired = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(oldest));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(second));
+        // Temporarily shorten one ticket to test reclaiming it out of creation order.
+        options.Get("WebCookie").ExpireTimeSpan = TimeSpan.FromDays(1);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(expired));
+        options.Get("WebCookie").ExpireTimeSpan = TimeSpan.FromDays(7);
+
+        for (int i = 3; i < 32; i++)
+        {
+            using var browser = Browser(app);
+            Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
+        }
+
+        clock.Now = clock.Now.AddDays(2);
+        await CheckAccount(expired, null);
+        using var next = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(next));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(next));
+        await CheckAccount(oldest, true);
+        using var newest = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(newest));
+        await CheckAccount(oldest, null);
+        await CheckAccount(second, true);
+        await CheckAccount(next, true);
+        await CheckAccount(newest, true);
     }
 
     [TestMethod]

@@ -41,7 +41,8 @@ public class Web
             ServerAccountInitializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>(), getEnvironment, output);
             return StandaloneCredentials.Load(db);
         });
-        builder.Services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<StandaloneCredentials>().Checker);
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<StandaloneCredentials>().Checker);
+        builder.Services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         builder.Services.AddSingleton(sp => Options.Create(sp.GetRequiredService<StandaloneCredentials>().Settings));
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {

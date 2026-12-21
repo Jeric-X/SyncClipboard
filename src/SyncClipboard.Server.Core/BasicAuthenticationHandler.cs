@@ -47,11 +47,11 @@ public class BasicAuthenticationHandler(
         var identity = new ClaimsIdentity("Basic");
         if (checker is DatabaseCredentialChecker credentials)
         {
-            if (credentials.Authenticate(name, password) is not { } sessionId)
+            if (credentials.Authenticate(name, password) is not { } versionId)
                 return null;
 
-            identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
-            WebAuthentication.RegisterRevocation(Context, credentials.GetSessionRevocation(sessionId));
+            identity.AddClaim(new Claim(WebAuthentication.CredentialVersionClaim, versionId));
+            WebAuthentication.RegisterRevocation(Context, credentials.GetCredentialRevocation(versionId));
         }
         else if (!checker.Check(name, password))
         {

@@ -14,6 +14,7 @@ internal static class WebAuthentication
     public const string Cookie = "WebCookie";
     public const string Session = "WebSession";
     public const string Shared = "BasicOrWebCookie";
+    public const string CredentialVersionClaim = "credential_version";
     public const string PasswordChanged = "password_changed";
 
     public static void Configure(IServiceCollection services, bool standalone)
@@ -96,9 +97,12 @@ internal static class WebAuthentication
     private static Task ValidateTicket(CookieValidatePrincipalContext context)
     {
         var http = context.HttpContext;
-        var credentials = (DatabaseCredentialChecker)http.RequestServices.GetRequiredService<ICredentialChecker>();
-        var revoked = credentials.GetSessionRevocation(context.Principal?.FindFirstValue(ClaimTypes.Sid));
-        if (revoked.IsCancellationRequested)
+        var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
+        var versionId = context.Principal?.FindFirstValue(CredentialVersionClaim);
+        var sessionId = context.Principal?.FindFirstValue(ClaimTypes.Sid);
+        var revoked = credentials.GetCredentialRevocation(versionId);
+        var now = (context.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
+        if (revoked.IsCancellationRequested || !credentials.IsWebSessionActive(sessionId, now))
         {
             context.RejectPrincipal();
         }
@@ -111,7 +115,7 @@ internal static class WebAuthentication
 
     public static void RegisterRevocation(HttpContext http, CancellationToken revoked)
     {
-        // Password changes check the session again at commit and must return their own response.
+        // Password changes check the credential version again at commit and must return their own response.
         if (http.GetEndpoint()?.Metadata.GetMetadata<ChangesPasswordAttribute>() is null)
             http.Response.RegisterForDispose(revoked.Register(http.Abort));
     }

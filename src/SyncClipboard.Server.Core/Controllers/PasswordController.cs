@@ -44,8 +44,9 @@ public class PasswordController(ICredentialChecker checker, ServerDbContext db,
 
         try
         {
-            var sessionId = User.FindFirstValue(ClaimTypes.Sid);
-            return credentials.ChangePassword(db, sessionId, request.CurrentPassword, request.NewPassword)
+            var versionId = User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
+            var webSessionId = User.FindFirstValue(ClaimTypes.Sid);
+            return credentials.ChangePassword(db, versionId, request.CurrentPassword, request.NewPassword, webSessionId)
                 ? NoContent()
                 : Unauthorized();
         }
