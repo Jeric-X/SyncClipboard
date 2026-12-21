@@ -17,9 +17,9 @@ public class SyncClipboardHub(ICredentialChecker checker) : Hub<ISyncClipboardCl
 {
     public override Task OnConnectedAsync()
     {
-        if (checker is FileCredentialChecker file)
+        if (checker is DatabaseCredentialChecker credentials)
         {
-            var revoked = file.GetSessionRevocation(Context.User?.FindFirstValue(ClaimTypes.Sid));
+            var revoked = credentials.GetSessionRevocation(Context.User?.FindFirstValue(ClaimTypes.Sid));
             var registration = revoked.Register(Context.Abort);
             Context.ConnectionAborted.Register(registration.Dispose);
         }

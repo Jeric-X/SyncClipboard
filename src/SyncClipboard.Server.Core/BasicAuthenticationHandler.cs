@@ -43,9 +43,9 @@ public class BasicAuthenticationHandler(
     private ClaimsIdentity? Authenticate(string name, string password)
     {
         var identity = new ClaimsIdentity("Basic");
-        if (checker is FileCredentialChecker file)
+        if (checker is DatabaseCredentialChecker credentials)
         {
-            if (file.Authenticate(name, password) is not { } sessionId)
+            if (credentials.Authenticate(name, password) is not { } sessionId)
                 return null;
 
             identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
@@ -54,7 +54,7 @@ public class BasicAuthenticationHandler(
             var action = Context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
             if (action?.ControllerTypeInfo != typeof(PasswordController))
             {
-                var revoked = file.GetSessionRevocation(sessionId);
+                var revoked = credentials.GetSessionRevocation(sessionId);
                 Response.RegisterForDispose(revoked.Register(Context.Abort));
             }
         }

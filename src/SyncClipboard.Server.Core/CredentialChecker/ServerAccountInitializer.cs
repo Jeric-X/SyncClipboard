@@ -24,7 +24,7 @@ public static class ServerAccountInitializer
         {
             UserId = OwnerId,
             UserName = name,
-            PasswordHash = FileCredentialChecker.HashInitialPassword(name, password),
+            PasswordHash = DatabaseCredentialChecker.HashInitialPassword(name, password),
             PasswordChangeRequired = true
         });
         db.UserHistorySettings.Add(new UserHistorySettingsEntity

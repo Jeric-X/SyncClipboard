@@ -1,13 +1,10 @@
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
-using SyncClipboard.Server.Core.Controllers;
-using SyncClipboard.Server.Core.CredentialChecker;
-using SyncClipboard.Server.Core.Hubs;
+using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -20,29 +17,16 @@ public class PasswordChangeTests
 {
     private const string Original = "old:password";
     private const string Replacement = "新:password";
-    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
-    private string SettingsPath => Path.Combine(_root.FullName, "server-settings.json");
+    private readonly AuthenticationTestHost _host = new();
     public TestContext TestContext { get; set; } = null!;
     private CancellationToken Token => TestContext.CancellationTokenSource.Token;
 
     [TestCleanup]
-    public void Cleanup() => _root.Delete(true);
+    public void Cleanup() => _host.Dispose();
 
-    private async Task<WebApplication> StartAsync(ICredentialChecker checker)
+    private async Task<WebApplication> StartAsync()
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton(checker);
-        builder.Services.AddAuthentication("Basic")
-            .AddScheme<AuthenticationSchemeOptions, BasicAuthenticationHandler>("Basic", null);
-        builder.Services.AddAuthorization();
-        builder.Services.AddSignalR();
-        builder.Services.AddControllers().AddApplicationPart(typeof(PasswordController).Assembly);
-        var app = builder.Build();
-        app.MapGet("/probe", () => "OK").RequireAuthorization();
-        app.MapHub<SyncClipboardHub>(SignalRConstants.HubPath);
-        app.MapControllers();
-
+        var app = _host.Configure("user", Original);
         await app.StartAsync(Token);
         return app;
     }
@@ -70,8 +54,8 @@ public class PasswordChangeTests
     [TestMethod]
     public async Task Change_RevokesOldConnectionsAndPersistsNewPassword()
     {
-        var checker = FileCredentialChecker.Open(_root.FullName, "user", Original);
-        await using var app = await StartAsync(checker);
+        await using var app = await StartAsync();
+        var checker = AuthenticationTestHost.Credentials(app);
         using var oldClient = Client(app, Original);
         await using var hub = Hub(app, Original);
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -84,15 +68,15 @@ public class PasswordChangeTests
 
         Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(oldClient, Original, Replacement));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-        using var denied = await oldClient.GetAsync("/probe", Token);
+        using var denied = await oldClient.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
         await using var replacement = Hub(app, Replacement);
         await replacement.StartAsync(Token);
         Assert.AreEqual(HubConnectionState.Connected, replacement.State);
         Assert.IsFalse(checker.PasswordChangeRequired);
-        Assert.DoesNotContain(Replacement, File.ReadAllText(SettingsPath));
+        Assert.AreNotEqual(Replacement, _host.Owner().PasswordHash);
 
-        var restarted = FileCredentialChecker.Open(_root.FullName, "user", Original);
+        var restarted = _host.Open("user", Original);
         Assert.IsFalse(restarted.PasswordChangeRequired);
         Assert.IsTrue(restarted.Check("user", Replacement));
         Assert.IsFalse(restarted.Check("user", Original));
@@ -101,9 +85,9 @@ public class PasswordChangeTests
     [TestMethod]
     public async Task InvalidRequests_LeaveOriginalCredentialsIntact()
     {
-        var checker = FileCredentialChecker.Open(_root.FullName, "user", Original);
-        var saved = File.ReadAllText(SettingsPath);
-        await using var app = await StartAsync(checker);
+        await using var app = await StartAsync();
+        var checker = AuthenticationTestHost.Credentials(app);
+        var saved = _host.Owner().PasswordHash;
         using var client = Client(app, Original);
         using var unauthorized = Client(app, "wrong");
         Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(unauthorized, Original, Replacement));
@@ -112,31 +96,29 @@ public class PasswordChangeTests
         Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, " "));
         Assert.IsTrue(checker.Check("user", Original));
         Assert.IsTrue(checker.PasswordChangeRequired);
-        Assert.AreEqual(saved, File.ReadAllText(SettingsPath));
+        Assert.AreEqual(saved, _host.Owner().PasswordHash);
     }
 
     [TestMethod]
     public async Task WriteFailure_LeavesPasswordAndConnectionUsableAndAllowsRetry()
     {
-        var checker = FileCredentialChecker.Open(_root.FullName, "user", Original);
-        var saved = File.ReadAllText(SettingsPath);
-        await using var app = await StartAsync(checker);
+        await using var app = await StartAsync();
+        var checker = AuthenticationTestHost.Credentials(app);
+        var saved = _host.Owner().PasswordHash;
         using var client = Client(app, Original);
         await using var hub = Hub(app, Original);
         await hub.StartAsync(Token);
 
-        var offline = _root.FullName + ".offline";
-        Directory.Move(_root.FullName, offline);
-        try
-        {
-            Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangeAsync(client, Original, Replacement));
-        }
-        finally
-        {
-            Directory.Move(offline, _root.FullName);
-        }
+        using var db = _host.OpenDatabase();
+        db.Database.ExecuteSqlRaw("""
+            CREATE TRIGGER reject_change BEFORE UPDATE ON Users
+            BEGIN SELECT RAISE(ABORT, 'blocked'); END
+            """);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangeAsync(client, Original, Replacement));
+        db.Database.ExecuteSqlRaw("DROP TRIGGER reject_change");
 
-        Assert.AreEqual(saved, File.ReadAllText(SettingsPath));
+        Assert.IsTrue(_host.Owner().PasswordChangeRequired);
+        Assert.AreEqual(saved, _host.Owner().PasswordHash);
         Assert.IsTrue(checker.PasswordChangeRequired);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
         Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(client, Original, Replacement));
@@ -145,13 +127,13 @@ public class PasswordChangeTests
     [TestMethod]
     public async Task ConcurrentChanges_OnlyOnePasswordWins()
     {
-        var checker = FileCredentialChecker.Open(_root.FullName, "user", Original);
-        await using var app = await StartAsync(checker);
+        await using var app = await StartAsync();
+        var checker = AuthenticationTestHost.Credentials(app);
         using var client = Client(app, Original);
         string[] passwords = [Replacement, "other:password"];
         var results = await Task.WhenAll(passwords.Select(password => ChangeAsync(client, Original, password)));
         CollectionAssert.AreEquivalent(new[] { HttpStatusCode.NoContent, HttpStatusCode.Unauthorized }, results);
-        var restarted = FileCredentialChecker.Open(_root.FullName, null, null);
+        var restarted = _host.Open();
         var winner = passwords[Array.IndexOf(results, HttpStatusCode.NoContent)];
         Assert.IsTrue(checker.Check("user", winner));
         Assert.IsTrue(restarted.Check("user", winner));
@@ -160,10 +142,17 @@ public class PasswordChangeTests
     [TestMethod]
     public async Task StaticCredentials_StillAllowHttpAndSignalR()
     {
-        await using var app = await StartAsync(new StaticCredentialChecker("user", Original));
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var path = Path.Combine(_host.Root, "embedded.json");
+        File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
+        var config = new ServerPara(0, _host.Root, "user", Original, false, "", "", true, path, false, 0, 0, services);
+        await using var app = await Web.StartAsync(config);
         using var client = Client(app, Original);
-        using var response = await client.GetAsync("/probe", Token);
+        using var response = await client.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, await ChangeAsync(client, Original, Replacement));
+        using var db = _host.OpenDatabase();
+        Assert.IsEmpty(db.Users);
         await using var hub = Hub(app, Original);
         await hub.StartAsync(Token);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
