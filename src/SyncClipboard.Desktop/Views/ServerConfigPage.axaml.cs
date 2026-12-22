@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,6 +41,17 @@ public partial class ServerConfigPage : UserControl
     {
         if (args.Property == IsVisibleProperty)
             UpdateVisibility();
+    }
+
+    private void PortLostFocus(object? sender, FocusChangedEventArgs e) => _viewModel.SavePort();
+
+    private void PortKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _viewModel.SavePort();
+            e.Handled = true;
+        }
     }
 
     private void UpdateVisibility()

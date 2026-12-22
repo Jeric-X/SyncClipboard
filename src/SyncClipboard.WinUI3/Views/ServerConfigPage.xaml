@@ -68,10 +68,10 @@
                     <Button Content="{x:Bind i18n:Strings.OpenWebUI}" Command="{x:Bind _viewModel.OpenWebUICommand, Mode=OneWay}" IsEnabled="{x:Bind _viewModel.CanOpenWebUI, Mode=OneWay}" />
                 </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.Port}" Description="{x:Bind _viewModel.PortError, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsConfig), Mode=OneWay}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBox Width="96" Text="{x:Bind _viewModel.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        <Button Content="{x:Bind i18n:Strings.Confirm}" Command="{x:Bind _viewModel.SavePortCommand, Mode=OneWay}" />
-                    </StackPanel>
+                    <TextBox Width="96"
+                             Text="{x:Bind _viewModel.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             LostFocus="PortLostFocus"
+                             KeyDown="PortKeyDown" />
                 </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.EnableCustomConfigurationFile}" Description="{x:Bind i18n:Strings.CustomConfigFileDescription}">
                     <StackPanel Orientation="Horizontal" Spacing="12">

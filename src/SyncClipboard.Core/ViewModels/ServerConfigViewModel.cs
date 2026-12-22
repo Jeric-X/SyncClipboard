@@ -23,11 +23,16 @@ public partial class ServerConfigViewModel : ObservableObject
     {
         _config = config;
         _service = service;
-        Port = Host.Port.ToString();
+        var savedPort = Host.Port;
+        Port = savedPort.ToString();
         _config.ListenConfig<ServerConfig>(value =>
         {
-            Port = value.Port.ToString();
-            PortError = string.Empty;
+            if (value.Port != savedPort)
+            {
+                savedPort = value.Port;
+                Port = savedPort.ToString();
+                PortError = string.Empty;
+            }
             OnPropertyChanged(string.Empty);
         });
         _service.Changed += Refresh;
@@ -78,8 +83,7 @@ public partial class ServerConfigViewModel : ObservableObject
     [ObservableProperty]
     private string portError = string.Empty;
 
-    [RelayCommand]
-    private void SavePort()
+    public void SavePort()
     {
         if (!ushort.TryParse(Port, out var value) || value == 0)
         {
@@ -87,8 +91,12 @@ public partial class ServerConfigViewModel : ObservableObject
             return;
         }
 
+        var host = Host;
+        if (value != host.Port)
+            _config.SetConfig(host with { Port = value });
+
+        Port = Host.Port.ToString();
         PortError = string.Empty;
-        _config.SetConfig(Host with { Port = value });
     }
 
     public string StatusText => _service.StatusText;

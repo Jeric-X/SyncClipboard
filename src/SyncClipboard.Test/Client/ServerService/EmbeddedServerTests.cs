@@ -150,7 +150,7 @@ public class EmbeddedServerTests
         _config.SetNode(ServerConfig.ConfigKey, JsonNode.Parse("""{"UserName":"user","Password":"legacy","MaxHistoryCount":17}"""));
         _config.SetNode("Remote", JsonNode.Parse("""{"Password":"remote"}"""));
         _page.Port = "5678";
-        _page.SavePortCommand.Execute(null);
+        _page.SavePort();
         ConfigureEndpoint();
         var data = Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
         var database = Path.Combine(data.FullName, "server.db");

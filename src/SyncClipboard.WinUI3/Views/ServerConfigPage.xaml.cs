@@ -34,6 +34,17 @@ public sealed partial class ServerConfigPage : Page
     private void WindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) =>
         UpdateVisibility(args.Visible);
 
+    private void PortLostFocus(object _, RoutedEventArgs _1) => _viewModel.SavePort();
+
+    private void PortKeyDown(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            _viewModel.SavePort();
+            e.Handled = true;
+        }
+    }
+
     private void UpdateVisibility(bool visible)
     {
         if (visible)

@@ -78,10 +78,10 @@
                 </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Port}" Description="{Binding PortError, Mode=OneWay}" IsVisible="{Binding ShowHttpsConfig, Mode=OneWay}">
                     <ui:FASettingsExpanderItem.Footer>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox Width="96" Text="{Binding Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Content="{x:Static i18n:Strings.Confirm}" Command="{Binding SavePortCommand, Mode=OneWay}" />
-                        </StackPanel>
+                        <TextBox Width="96"
+                                 Text="{Binding Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 LostFocus="PortLostFocus"
+                                 KeyDown="PortKeyDown" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.EnableCustomConfigurationFile}" Description="{x:Static i18n:Strings.CustomConfigFileDescription}">
