@@ -86,8 +86,9 @@ internal static class WebAuthentication
         if (http.RequestServices.GetRequiredService<ICredentialChecker>() is not DatabaseCredentialChecker credentials)
             return true;
 
-        var syncEndpoint = http.GetEndpoint()?.Metadata.GetMetadata<ClientSyncAttribute>() is not null;
-        return credentials.CanUseBasic(context.User.FindFirstValue(CredentialVersionClaim), syncEndpoint);
+        var allowsLegacySync = http.GetEndpoint()?.Metadata
+            .GetMetadata<AllowLegacySyncBeforePasswordChangeAttribute>() is not null;
+        return credentials.CanUseBasic(context.User.FindFirstValue(CredentialVersionClaim), allowsLegacySync);
     }
 
     private static void RequireWebUser(AuthorizationPolicyBuilder policy, string scheme, bool allowInitialPassword)
@@ -140,7 +141,7 @@ internal static class WebAuthentication
 }
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-internal sealed class ClientSyncAttribute : Attribute;
+internal sealed class AllowLegacySyncBeforePasswordChangeAttribute : Attribute;
 
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class ChangesCredentialsAttribute : Attribute;

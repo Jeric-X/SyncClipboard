@@ -13,7 +13,7 @@ public interface ISyncClipboardClient
 }
 
 [Authorize]
-[ClientSync]
+[AllowLegacySyncBeforePasswordChange]
 public class SyncClipboardHub(ICredentialChecker checker) : Hub<ISyncClipboardClient>
 {
     public override Task OnConnectedAsync()

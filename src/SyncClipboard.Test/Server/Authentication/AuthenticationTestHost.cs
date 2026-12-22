@@ -62,7 +62,20 @@ internal sealed class AuthenticationTestHost : IDisposable
     public void Dispose()
     {
         using var connection = new SqliteConnection(ConnectionString);
-        SqliteConnection.ClearPool(connection);
-        _root.Delete(true);
+        const int sharingViolation = unchecked((int)0x80070020);
+        for (var attempt = 0; ; attempt++)
+        {
+            SqliteConnection.ClearPool(connection);
+            try
+            {
+                _root.Delete(true);
+                return;
+            }
+            catch (IOException ex) when (OperatingSystem.IsWindows() && ex.HResult == sharingViolation && attempt < 10)
+            {
+                // A background operation can still be releasing its SQLite handle as the host shuts down.
+                Thread.Sleep(50);
+            }
+        }
     }
 }

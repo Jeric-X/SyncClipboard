@@ -71,11 +71,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             version == _current ? version.Id : null;
     }
 
-    internal bool CanUseBasic(string? versionId, bool syncEndpoint)
+    internal bool CanUseBasic(string? versionId, bool allowsLegacySync)
     {
         var version = _current;
         return version.Id == versionId &&
-            (!version.PasswordChangeRequired || (syncEndpoint && version.AllowSyncBeforePasswordChange));
+            (!version.PasswordChangeRequired || (allowsLegacySync && version.AllowSyncBeforePasswordChange));
     }
 
     internal CancellationToken GetCredentialRevocation(string? versionId)
