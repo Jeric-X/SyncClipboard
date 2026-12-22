@@ -14,6 +14,9 @@ internal sealed class InitialCredentials
     private string? _displayName;
     private string? _generatedPassword;
 
+    internal static string GenerateUserName() => RandomNumberGenerator.GetString(Alphabet, 12);
+    internal static string GeneratePassword() => RandomNumberGenerator.GetString(Alphabet, 24);
+
     public (string UserName, string Password) Read(IConfiguration configuration,
         Func<string, string?> getEnvironment)
     {
@@ -37,11 +40,11 @@ internal sealed class InitialCredentials
         if (name?.Any(char.IsControl) == true)
             throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
 
-        _displayName = name ?? RandomNumberGenerator.GetString(Alphabet, 12);
+        _displayName = name ?? GenerateUserName();
         if (password is not null)
             return (_displayName, password);
 
-        _generatedPassword = RandomNumberGenerator.GetString(Alphabet, 24);
+        _generatedPassword = GeneratePassword();
         return (_displayName, _generatedPassword);
     }
 
