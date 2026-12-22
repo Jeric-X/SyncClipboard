@@ -246,7 +246,11 @@ public class WebAuthenticationTests
         using var permitted = await basic.PostAsync("/shared", null, Token);
         Assert.AreEqual(HttpStatusCode.OK, permitted.StatusCode);
 
-        Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangePassword(browser, "wrong"));
+        var change = new { currentPassword = "wrong", newPassword = Replacement };
+        using var rejected = await browser.PutAsJsonAsync("/api/account/password", change, Token);
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var error = await rejected.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.AreEqual("incorrect_current_password", error.GetProperty("code").GetString());
         await CheckAccount(browser, true);
         Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
         await CheckAccount(browser, null);

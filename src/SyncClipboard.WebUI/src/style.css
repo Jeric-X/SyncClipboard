@@ -1,0 +1,396 @@
+:root {
+  font:
+    16px/1.45 system-ui,
+    -apple-system,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color-scheme: light;
+  --surface: light-dark(#fff, #1c1c1e);
+  --text: light-dark(#101114, #fff);
+  --secondary: light-dark(#626671, #aaaeb8);
+  --panel: light-dark(#f4f6fa, #262831);
+  --line: light-dark(#e5e5ea, #38383a);
+  --blue: light-dark(#007aff, #409cff);
+  --muted: light-dark(#2b4d78, #accef8);
+  --error: light-dark(#ba2525, #ff837b);
+  background: var(--surface);
+  color: var(--text);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+p,
+fieldset,
+legend {
+  margin: 0;
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+fieldset,
+legend,
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  background: none;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+button,
+select {
+  cursor: pointer;
+}
+button,
+.action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  border-radius: 28px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+a {
+  color: var(--muted);
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+svg {
+  display: block;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  fill: none;
+}
+.symbols {
+  display: none;
+}
+
+header,
+.brand,
+.tools,
+.address,
+.field,
+.account-name {
+  display: flex;
+  align-items: center;
+}
+header {
+  width: min(100%, 1120px);
+  margin: 0 auto;
+  padding: 22px 36px;
+}
+.brand {
+  text-decoration: none;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 675;
+  letter-spacing: -0.65px;
+  color: var(--text);
+}
+.brand svg {
+  width: 34px;
+  height: 34px;
+  color: var(--blue);
+}
+.site-title {
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+  margin-left: 16px;
+  color: var(--secondary);
+}
+.tools {
+  margin-left: auto;
+  color: var(--secondary);
+}
+.picker,
+.field button,
+.logout {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 24px;
+}
+.picker {
+  position: relative;
+}
+.picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.picker option {
+  color: var(--text);
+  background: var(--surface);
+}
+.picker:focus-within {
+  outline: 2px solid var(--blue);
+}
+.picker:hover,
+.logout:hover,
+.field button:hover {
+  color: var(--blue);
+  background: var(--panel);
+}
+.logout {
+  display: flex;
+  width: auto;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+main {
+  padding: 20px 24px 36px;
+}
+.center {
+  flex: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+.login {
+  width: min(100%, 374px);
+  text-align: center;
+}
+.art,
+.server-art {
+  width: 238px;
+  height: auto;
+  margin: 0 auto 20px;
+  color: var(--blue);
+  stroke-width: 1.8;
+}
+h1 {
+  font-size: 28px;
+  line-height: 1.35;
+  letter-spacing: -0.7px;
+  font-weight: 680;
+}
+p,
+small {
+  color: var(--secondary);
+  font-size: 14px;
+  margin-top: 8px;
+}
+.address {
+  color: var(--muted);
+  font-size: 15px;
+  justify-content: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.address svg {
+  width: 18px;
+}
+form {
+  margin-top: 28px;
+}
+.field {
+  position: relative;
+  height: 56px;
+  gap: 12px;
+  background: var(--panel);
+  color: var(--secondary);
+  border-radius: 14px;
+  padding: 0 8px 0 17px;
+}
+.field + .field {
+  margin-top: 12px;
+}
+.field:focus-within {
+  box-shadow: 0 0 0 2px var(--blue);
+  color: var(--blue);
+}
+.field label {
+  position: absolute;
+  left: 50px;
+  top: 5px;
+  font-size: 11px;
+  pointer-events: none;
+}
+.field input {
+  width: 100%;
+  height: 100%;
+  color: var(--text);
+  outline: none;
+}
+.field input::placeholder {
+  color: var(--secondary);
+}
+.field input:placeholder-shown + label {
+  opacity: 0;
+}
+.field input:not(:placeholder-shown) {
+  padding-top: 15px;
+}
+.field button {
+  flex: none;
+}
+.action {
+  padding: 0 22px;
+  min-height: 46px;
+  background: #066bdc;
+  font-weight: 600;
+  text-decoration: none;
+  color: #fff;
+}
+.action:hover {
+  filter: brightness(0.94);
+}
+form .action {
+  margin-top: 24px;
+}
+.login .action {
+  width: 100%;
+  min-height: 50px;
+}
+.status {
+  margin-top: 14px;
+  color: var(--error);
+  text-align: left;
+}
+.success {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.settings {
+  display: grid;
+  width: min(100%, 1008px);
+  margin: 0 auto;
+  padding-top: clamp(18px, 5vh, 62px);
+  grid-template-columns: minmax(190px, 1fr) minmax(0, 600px);
+  gap: clamp(28px, 6vw, 84px);
+}
+aside {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+aside strong {
+  font-size: 21px;
+}
+.server-art {
+  width: min(100%, 200px);
+  margin-bottom: 14px;
+}
+.account-name {
+  margin-top: 25px;
+  border-radius: 18px;
+  padding: 16px 20px;
+  gap: 14px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.account-name svg {
+  color: var(--blue);
+}
+.account-name small {
+  display: block;
+  margin: 0 0 2px;
+}
+legend {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+}
+.settings .action {
+  display: flex;
+  margin-left: auto;
+}
+@media (max-width: 720px) {
+  header {
+    padding: 14px 12px 14px 20px;
+  }
+  .brand {
+    font-size: 18px;
+    gap: 7px;
+  }
+  .brand svg {
+    width: 30px;
+    height: 30px;
+  }
+  .site-title,
+  .logout span {
+    display: none;
+  }
+  .logout {
+    width: 42px;
+    padding: 0;
+  }
+  main {
+    padding: 12px 20px 26px;
+  }
+  h1 {
+    font-size: 25px;
+  }
+  .art {
+    width: 210px;
+  }
+  .settings {
+    display: block;
+    max-width: 530px;
+    padding-top: 0;
+  }
+  aside {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+    margin-bottom: 18px;
+  }
+  .server-art {
+    width: 110px;
+    margin: 0;
+    order: 1;
+  }
+  .settings .action {
+    width: 100%;
+  }
+}
+@media (max-height: 730px) {
+  .art {
+    width: 165px;
+    margin-bottom: 10px;
+  }
+  header {
+    padding-block: 10px;
+  }
+  form {
+    margin-top: 20px;
+  }
+}

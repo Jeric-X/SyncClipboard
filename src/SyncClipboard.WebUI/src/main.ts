@@ -1,4 +1,21 @@
 import { createApp } from 'vue'
+import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
+import HomeView from './HomeView.vue'
+import LoginView from './LoginView.vue'
+import AccountView from './AccountView.vue'
+import { i18n } from './preferences'
+import './style.css'
 
-createApp(App).mount('#app')
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', name: 'home', component: HomeView },
+    { path: '/login', name: 'login', component: LoginView },
+    { path: '/settings', redirect: '/settings/account' },
+    { path: '/settings/account', name: 'account', component: AccountView },
+    { path: '/:pathMatch(.*)*', name: 'notFound', component: HomeView },
+  ],
+})
+
+createApp(App).use(i18n).use(router).mount('#app')

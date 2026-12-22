@@ -187,6 +187,12 @@ Strings are in `SyncClipboard.Core/I18n/Strings.resx` (auto-generated `Strings.D
 - Use roughly 120 columns as a readability guideline for C#, not a hard limit. Prefer keeping short method calls and conditions on one line; wrap noticeably long or complex expressions at logical boundaries. Do not split cohesive expressions solely to meet 120 columns or mechanically put each argument on its own line. Reassess layout after edits and collapse unnecessary line breaks when expressions become shorter. Avoid unrelated formatting-only changes.
 - Before adding a file-level `using`, check the owning project's `global using` declarations (such as `GlobalUsings.cs` and `Usings.cs`) and SDK-generated implicit usings. Do not duplicate namespaces already imported globally; remove redundant usings in files touched by the task without expanding into unrelated cleanup. Global usings apply only within their project, do not propagate through project references, and do not implicitly import child namespaces.
 
+## WebUI 请求生命周期
+
+- 每次进入页面创建一个 `AbortController`，将该页面的所有读写请求绑定到同一个取消信号，包括登录、退出和保存。路由切换成功、页面卸载或触发 `pagehide` 时主动取消。全局请求独立管理。
+- 取消后忽略旧请求的结果和错误，禁止旧回调跳转、提示或修改新页面状态。区分主动取消与超时。重新进入页面或从浏览器前进后退缓存恢复时，用新信号重新查询会话和页面数据。
+- ASP.NET Core 在可以安全中止的地方传递并检查请求的 `CancellationToken`。客户端取消不保证服务端停止，已提交的写入不回滚。
+
 ## 测试原则
 
 - 测试文件必须按所属业务模块分目录，不直接放在测试项目根目录。

@@ -107,7 +107,7 @@ public class PasswordChangeTests
         using var client = Browser(app);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(client, Original, Replacement));
         await LoginAsync(client);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(client, "wrong", Replacement));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, "wrong", Replacement));
         Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, Original));
         Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, " "));
         Assert.IsTrue(checker.Check("user", Original));
