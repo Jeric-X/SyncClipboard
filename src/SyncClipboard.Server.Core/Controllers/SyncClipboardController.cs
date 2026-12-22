@@ -16,6 +16,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
 [Authorize]
+[AllowLegacySyncBeforePasswordChange]
 [Tags("SyncClipboard")]
 public class SyncClipboardController(
     IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext,

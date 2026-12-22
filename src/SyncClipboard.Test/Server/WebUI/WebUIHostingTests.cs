@@ -11,6 +11,7 @@ using SyncClipboard.Test.Server.Authentication;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 
 namespace SyncClipboard.Test.Server.WebUI;
 
@@ -90,7 +91,8 @@ public class WebUIHostingTests
     [TestMethod]
     public async Task Fallback_LeavesNonNavigationAndProtocolResponsesIntact()
     {
-        await using var app = Configure();
+        File.WriteAllText(_host.LegacyPath, """{"AppSettings":{"UserName":"user","Password":"original"}}""");
+        await using var app = _host.Configure(webRoot: InstallSite());
         await app.StartAsync(Token);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         using var fetch = await client.GetAsync("/settings", Token);
@@ -164,6 +166,11 @@ public class WebUIHostingTests
         await using (var app = await Web.StartWithWebUIAsync(config, webRoot))
         {
             using var client = await LoginAsync(app, "initial");
+            client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("owner:initial"u8));
+            using var sync = await client.GetAsync("/api/time", Token);
+            Assert.AreEqual(HttpStatusCode.OK, sync.StatusCode);
+            using var clear = await client.DeleteAsync("/api/history/clear", Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, clear.StatusCode);
             Assert.AreEqual(Index, await client.GetStringAsync("/", Token));
             Assert.AreEqual("app", await client.GetStringAsync("/assets/app.js", Token));
             using var missing = await client.GetAsync("/assets/private.js", Token);
@@ -199,6 +206,34 @@ public class WebUIHostingTests
         session.DefaultRequestHeaders.Authorization = Basic;
         using var legacy = await session.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, legacy.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task EmbeddedWebUI_GeneratedCredentialsRequirePasswordChangeBeforeSync()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var config = EmbeddedConfig(services);
+        Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
+        var desktop = new ConfigBase(Path.Combine(_host.Root, "desktop.json"));
+        await using var db = _host.OpenDatabase();
+        await db.Database.MigrateAsync(Token);
+        var credentials = EmbeddedServerAccount.Initialize(db, desktop).TakeCredentials();
+        Assert.IsNotNull(credentials);
+        var (userName, password) = credentials.Value;
+        await using var app = await Web.StartWithWebUIAsync(config, InstallSite());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+        using var login = await client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:{password}")));
+        using var blocked = await client.GetAsync("/api/time", Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
+        var change = new { currentPassword = password, newPassword = "replacement" };
+        using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:replacement")));
+        using var sync = await client.GetAsync("/api/time", Token);
+        Assert.AreEqual(HttpStatusCode.OK, sync.StatusCode);
     }
 
     [TestMethod]

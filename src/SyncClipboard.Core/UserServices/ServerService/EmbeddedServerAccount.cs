@@ -52,14 +52,14 @@ internal sealed class EmbeddedServerAccount
             if (!hasName && !hasPassword)
             {
                 generated = ServerAccountInitializer.GenerateCredentials();
-                return (generated.Value.UserName, generated.Value.Password, settings);
+                return (generated.Value.UserName, generated.Value.Password, settings, false);
             }
 
             if (!hasPassword || string.IsNullOrWhiteSpace(legacy.Password) ||
                 string.IsNullOrWhiteSpace(legacy.UserName) || legacy.UserName.Contains(':'))
                 throw new InvalidDataException("Check the embedded server username and password in the desktop configuration.");
 
-            return (legacy.UserName, legacy.Password, settings);
+            return (legacy.UserName, legacy.Password, settings, true);
         });
 
         if (!created)

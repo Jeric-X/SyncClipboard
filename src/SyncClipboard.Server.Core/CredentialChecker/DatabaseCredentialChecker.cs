@@ -28,11 +28,13 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
     private sealed record WebSession(string Id, DateTimeOffset ExpiresUtc);
 
-    private sealed class CredentialVersion(string userName, string passwordHash, bool passwordChangeRequired)
+    private sealed class CredentialVersion(string userName, string passwordHash, bool passwordChangeRequired,
+        bool allowSyncBeforePasswordChange = false)
     {
         public string UserName { get; } = userName;
         public string PasswordHash { get; } = passwordHash;
         public bool PasswordChangeRequired { get; } = passwordChangeRequired;
+        public bool AllowSyncBeforePasswordChange { get; } = allowSyncBeforePasswordChange;
         public int MaxUserNameBytes { get; set; }
         public List<WebSession> WebSessions { get; } = [];
         public string Id { get; } = Guid.NewGuid().ToString("N");
@@ -54,7 +56,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
         _userId = owner.UserId;
-        _current = new(owner.UserName, owner.PasswordHash, owner.PasswordChangeRequired);
+        _current = new(owner.UserName, owner.PasswordHash, owner.PasswordChangeRequired, owner.AllowSyncBeforePasswordChange);
     }
 
     public bool PasswordChangeRequired => _current.PasswordChangeRequired;
@@ -67,6 +69,13 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return name == version.UserName &&
             Hasher.VerifyHashedPassword(name, version.PasswordHash, password) != PasswordVerificationResult.Failed &&
             version == _current ? version.Id : null;
+    }
+
+    internal bool CanUseBasic(string? versionId, bool allowsLegacySync)
+    {
+        var version = _current;
+        return version.Id == versionId &&
+            (!version.PasswordChangeRequired || (allowsLegacySync && version.AllowSyncBeforePasswordChange));
     }
 
     internal CancellationToken GetCredentialRevocation(string? versionId)
@@ -135,7 +144,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         var updated = new CredentialVersion(name, Hasher.HashPassword(name, newPassword), passwordChangeRequired: false);
         return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
-            .SetProperty(user => user.PasswordChangeRequired, false)), token);
+            .SetProperty(user => user.PasswordChangeRequired, false)
+            .SetProperty(user => user.AllowSyncBeforePasswordChange, false)), token);
     }
 
     internal CredentialChangeResult ChangeUserName(ServerDbContext db, string? versionId, string? webSessionId, string userName)
@@ -145,7 +155,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             return CredentialChangeResult.Unauthorized;
 
         if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
-            userName.EnumerateRunes().Count() > MaxUserNameRunes || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
+            IsUserNameTooLong(userName) || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
             throw new ArgumentException("Choose a different, valid username that fits in the Basic header.");
 
         var updated = new CredentialVersion(userName, version.PasswordHash, version.PasswordChangeRequired);
@@ -180,6 +190,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         version.Revoked.Cancel();
         return CredentialChangeResult.Success;
     }
+
+    internal static bool IsUserNameTooLong(string name) => name.EnumerateRunes().Count() > MaxUserNameRunes;
 
     internal static string HashInitialPassword([NotNull] string? name, string? password)
     {

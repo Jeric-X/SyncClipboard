@@ -49,6 +49,8 @@ internal static class ServerDatabaseFile
             {
                 File.Copy(source, temporary);
             }
+            if (standalone)
+                MarkLegacyUpgrade(temporary);
             File.Move(temporary, target);
         }
         finally
@@ -164,6 +166,43 @@ internal static class ServerDatabaseFile
 
         if (HasJournalFiles(source))
             throw new IOException("SQLite journal files are still present. Close history.db before upgrading.");
+    }
+
+    // Publish the origin with the copy, even if startup stops before archival or account creation.
+    private static void MarkLegacyUpgrade(string path)
+    {
+        using (var connection = CreateConnection(path))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            // Only trust markers written by this migration, never a table supplied in the source file.
+            command.CommandText = "SELECT 1 FROM sqlite_schema WHERE name = 'PendingLegacyAccountImport'";
+            if (command.ExecuteScalar() is 1L)
+                throw new InvalidDataException("Unexpected account migration marker in history.db.");
+
+            if (IsLegacyHistoryDatabase(command))
+            {
+                command.CommandText = "CREATE TABLE PendingLegacyAccountImport (Id INTEGER PRIMARY KEY)";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        if (HasJournalFiles(path))
+            throw new IOException("Could not finish preparing the migrated server database.");
+    }
+
+    private static bool IsLegacyHistoryDatabase(SqliteCommand command)
+    {
+        // Check before EF creates these tables. A valid legacy database may have no history rows.
+        command.CommandText = """
+            SELECT COUNT(*) FROM sqlite_schema
+            WHERE type = 'table' AND name IN ('HistoryRecords', '__EFMigrationsHistory')
+            """;
+        if (command.ExecuteScalar() is not 2L)
+            return false;
+
+        command.CommandText = "SELECT 1 FROM __EFMigrationsHistory WHERE MigrationId = '20251105014242_Init'";
+        return command.ExecuteScalar() is 1L;
     }
 
     private static bool HasJournalFiles(string path) =>

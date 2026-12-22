@@ -23,7 +23,8 @@ internal static class WebAuthentication
         var authentication = services.AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, BasicAuthenticationHandler>(Basic, null);
         var authorization = services.AddAuthorizationBuilder()
-            .AddDefaultPolicy(Basic, policy => policy.AddAuthenticationSchemes(Basic).RequireAuthenticatedUser());
+            .AddDefaultPolicy(Basic, policy => policy.AddAuthenticationSchemes(Basic)
+                .RequireAuthenticatedUser().RequireAssertion(CanUseBasic));
         if (!standalone)
             return;
 
@@ -77,12 +78,25 @@ internal static class WebAuthentication
 
     public static bool HasRequestHeader(HttpRequest request) => request.Headers["X-SyncClipboard-Request"] == "1";
 
+    private static bool CanUseBasic(AuthorizationHandlerContext context)
+    {
+        if (context.Resource is not HttpContext http)
+            return false;
+
+        if (http.RequestServices.GetRequiredService<ICredentialChecker>() is not DatabaseCredentialChecker credentials)
+            return true;
+
+        var allowsLegacySync = http.GetEndpoint()?.Metadata
+            .GetMetadata<AllowLegacySyncBeforePasswordChangeAttribute>() is not null;
+        return credentials.CanUseBasic(context.User.FindFirstValue(CredentialVersionClaim), allowsLegacySync);
+    }
+
     private static void RequireWebUser(AuthorizationPolicyBuilder policy, string scheme, bool allowInitialPassword)
     {
         policy.AddAuthenticationSchemes(scheme).RequireAuthenticatedUser().RequireAssertion(context =>
         {
             if (context.User.Identity?.AuthenticationType == "Basic")
-                return true;
+                return CanUseBasic(context);
 
             if (!allowInitialPassword && !context.User.HasClaim(PasswordChanged, "true"))
                 return false;
@@ -125,6 +139,9 @@ internal static class WebAuthentication
         return Task.CompletedTask;
     }
 }
+
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+internal sealed class AllowLegacySyncBeforePasswordChangeAttribute : Attribute;
 
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class ChangesCredentialsAttribute : Attribute;

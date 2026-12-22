@@ -103,6 +103,69 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PendingPassword_OnlyMigratedCredentialsCanSync(bool migrated)
+    {
+        if (migrated)
+            File.WriteAllText(_host.LegacyPath, """{"AppSettings":{"UserName":"user","Password":"original"}}""");
+        else
+            File.WriteAllText(_host.LegacyPath, """{"AppSettings":{"UserName":"unused","Password":"unused"}}""");
+
+        if (migrated)
+            _host.Open();
+        else
+            _host.Open("user", Original);
+        await using var app = _host.Configure("other", "different");
+        await app.StartAsync(Token);
+        using var client = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(client));
+        client.DefaultRequestHeaders.Authorization = Basic;
+        await CheckAccount(client, true);
+        Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(client, "other"));
+        using var settings = await client.GetAsync("/api/account/history-settings", Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, settings.StatusCode);
+        using var update = await client.PutAsJsonAsync("/api/account/history-settings", new { }, Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, update.StatusCode);
+        using var statistics = await client.GetAsync("/api/history/statistics", Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, statistics.StatusCode);
+        using var clear = await client.DeleteAsync("/api/history/clear", Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, clear.StatusCode);
+
+        var expected = migrated ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
+        foreach (var path in new[] { "/api/time", "/api/version", "/api/capabilities", "/SyncClipboard.json" })
+        {
+            using var response = await client.GetAsync(path, Token);
+            Assert.AreEqual(expected, response.StatusCode, path);
+        }
+        using var propfind = await client.SendAsync(new HttpRequestMessage(new HttpMethod("PROPFIND"), "/"), Token);
+        Assert.AreEqual(expected, propfind.StatusCode);
+        using var query = await client.PostAsync("/api/history/query", new FormUrlEncodedContent([]), Token);
+        Assert.AreEqual(expected, query.StatusCode);
+        using var negotiate = await client.PostAsync(SignalRConstants.HubPath + "/negotiate", null, Token);
+        Assert.AreEqual(expected, negotiate.StatusCode);
+        if (!migrated)
+        {
+            using var connect = await client.GetAsync(SignalRConstants.HubPath, Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, connect.StatusCode);
+            using var folder = await client.SendAsync(new HttpRequestMessage(new HttpMethod("MKCOL"), "/file"), Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, folder.StatusCode);
+            using var upload = await client.PutAsync("/file/test.txt", new StringContent("blocked"), Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, upload.StatusCode);
+            using var clipboard = await client.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "blocked" }, Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, clipboard.StatusCode);
+            Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "file", "test.txt")));
+            Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "SyncClipboard.json")));
+            using var db = _host.OpenDatabase();
+            Assert.IsEmpty(db.HistoryRecords);
+        }
+
+        using var logout = await client.DeleteAsync("/api/session", Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
+        await CheckAccount(client, null);
+    }
+
+    [TestMethod]
     public async Task CrossOriginPreflight_DoesNotGrantWriteAccess()
     {
         await using var app = _host.Configure("user", Original);
@@ -243,8 +306,12 @@ public class WebAuthenticationTests
         using var basic = Browser(app);
         basic.DefaultRequestHeaders.Clear();
         basic.DefaultRequestHeaders.Authorization = Basic;
-        using var permitted = await basic.PostAsync("/shared", null, Token);
-        Assert.AreEqual(HttpStatusCode.OK, permitted.StatusCode);
+        using var deniedBasic = await basic.PostAsync("/shared", null, Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, deniedBasic.StatusCode);
+        browser.DefaultRequestHeaders.Authorization = Basic;
+        using var mixed = await browser.PostAsync("/shared", null, Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, mixed.StatusCode);
+        browser.DefaultRequestHeaders.Authorization = null;
 
         var change = new { currentPassword = "wrong", newPassword = Replacement };
         using var rejected = await browser.PutAsJsonAsync("/api/account/password", change, Token);
@@ -309,7 +376,9 @@ public class WebAuthenticationTests
     public async Task Rename_CountsUnicodeCodePointsAndAllowsShorteningLegacyNames()
     {
         var legacy = new string('名', 65);
-        await using var app = _host.Configure(legacy, Original);
+        var settings = new { AppSettings = new { UserName = legacy, Password = Original } };
+        File.WriteAllText(_host.LegacyPath, JsonSerializer.Serialize(settings));
+        await using var app = _host.Configure();
         await app.StartAsync(Token);
         using var browser = Browser(app);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Original, legacy));
@@ -486,6 +555,9 @@ public class WebAuthenticationTests
                 """);
             Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangePassword(client));
             await CheckAccount(client, true);
+            client.DefaultRequestHeaders.Authorization = Basic;
+            using var blocked = await client.GetAsync("/api/time", Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
             db.Database.ExecuteSqlRaw("DROP TRIGGER reject_change");
             Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(client));
             Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Replacement));
