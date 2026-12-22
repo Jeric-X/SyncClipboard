@@ -26,6 +26,7 @@ jobs:
     uses: ./.github/workflows/win-release.yml
 
   build-server:
+    needs: webui-test
     uses: ./.github/workflows/server-release.yml
     secrets: inherit
 
