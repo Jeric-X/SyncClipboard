@@ -141,16 +141,24 @@ public class ServerDatabaseMigrationTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task MigratedDatabase_EnvironmentPairKeepsSyncAfterRestart(bool retry)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task MigratedDatabase_EnvironmentPairKeepsSyncAfterRestart(bool retry, bool hasHistory)
     {
         using var host = new AuthenticationTestHost();
         var token = TestContext.CancellationTokenSource.Token;
         var legacy = Path.Combine(host.Root, "server", "data", "history.db");
         Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
         using (var db = Open(legacy))
+        {
             db.GetService<IMigrator>().Migrate("20261117053700_AddHistoryTitle");
+            if (hasHistory)
+            {
+                db.HistoryRecords.Add(new HistoryRecordEntity { UserId = "default_user", Text = "saved" });
+                db.SaveChanges();
+            }
+        }
         if (retry)
         {
             Assert.Throws<InvalidDataException>(() => host.Open("invalid:name", "secret"));
@@ -167,6 +175,33 @@ public class ServerDatabaseMigrationTests
         Assert.AreEqual(HttpStatusCode.OK, time.StatusCode);
         using var clear = await client.DeleteAsync("/api/history/clear", token);
         Assert.AreEqual(HttpStatusCode.Forbidden, clear.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UnrelatedHistoryFile_DoesNotEnableSyncForEnvironmentPair(bool sqlite)
+    {
+        using var host = new AuthenticationTestHost();
+        var token = TestContext.CancellationTokenSource.Token;
+        var data = Directory.CreateDirectory(Path.Combine(host.Root, "server", "data"));
+        var legacy = Path.Combine(data.FullName, "history.db");
+        if (sqlite)
+        {
+            using var db = Open(legacy);
+            db.Database.ExecuteSqlRaw("CREATE TABLE OtherData (Id INTEGER PRIMARY KEY)");
+        }
+        else
+        {
+            File.WriteAllBytes(legacy, []);
+        }
+
+        await using var app = host.Configure("user", "secret");
+        await app.StartAsync(token);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("user:secret"u8));
+        using var time = await client.GetAsync("/api/time", token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, time.StatusCode);
     }
 
     [TestMethod]

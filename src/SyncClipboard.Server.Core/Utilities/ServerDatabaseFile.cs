@@ -175,12 +175,34 @@ internal static class ServerDatabaseFile
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE IF NOT EXISTS PendingLegacyAccountImport (Id INTEGER PRIMARY KEY)";
-            command.ExecuteNonQuery();
+            // Only trust markers written by this migration, never a table supplied in the source file.
+            command.CommandText = "SELECT 1 FROM sqlite_schema WHERE name = 'PendingLegacyAccountImport'";
+            if (command.ExecuteScalar() is 1L)
+                throw new InvalidDataException("Unexpected account migration marker in history.db.");
+
+            if (IsLegacyHistoryDatabase(command))
+            {
+                command.CommandText = "CREATE TABLE PendingLegacyAccountImport (Id INTEGER PRIMARY KEY)";
+                command.ExecuteNonQuery();
+            }
         }
 
         if (HasJournalFiles(path))
             throw new IOException("Could not finish preparing the migrated server database.");
+    }
+
+    private static bool IsLegacyHistoryDatabase(SqliteCommand command)
+    {
+        // Check before EF creates these tables. A valid legacy database may have no history rows.
+        command.CommandText = """
+            SELECT COUNT(*) FROM sqlite_schema
+            WHERE type = 'table' AND name IN ('HistoryRecords', '__EFMigrationsHistory')
+            """;
+        if (command.ExecuteScalar() is not 2L)
+            return false;
+
+        command.CommandText = "SELECT 1 FROM __EFMigrationsHistory WHERE MigrationId = '20251105014242_Init'";
+        return command.ExecuteScalar() is 1L;
     }
 
     private static bool HasJournalFiles(string path) =>
