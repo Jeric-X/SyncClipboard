@@ -4,7 +4,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Moq;
-using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Utilities;
@@ -38,12 +37,13 @@ public class ServerAccountInitializationTests
         db.Database.Migrate();
         using var configuration = new ConfigurationManager();
         configuration.AddJsonFile(SettingsPath, optional: true, reloadOnChange: false);
-        ServerAccountInitializer.Initialize(db, _root.FullName, configuration, key => key switch
+        var initializer = new ServerAccountInitializer(key => key switch
         {
             "SYNCCLIPBOARD_USERNAME" => name,
             "SYNCCLIPBOARD_PASSWORD" => password,
             _ => null
         }, output);
+        initializer.Initialize(db, _root.FullName, configuration);
     }
 
     private static void VerifyOwner(UserEntity user, string name, string password)

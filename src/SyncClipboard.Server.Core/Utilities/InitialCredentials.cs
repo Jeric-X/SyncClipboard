@@ -1,83 +1,62 @@
-using Microsoft.EntityFrameworkCore;
-using SyncClipboard.Server.Core.Models;
-using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace SyncClipboard.Server.Core.CredentialChecker;
+namespace SyncClipboard.Server.Core.Utilities;
 
-internal sealed record StandaloneCredentials(DatabaseCredentialChecker Checker, AppSettings Settings)
+internal sealed class InitialCredentials
 {
     // Old Basic authentication splits on every colon, and a null password falls back to "admin".
     private const string MigratedPassword = ":migrated:";
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
-    public static StandaloneCredentials Load(ServerDbContext db)
+    private string? _importedPassword;
+    private string? _displayName;
+    private string? _generatedPassword;
+
+    public (string UserName, string Password) Read(IConfiguration configuration,
+        Func<string, string?> getEnvironment)
     {
-        const string ownerId = HistoryService.HARD_CODED_USER_ID;
-        var owner = db.Users.AsNoTracking().Single(user => user.UserId == ownerId);
-        var settings = db.UserHistorySettings.AsNoTracking().Single(row => row.UserId == ownerId);
-        return new(new DatabaseCredentialChecker(owner), new AppSettings
+        var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
+        var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
+        // The old host ignored both variables unless both were non-empty.
+        if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(password))
+            return (name, password);
+
+        var settings = configuration.GetSection("AppSettings");
+        if (settings.GetChildren().Any(section => section.Key.Equals("UserName", StringComparison.OrdinalIgnoreCase)
+            || section.Key.Equals("Password", StringComparison.OrdinalIgnoreCase)))
         {
-            MaxSavedHistoryCount = settings.MaxSavedHistoryCount,
-            HistoryRetentionMinutes = settings.HistoryRetentionMinutes,
-            ProtectTaggedRecords = settings.ProtectTaggedRecords,
-            ProtectTitledRecords = settings.ProtectTitledRecords
-        });
+            _importedPassword = settings["Password"];
+            if (string.IsNullOrWhiteSpace(_importedPassword) || _importedPassword == MigratedPassword)
+                throw new InvalidDataException("Supply the original server credentials.");
+
+            return (settings["UserName"] ?? "admin", _importedPassword);
+        }
+
+        if (name?.Any(char.IsControl) == true)
+            throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
+
+        _displayName = name ?? RandomNumberGenerator.GetString(Alphabet, 12);
+        if (password is not null)
+            return (_displayName, password);
+
+        _generatedPassword = RandomNumberGenerator.GetString(Alphabet, 24);
+        return (_displayName, _generatedPassword);
     }
 
-    internal sealed class InitialCredentials
+    public void AfterSave(string directory, TextWriter? output)
     {
-        private string? _importedPassword;
-        private string? _displayName;
-        private string? _generatedPassword;
-
-        public (string UserName, string Password) Read(IConfiguration configuration,
-            Func<string, string?> getEnvironment)
+        if (_displayName is not null)
         {
-            var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
-            var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
-            // The old host ignored both variables unless both were non-empty.
-            if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(password))
-                return (name, password);
-
-            var settings = configuration.GetSection("AppSettings");
-            if (settings.GetChildren().Any(section => section.Key.Equals("UserName", StringComparison.OrdinalIgnoreCase)
-                || section.Key.Equals("Password", StringComparison.OrdinalIgnoreCase)))
-            {
-                _importedPassword = settings["Password"];
-                if (string.IsNullOrWhiteSpace(_importedPassword) || _importedPassword == MigratedPassword)
-                    throw new InvalidDataException("Supply the original server credentials.");
-
-                return (settings["UserName"] ?? "admin", _importedPassword);
-            }
-
-            if (name?.Any(char.IsControl) == true)
-                throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
-
-            _displayName = name ?? RandomNumberGenerator.GetString(Alphabet, 12);
-            if (password is not null)
-                return (_displayName, password);
-
-            _generatedPassword = RandomNumberGenerator.GetString(Alphabet, 24);
-            return (_displayName, _generatedPassword);
+            output ??= Console.Out;
+            output.WriteLine($"Initial username: {_displayName}");
+            if (_generatedPassword is not null)
+                output.WriteLine($"Initial password: {_generatedPassword}");
         }
 
-        public void AfterSave(string directory, TextWriter? output)
-        {
-            if (_displayName is not null)
-            {
-                output ??= Console.Out;
-                output.WriteLine($"Initial username: {_displayName}");
-                if (_generatedPassword is not null)
-                    output.WriteLine($"Initial password: {_generatedPassword}");
-            }
-
-            if (_importedPassword is not null)
-                RemoveImportedPassword(Path.Combine(directory, "appsettings.json"), _importedPassword);
-        }
+        if (_importedPassword is not null)
+            RemoveImportedPassword(Path.Combine(directory, "appsettings.json"), _importedPassword);
     }
 
     private static void RemoveImportedPassword(string path, string password)

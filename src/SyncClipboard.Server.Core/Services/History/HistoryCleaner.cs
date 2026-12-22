@@ -1,15 +1,12 @@
-using Microsoft.Extensions.Options;
-using SyncClipboard.Server.Core.Models;
-
 namespace SyncClipboard.Server.Core.Services.History;
 
-class HistoryCleaner(IServiceProvider serviceProvider, IOptions<AppSettings> options, ILogger<HistoryCleaner> logger) : IHostedService
+class HistoryCleaner(IServiceProvider serviceProvider, ILogger<HistoryCleaner> logger) : IHostedService
 {
     private readonly CancellationTokenSource _cts = new();
     public Task StartAsync(CancellationToken _)
     {
         CleanDeletedHistoryTask();
-        LimitHistoryCountTask();
+        ApplyRetentionPoliciesTask();
         CleanOrphanedFoldersTask();
 
         return Task.CompletedTask;
@@ -21,7 +18,7 @@ class HistoryCleaner(IServiceProvider serviceProvider, IOptions<AppSettings> opt
         return Task.CompletedTask;
     }
 
-    private void LimitHistoryCountTask()
+    private void ApplyRetentionPoliciesTask()
     {
         Task.Factory.StartNew(async () =>
         {
@@ -31,8 +28,7 @@ class HistoryCleaner(IServiceProvider serviceProvider, IOptions<AppSettings> opt
                 {
                     using var scope = serviceProvider.CreateScope();
                     var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.RemoveOutOfRetentionRecords(_cts.Token);
-                    await historyService.SetRecordsMaxCount(options.Value.MaxSavedHistoryCount, _cts.Token);
+                    await historyService.ApplyRetentionPoliciesAsync(_cts.Token);
                 }
                 catch (Exception ex) when (!_cts.IsCancellationRequested)
                 {

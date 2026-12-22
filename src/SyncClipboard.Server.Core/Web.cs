@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
-using Microsoft.Extensions.Options;
+using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Hubs;
@@ -33,17 +33,15 @@ public class Web
     public static WebApplication ConfigureStandalone(WebApplicationBuilder builder,
         Func<string, string?> getEnvironment, TextWriter? output = null)
     {
+        builder.Services.AddSingleton(new ServerAccountInitializer(getEnvironment, output));
         builder.Services.AddSingleton(provider =>
         {
             using var scope = provider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
-            var root = provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath;
-            ServerAccountInitializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>(), getEnvironment, output);
-            return StandaloneCredentials.Load(db);
+            var owner = db.Users.AsNoTracking().Single(user => user.UserId == HistoryService.HARD_CODED_USER_ID);
+            return new DatabaseCredentialChecker(owner);
         });
-        builder.Services.AddSingleton(sp => sp.GetRequiredService<StandaloneCredentials>().Checker);
         builder.Services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
-        builder.Services.AddSingleton(sp => Options.Create(sp.GetRequiredService<StandaloneCredentials>().Settings));
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
@@ -97,9 +95,9 @@ public class Web
 
         try
         {
-            MigrationHelper.EnsureDBMigrations(app.Services, app.Lifetime, standalone);
+            MigrationHelper.EnsureServerMigrations(app.Services, app.Lifetime, standalone);
             if (standalone)
-                app.Services.GetRequiredService<StandaloneCredentials>();
+                app.Services.GetRequiredService<DatabaseCredentialChecker>();
         }
         catch
         {
@@ -166,12 +164,13 @@ public class Web
                 serverOptions.ListenAnyIP(serverConfig.Port, OptionAction);
             });
         }
-        builder.Services.Configure<AppSettings>(option =>
+        builder.Services.AddSingleton(new UserHistorySettingsEntity
         {
-            option.MaxSavedHistoryCount = serverConfig.MaxSavedHistoryCount;
-            option.HistoryRetentionMinutes = serverConfig.HistoryRetentionMinutes;
-            option.ProtectTaggedRecords = serverConfig.ProtectTaggedRecords;
-            option.ProtectTitledRecords = serverConfig.ProtectTitledRecords;
+            UserId = HistoryService.HARD_CODED_USER_ID,
+            MaxSavedHistoryCount = serverConfig.MaxSavedHistoryCount,
+            HistoryRetentionMinutes = serverConfig.HistoryRetentionMinutes,
+            ProtectTaggedRecords = serverConfig.ProtectTaggedRecords,
+            ProtectTitledRecords = serverConfig.ProtectTitledRecords
         });
         builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ => new StaticCredentialChecker(serverConfig.UserName, serverConfig.Password));
         var app = Configure(builder, serverConfig.DiagnoseMode, standalone: false);

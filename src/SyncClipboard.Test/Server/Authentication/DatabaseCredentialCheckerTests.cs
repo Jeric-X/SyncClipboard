@@ -1,7 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Moq;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.RemoteServer.Adapter.OfficialServer;
@@ -136,7 +135,8 @@ public class DatabaseCredentialCheckerTests
         Assert.IsTrue(checker.Check("owner", "legacy"));
         Assert.IsFalse(checker.Check("another", "legacy"));
         Assert.IsFalse(checker.Check("replacement", "different"));
-        var settings = app.Services.GetRequiredService<IOptions<AppSettings>>().Value;
+        using var reopened = _host.OpenDatabase();
+        var settings = reopened.UserHistorySettings.Single(row => row.UserId == "default_user");
         Assert.AreEqual(12u, settings.MaxSavedHistoryCount);
         Assert.AreEqual(90u, settings.HistoryRetentionMinutes);
         Assert.IsFalse(settings.ProtectTaggedRecords);
