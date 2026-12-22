@@ -16,6 +16,7 @@ using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Test.Server.Authentication;
+using System.Net;
 
 namespace SyncClipboard.Test.Server.DatabaseMigrations;
 
@@ -137,6 +138,35 @@ public class ServerDatabaseMigrationTests
         Assert.AreEqual("saved", backup.HistoryRecords.Single().Title);
         using var active = Open(Current);
         Assert.IsEmpty(active.HistoryRecords);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task MigratedDatabase_EnvironmentPairKeepsSyncAfterRestart(bool retry)
+    {
+        using var host = new AuthenticationTestHost();
+        var token = TestContext.CancellationTokenSource.Token;
+        var legacy = Path.Combine(host.Root, "server", "data", "history.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        using (var db = Open(legacy))
+            db.GetService<IMigrator>().Migrate("20261117053700_AddHistoryTitle");
+        if (retry)
+        {
+            Assert.Throws<InvalidDataException>(() => host.Open("invalid:name", "secret"));
+            Directory.Move(legacy, legacy + ".saved");
+        }
+
+        File.WriteAllText(host.LegacyPath, """{"AppSettings":{"UserName":"old","Password":"unused"}}""");
+        host.Open("user", "secret");
+        await using var app = host.Configure("other", "replacement");
+        await app.StartAsync(token);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("user:secret"u8));
+        using var time = await client.GetAsync("/api/time", token);
+        Assert.AreEqual(HttpStatusCode.OK, time.StatusCode);
+        using var clear = await client.DeleteAsync("/api/history/clear", token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, clear.StatusCode);
     }
 
     [TestMethod]

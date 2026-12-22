@@ -49,6 +49,8 @@ internal static class ServerDatabaseFile
             {
                 File.Copy(source, temporary);
             }
+            if (standalone)
+                MarkLegacyUpgrade(temporary);
             File.Move(temporary, target);
         }
         finally
@@ -164,6 +166,21 @@ internal static class ServerDatabaseFile
 
         if (HasJournalFiles(source))
             throw new IOException("SQLite journal files are still present. Close history.db before upgrading.");
+    }
+
+    // Publish the origin with the copy, even if startup stops before archival or account creation.
+    private static void MarkLegacyUpgrade(string path)
+    {
+        using (var connection = CreateConnection(path))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE IF NOT EXISTS PendingLegacyAccountImport (Id INTEGER PRIMARY KEY)";
+            command.ExecuteNonQuery();
+        }
+
+        if (HasJournalFiles(path))
+            throw new IOException("Could not finish preparing the migrated server database.");
     }
 
     private static bool HasJournalFiles(string path) =>

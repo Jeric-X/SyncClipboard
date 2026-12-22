@@ -26,7 +26,8 @@ public class PasswordChangeTests
 
     private async Task<WebApplication> StartAsync()
     {
-        var app = _host.Configure("user", Original);
+        File.WriteAllText(_host.LegacyPath, """{"AppSettings":{"UserName":"user","Password":"old:password"}}""");
+        var app = _host.Configure();
         await app.StartAsync(Token);
         return app;
     }
@@ -138,6 +139,9 @@ public class PasswordChangeTests
         Assert.AreEqual(saved, _host.Owner().PasswordHash);
         Assert.IsTrue(checker.PasswordChangeRequired);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
+        using var sync = BasicClient(app, Original);
+        using var time = await sync.GetAsync("/api/time", Token);
+        Assert.AreEqual(HttpStatusCode.OK, time.StatusCode);
         Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(client, Original, Replacement));
     }
 

@@ -113,6 +113,9 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.Property<string>("UserId")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AllowSyncBeforePasswordChange")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("PasswordChangeRequired")
                         .HasColumnType("INTEGER");
 

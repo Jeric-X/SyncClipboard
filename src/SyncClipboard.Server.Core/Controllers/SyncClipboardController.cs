@@ -16,6 +16,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
 [Authorize]
+[ClientSync]
 [Tags("SyncClipboard")]
 public class SyncClipboardController(
     IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext,

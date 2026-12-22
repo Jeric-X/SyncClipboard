@@ -14,9 +14,16 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
         var initial = new InitialCredentials();
         var created = InitializeIfMissing(db, () =>
         {
-            var (name, password) = initial.Read(configuration, getEnvironment);
+            // Consume the migration marker in the owner transaction so a failed import can be retried.
+            var migratedHistory = db.Database.SqlQueryRaw<int>("""
+                SELECT COUNT(*) AS Value FROM sqlite_schema WHERE type = 'table' AND name = 'PendingLegacyAccountImport'
+                """).Single() != 0;
+            if (migratedHistory)
+                db.Database.ExecuteSqlRaw("DROP TABLE PendingLegacyAccountImport");
+
+            var (name, password, allowSync) = initial.Read(configuration, getEnvironment, migratedHistory);
             var settings = configuration.GetSection(nameof(AppSettings)).Get<AppSettings>() ?? new AppSettings();
-            return (name, password, settings);
+            return (name, password, settings, allowSync);
         });
         if (created)
             initial.AfterSave(directory, output);
@@ -26,7 +33,7 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
         (InitialCredentials.GenerateUserName(), InitialCredentials.GeneratePassword());
 
     public static bool InitializeIfMissing(ServerDbContext db,
-        Func<(string UserName, string Password, AppSettings Settings)> readInitial)
+        Func<(string UserName, string Password, AppSettings Settings, bool AllowSync)> readInitial)
     {
         // SQLite acquires the write lock before checking the owner, so only one starter generates credentials.
         using var transaction = db.Database.BeginTransaction();
@@ -37,13 +44,14 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
             return false;
         }
 
-        var (name, password, settings) = readInitial();
+        var (name, password, settings, allowSync) = readInitial();
         db.Users.Add(new UserEntity
         {
             UserId = OwnerId,
             UserName = name,
             PasswordHash = DatabaseCredentialChecker.HashInitialPassword(name, password),
-            PasswordChangeRequired = true
+            PasswordChangeRequired = true,
+            AllowSyncBeforePasswordChange = allowSync
         });
         db.UserHistorySettings.Add(new UserHistorySettingsEntity
         {

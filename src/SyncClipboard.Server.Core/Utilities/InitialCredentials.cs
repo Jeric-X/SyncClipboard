@@ -17,14 +17,14 @@ internal sealed class InitialCredentials
     internal static string GenerateUserName() => RandomNumberGenerator.GetString(Alphabet, 12);
     internal static string GeneratePassword() => RandomNumberGenerator.GetString(Alphabet, 24);
 
-    public (string UserName, string Password) Read(IConfiguration configuration,
-        Func<string, string?> getEnvironment)
+    public (string UserName, string Password, bool AllowSync) Read(IConfiguration configuration,
+        Func<string, string?> getEnvironment, bool migratedHistory)
     {
         var name = getEnvironment("SYNCCLIPBOARD_USERNAME");
         var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
-        // The old host ignored both variables unless both were non-empty.
+        // Both releases accept a complete pair. Only a legacy database migration distinguishes an upgrade.
         if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(password))
-            return (name, password);
+            return (name, password, migratedHistory);
 
         var settings = configuration.GetSection("AppSettings");
         if (settings.GetChildren().Any(section => section.Key.Equals("UserName", StringComparison.OrdinalIgnoreCase)
@@ -34,7 +34,7 @@ internal sealed class InitialCredentials
             if (string.IsNullOrWhiteSpace(_importedPassword) || _importedPassword == MigratedPassword)
                 throw new InvalidDataException("Supply the original server credentials.");
 
-            return (settings["UserName"] ?? "admin", _importedPassword);
+            return (settings["UserName"] ?? "admin", _importedPassword, true);
         }
 
         if (name?.Any(char.IsControl) == true)
@@ -42,10 +42,10 @@ internal sealed class InitialCredentials
 
         _displayName = name ?? GenerateUserName();
         if (password is not null)
-            return (_displayName, password);
+            return (_displayName, password, false);
 
         _generatedPassword = GeneratePassword();
-        return (_displayName, _generatedPassword);
+        return (_displayName, _generatedPassword, false);
     }
 
     public void AfterSave(string directory, TextWriter? output)

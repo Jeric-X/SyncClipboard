@@ -13,6 +13,7 @@ public interface ISyncClipboardClient
 }
 
 [Authorize]
+[ClientSync]
 public class SyncClipboardHub(ICredentialChecker checker) : Hub<ISyncClipboardClient>
 {
     public override Task OnConnectedAsync()

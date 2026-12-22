@@ -24,6 +24,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
 
     // GET api/history/{profileId}
     // Returns the metadata of a specific history record by profileId (format: "Type-Hash")
+    [ClientSync]
     [HttpGet("{profileId}")]
     public async Task<ActionResult<HistoryRecordDto>> Get(string profileId, CancellationToken token)
     {
@@ -48,6 +49,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
 
     // GET api/history/{profileId}/data
     // Returns the transfer data associated with a specific history profile.
+    [ClientSync]
     [HttpGet("{profileId}/data")]
     public async Task<IActionResult> GetTransferData(string profileId, CancellationToken token)
     {
@@ -97,6 +99,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     // POST api/history/query
     // Query history records with filters
     // Request form data contains HistoryQueryDto
+    [ClientSync]
     [HttpPost("query")]
     public async Task<ActionResult<List<HistoryRecordDto>>> QueryHistory([FromForm] HistoryQueryDto query)
     {
@@ -160,6 +163,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     /// tags 为可选的 JSON 字符串数组；省略或 null 保留已有标签，[] 清空标签。
     /// data 字段为可选的二进制文件数据。
     /// </summary>
+    [ClientSync]
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestFormLimits(ValueLengthLimit = int.MaxValue, MultipartBodyLengthLimit = long.MaxValue)]
@@ -337,6 +341,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
 
     // PATCH api/history/{type}/{hash}
     // 根据时间戳和version综合判断是否更新
+    [ClientSync]
     [HttpPatch("{type}/{hash}")]
     public async Task<IActionResult> Update(ProfileType type, string hash, [FromBody] HistoryRecordUpdateDto dto, CancellationToken token)
     {

@@ -8,6 +8,7 @@ using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Shared;
 using System.Net;
+using System.Net.Http.Json;
 
 namespace SyncClipboard.Test.Server.Authentication;
 
@@ -280,13 +281,17 @@ public class DatabaseCredentialCheckerTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task OfficialClient_SyncsWithFullPasswordAfterRestart(bool generate)
+    [DataRow(null, null)]
+    [DataRow("user", null)]
+    [DataRow(null, "example:password")]
+    [DataRow("user", "example:password")]
+    public async Task NewInstallation_OfficialClientRequiresChangedPasswordAfterRestart(string? name, string? password)
     {
         using var output = new StringWriter();
-        var initial = generate ? _host.Open(output: output) : _host.Open("user", "example:password");
-        var (name, password) = generate ? ReadGeneratedCredentials(output) : ("user", "example:password");
+        var initial = _host.Open(name, password, output);
+        var lines = output.ToString().Split(Environment.NewLine);
+        name ??= lines[0]["Initial username: ".Length..];
+        password ??= lines[1]["Initial password: ".Length..];
         Assert.IsTrue(initial.PasswordChangeRequired);
         var token = TestContext.CancellationTokenSource.Token;
         output.GetStringBuilder().Clear();
@@ -298,11 +303,24 @@ public class DatabaseCredentialCheckerTests
         using var adapter = new OfficialAdapter(Mock.Of<ILogger>(), config);
         var account = new OfficialConfig { RemoteURL = app.Urls.Single(), UserName = name, Password = password };
         adapter.SetConfig(account, new());
+        var blocked = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => adapter.TestConfigurationAsync(token));
+        Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
+
+        using var browser = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        browser.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+        using var login = await browser.PostAsJsonAsync("/api/session", new { userName = name, password }, token);
+        Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
+        var change = new { currentPassword = password, newPassword = "new:password" };
+        using var changed = await browser.PutAsJsonAsync("/api/account/password", change, token);
+        Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
+
+        account = account with { Password = change.newPassword };
+        adapter.SetConfig(account, new());
         await adapter.TestConfigurationAsync(token);
         await adapter.SetProfileAsync(new ProfileDto { Text = "sync after restart" }, token);
         Assert.AreEqual("sync after restart", (await adapter.GetProfileAsync(token))?.Text);
 
-        adapter.SetConfig(account with { Password = password + ":suffix" }, new());
+        adapter.SetConfig(account with { Password = account.Password + ":suffix" }, new());
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => adapter.TestConfigurationAsync(token));
         Assert.AreEqual(HttpStatusCode.Unauthorized, error.StatusCode);
     }
