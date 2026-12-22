@@ -29,3 +29,23 @@ jobs:
         run: dotnet test src/SyncClipboard.Test --configuration Release --blame-hang-timeout 2m
       - name: Run SyncClipboard.Test.Desktop
         run: xvfb-run -a dotnet test src/SyncClipboard.Test.Desktop --configuration Release --blame-hang-timeout 2m
+
+  webui-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: src/SyncClipboard.WebUI
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/SyncClipboard.WebUI/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run type-check
+      - run: npm test

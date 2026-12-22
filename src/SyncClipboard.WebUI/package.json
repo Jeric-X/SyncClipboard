@@ -9,7 +9,8 @@
     "dev": "vite",
     "type-check": "vue-tsc --noEmit",
     "build": "npm run type-check && vite build",
-    "test": "node --test"
+    "test": "node --test",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "reka-ui": "^2.12.0",
@@ -22,8 +23,15 @@
     "@vitejs/plugin-vue": "^6.1.2",
     "@vue/tsconfig": "^0.9.1",
     "playwright-core": "^1.66.1",
+    "prettier": "3.10.3",
     "typescript": "~6.0.3",
     "vite": "^8.4.5",
     "vue-tsc": "^3.4.4"
+  },
+  "prettier": {
+    "printWidth": 110,
+    "semi": false,
+    "singleQuote": true,
+    "arrowParens": "avoid"
   }
 }

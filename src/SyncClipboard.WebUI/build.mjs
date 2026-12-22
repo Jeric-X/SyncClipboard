@@ -39,9 +39,16 @@ if (!matches(installStamp, installKey)) {
 
 // Include paths as well as contents so deletions and renames invalidate the build.
 const inputs = fingerprint([
-  'build.mjs', 'index.html', 'tsconfig.json', 'vite.config.ts',
-  '.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`,
-  ...files('src'), ...files('public'),
+  'build.mjs',
+  'index.html',
+  'tsconfig.json',
+  'vite.config.ts',
+  '.env',
+  '.env.local',
+  `.env.${mode}`,
+  `.env.${mode}.local`,
+  ...files('src'),
+  ...files('public'),
 ])
 const buildStamp = `node_modules/.webui-build-${configuration}`
 const buildKey = () => [installKey, inputs, fingerprint(files(output))].join(':')
