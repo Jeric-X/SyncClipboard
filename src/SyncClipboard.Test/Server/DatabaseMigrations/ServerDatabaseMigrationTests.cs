@@ -14,6 +14,8 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
+using SyncClipboard.Shared.Profiles;
+using SyncClipboard.Test.Server.Authentication;
 
 namespace SyncClipboard.Test.Server.DatabaseMigrations;
 
@@ -135,6 +137,61 @@ public class ServerDatabaseMigrationTests
         Assert.AreEqual("saved", backup.HistoryRecords.Single().Title);
         using var active = Open(Current);
         Assert.IsEmpty(active.HistoryRecords);
+    }
+
+    [TestMethod]
+    public async Task Upgrade_MovesAttachmentsAndImportsOwnerBeforeCleanup()
+    {
+        using var host = new AuthenticationTestHost();
+        var token = TestContext.CancellationTokenSource.Token;
+        var server = Path.Combine(host.Root, "server");
+        var legacy = Path.Combine(server, "data", "history.db");
+        var source = Path.Combine(server, "history");
+        var target = Path.Combine(server, "users", "default_user", "history");
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        var text = new string('x', 15000);
+        var entity = await new TextProfile(text).ToHistoryEntity(source, "default_user", token);
+        var relative = Path.Combine(Profile.GetWorkingDirName(entity.Type, entity.Hash), entity.TransferDataFile);
+        using (var db = Open(legacy))
+        {
+            db.GetService<IMigrator>().Migrate("20261117053700_AddHistoryTitle");
+            db.HistoryRecords.Add(entity);
+            db.SaveChanges();
+        }
+
+        const string settings = """
+            {"AppSettings":{"UserName":"old","Password":"secret","MaxSavedHistoryCount":12}}
+            """;
+        File.WriteAllText(host.LegacyPath, settings);
+        var conflict = Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "keep"), "other");
+        Assert.Throws<IOException>(() => host.Open());
+        Assert.AreEqual("other", File.ReadAllText(Path.Combine(target, "keep")));
+        Assert.IsTrue(File.Exists(Path.Combine(source, relative)));
+        Assert.AreEqual(settings, File.ReadAllText(host.LegacyPath));
+        var backup = Path.Combine(legacy, "history.db.bak");
+        using (var db = Open(backup))
+            Assert.AreEqual(entity.Hash, db.HistoryRecords.Single().Hash);
+
+        conflict.MoveTo(target + ".saved");
+        File.WriteAllText(host.LegacyPath, """{"AppSettings":{"UserName":"old","Password":""}}""");
+        Assert.Throws<InvalidDataException>(() => host.Open());
+        Assert.IsTrue(File.Exists(backup));
+        Assert.IsTrue(File.Exists(Path.Combine(target, relative)));
+        Assert.IsFalse(Directory.Exists(source));
+
+        File.WriteAllText(host.LegacyPath, settings);
+        Assert.IsTrue(host.Open().Check("old", "secret"));
+        await using var app = host.Configure();
+        using var scope = app.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+        Assert.AreEqual(12u, dbContext.UserHistorySettings.Single().MaxSavedHistoryCount);
+        var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        await service.CleanOrphanedFolders(token);
+        var data = await service.GetTransferDataByProfileId("default_user", Profile.GetProfileId(entity.Type, entity.Hash), token);
+        Assert.IsNotNull(data);
+        Assert.AreEqual(Path.Combine(target, relative), data.Path);
+        Assert.AreEqual(text, File.ReadAllText(data.Path));
     }
 
     private static UserEntity CreateUser(string id, string name) => new()

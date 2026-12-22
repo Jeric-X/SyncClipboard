@@ -1,23 +1,26 @@
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities;
+using SyncClipboard.Server.Core.CredentialChecker;
 
-namespace SyncClipboard.Server.Core.CredentialChecker;
+namespace SyncClipboard.Server.Core.Utilities;
 
-public static class ServerAccountInitializer
+public sealed class ServerAccountInitializer(Func<string, string?> getEnvironment, TextWriter? output = null)
 {
     private const string OwnerId = HistoryService.HARD_CODED_USER_ID;
 
-    public static void Initialize(ServerDbContext db, string directory, IConfiguration configuration,
-        Func<string, string?> getEnvironment, TextWriter? output = null)
+    public void Initialize(ServerDbContext db, string directory, IConfiguration configuration)
     {
         // SQLite acquires the write lock before checking the owner, so only one starter generates credentials.
         using var transaction = db.Database.BeginTransaction();
         if (db.Users.Any(user => user.UserId == OwnerId))
+        {
+            if (!db.UserHistorySettings.Any(row => row.UserId == OwnerId))
+                throw new InvalidDataException("Missing history settings for the server owner.");
             return;
+        }
 
-        var initial = new StandaloneCredentials.InitialCredentials();
+        var initial = new InitialCredentials();
         var (name, password) = initial.Read(configuration, getEnvironment);
         var settings = configuration.GetSection(nameof(AppSettings)).Get<AppSettings>() ?? new AppSettings();
         db.Users.Add(new UserEntity

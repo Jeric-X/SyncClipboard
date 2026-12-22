@@ -8,10 +8,22 @@ public static class MigrationHelper
     public static void ApplyMigrations(IServiceProvider services, ILogger logger, bool standalone = false)
     {
         using var scope = services.CreateScope();
-        var env = scope.ServiceProvider.GetRequiredService<ServerEnvProvider>();
+        var provider = scope.ServiceProvider;
+        var env = provider.GetRequiredService<ServerEnvProvider>();
         ServerDatabaseFile.Prepare(env, logger, standalone);
-        var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+        var db = provider.GetRequiredService<ServerDbContext>();
+        MigrateSchema(db, logger);
+        MigrateHistoryDirectory(env, logger);
+        if (standalone)
+        {
+            var root = provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath;
+            var initializer = provider.GetRequiredService<ServerAccountInitializer>();
+            initializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>());
+        }
+    }
 
+    private static void MigrateSchema(ServerDbContext db, ILogger logger)
+    {
         var clearLock = Environment.GetEnvironmentVariable("CLEAR_SQLITE_LOCK");
         if (!string.IsNullOrEmpty(clearLock) && clearLock.Equals("true", StringComparison.OrdinalIgnoreCase) && db.Database.IsSqlite())
         {
@@ -37,7 +49,38 @@ public static class MigrationHelper
         }
     }
 
-    public static void EnsureDBMigrations(IServiceProvider services, IHostApplicationLifetime lifetime, bool standalone)
+    private static void MigrateHistoryDirectory(ServerEnvProvider env, ILogger logger)
+    {
+        var source = Path.Combine(env.GetDataRootPath(), "history");
+        var target = env.GetHistoryPersistentDir();
+        if (!Directory.Exists(source))
+            return;
+
+        if (Directory.Exists(target) || File.Exists(target))
+            throw new IOException($"Both {source} and {target} exist. Reconcile the directories before starting the server.");
+
+        if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException($"Move the linked history directory from {source} to {target} before starting the server.");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        try
+        {
+            Directory.Move(source, target);
+        }
+        catch (IOException) when (!Directory.Exists(source) && Directory.Exists(target))
+        {
+            // Another starter moved the directory first.
+            return;
+        }
+        catch (IOException ex)
+        {
+            throw new IOException($"Cannot move {source} to {target}. Check permissions and mount points before retrying.", ex);
+        }
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation("Moved legacy history attachments from {Source} to {Target}.", source, target);
+    }
+
+    public static void EnsureServerMigrations(IServiceProvider services, IHostApplicationLifetime lifetime, bool standalone)
     {
         var cts = new CancellationTokenSource();
         lifetime.ApplicationStopping.Register(cts.Cancel);
@@ -55,7 +98,7 @@ public static class MigrationHelper
         }
         catch (Exception ex)
         {
-            logger?.LogError(ex, "Failed to apply database migrations");
+            logger?.LogError(ex, "Failed to apply server migrations");
             throw;
         }
         finally

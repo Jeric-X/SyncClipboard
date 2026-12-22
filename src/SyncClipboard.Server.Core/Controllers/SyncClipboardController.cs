@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using Microsoft.AspNetCore.StaticFiles;
@@ -216,47 +217,38 @@ public class SyncClipboardController(
         {
             return BadRequest("Inline data does not match the profile hash.");
         }
-        var transferDataError = await SetTransferData(dto, newProfile, token);
-        if (transferDataError is not null)
-        {
-            return transferDataError;
-        }
 
-        await _historyService.AddProfile(HistoryService.HARD_CODED_USER_ID, newProfile, token);
-        await SaveAndNotifyCurrentProfile(newProfile, token);
-        return Ok();
-    }
-
-    private async Task<IActionResult?> SetTransferData(ProfileDto dto, Profile profile, CancellationToken token)
-    {
-        if (!dto.HasData)
+        FileHashInfo? transferData = null;
+        if (dto.HasData)
         {
-            return null;
-        }
+            if (string.IsNullOrEmpty(dto.DataName))
+                return BadRequest("DataName cannot be null or empty when HasData is true");
 
-        if (string.IsNullOrEmpty(dto.DataName))
-        {
-            return BadRequest("DataName cannot be null or empty when HasData is true");
-        }
+            var path = Path.Combine(_serverEnv.GetDataRootPath(), "file", Path.GetFileName(dto.DataName));
+            if (!System.IO.File.Exists(path))
+                return NotFound("Transfer data file not found");
 
-        var previousDataPath = Path.Combine(_serverEnv.GetDataRootPath(), "file", Path.GetFileName(dto.DataName));
-        if (!System.IO.File.Exists(previousDataPath))
-        {
-            return NotFound("Transfer data file not found");
+            try
+            {
+                transferData = new FileHashInfo(path, await Utility.VerifyFileSHA256(path, dto.TransferDataHash, token));
+            }
+            catch when (!token.IsCancellationRequested)
+            {
+                return BadRequest("Hash is not match data.");
+            }
         }
 
         try
         {
-            var actualTransferDataHash = await Utility.VerifyFileSHA256(previousDataPath, dto.TransferDataHash, token);
-            await profile.SetAndMoveTransferData(
-                _serverEnv.GetPersistentDir(), new FileHashInfo(previousDataPath, actualTransferDataHash), token);
+            await _historyService.AddProfile(HistoryService.HARD_CODED_USER_ID, newProfile, token, transferData);
         }
-        catch when (!token.IsCancellationRequested)
+        catch (HistoryTransferDataException ex)
         {
-            return BadRequest("Hash is not match data.");
+            return BadRequest(ex.Message);
         }
 
-        return null;
+        await SaveAndNotifyCurrentProfile(newProfile, token);
+        return Ok();
     }
 
     private async Task SaveAndNotifyCurrentProfile(Profile profile, CancellationToken token)

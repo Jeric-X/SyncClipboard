@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Server.Core.Utilities;
@@ -12,13 +11,14 @@ using System.Linq.Expressions;
 
 namespace SyncClipboard.Server.Core.Services.History;
 
-public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, DateTime>
+public class HistoryService
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
-    private readonly IOptions<AppSettings> _options;
+    private readonly UserHistorySettingsEntity? _embeddedSettings;
+    private readonly ILogger<HistoryService>? _logger;
     private readonly ServerDbContext _dbContext;
-    private readonly string _persistentDir;
+    private readonly IProfileEnv _profileEnv;
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext;
     private static readonly SemaphoreSlim _processSem = new(1, 1);
     private readonly SemaphoreSlim _sem;
@@ -26,14 +26,15 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
     public HistoryService(ServerDbContext dbContext,
         IProfileEnv profileEnv,
         IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
-        IOptions<AppSettings>? options = null)
+        UserHistorySettingsEntity? embeddedSettings = null,
+        ILogger<HistoryService>? logger = null)
     {
-        _options = options ?? Options.Create(new AppSettings());
+        _logger = logger;
+        _embeddedSettings = embeddedSettings;
         _dbContext = dbContext;
-        _persistentDir = profileEnv.GetPersistentDir();
+        _profileEnv = profileEnv;
         _sem = _dbContext.Database.IsSqlite() ? _processSem : new SemaphoreSlim(1, 1);
         _hubContext = hubContext;
-        _historyManagerHelper = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(this);
     }
 
     public async Task<(bool? Updated, HistoryRecordDto? Server)> Update(
@@ -81,7 +82,8 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             new DateTimeOffset(existing.LastModified), dto.LastModified.Value))
             return false;
 
-        if (existing.IsDeleted && dto.IsDelete is false && !await existing.ToProfile(_persistentDir).IsDataComplete(false, token))
+        if (existing.IsDeleted && dto.IsDelete is false
+            && !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token))
             return null;
 
         existing.LastModified = ResolveModificationTime(existing, dto.IsDelete, dto.LastModified.Value.UtcDateTime);
@@ -118,7 +120,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
 
     private async Task NotifyProfileChangeAsync(HistoryRecordEntity entity)
     {
-        if (_hubContext is null)
+        if (_hubContext is null || entity.UserId != HARD_CODED_USER_ID)
             return;
 
         try
@@ -228,13 +230,25 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         return query;
     }
 
-    public async Task AddProfile(string userId, Profile profile, CancellationToken token)
+    public async Task AddProfile(string userId, Profile profile, CancellationToken token, FileHashInfo? transferData = null)
     {
-        var entity = await profile.ToHistoryEntity(_persistentDir, userId, token);
+        var historyDir = _profileEnv.GetUserHistoryDir(userId);
+        using var prepared = transferData is null ? null : await PrepareUploadAsync(profile, transferData, token);
 
+        // Orphan cleanup must not see the new directory before the record is saved.
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
+        try
+        {
+            prepared?.MoveTo(historyDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new HistoryTransferDataException("Cannot move the uploaded attachment.", ex);
+        }
+
+        var entity = await profile.ToHistoryEntity(historyDir, userId, token);
         var type = profile.Type;
         var hash = await profile.GetHash(token);
 
@@ -258,6 +272,19 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         await NotifyProfileChangeAsync(entity);
     }
 
+    private static async Task<PreparedTransferDataMove> PrepareUploadAsync(
+        Profile profile, FileHashInfo file, CancellationToken token)
+    {
+        try
+        {
+            return await profile.PrepareTransferDataMove(file, token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            throw new HistoryTransferDataException("Hash is not match data.", ex);
+        }
+    }
+
     public async Task<string?> GetRecentTransferFile(string userId, string fileName, CancellationToken token = default)
     {
         await _sem.WaitAsync(token);
@@ -268,15 +295,14 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             return null;
         }
 
-        var existing = _dbContext.HistoryRecords
-            .Where(r => r.UserId == userId)
+        var directory = _profileEnv.GetUserHistoryDir(userId);
+        return _dbContext.HistoryRecords
+            .Where(r => r.UserId == userId && !r.IsDeleted)
             .OrderByDescending(r => r.LastAccessed)
             .AsEnumerable()
-            .Where(r => Path.GetFileName(r.TransferDataFile) == fileName && File.Exists(Profile.GetFullPath(_persistentDir, r.Type, r.Hash, r.TransferDataFile)))
-            .Select(r => Profile.GetFullPath(_persistentDir, r.Type, r.Hash, r.TransferDataFile))
-            .FirstOrDefault();
-
-        return existing;
+            .Where(r => Path.GetFileName(r.TransferDataFile) == fileName)
+            .Select(r => Profile.GetFullPath(directory, r.Type, r.Hash, r.TransferDataFile))
+            .FirstOrDefault(File.Exists);
     }
 
     public async Task<FileHashInfo?> GetTransferDataByProfileId(
@@ -291,7 +317,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         using var guard = new ScopeGuard(() => _sem.Release());
 
         var entity = await Query(userId, type, hash, token);
-        if (entity is null)
+        if (entity is null || entity.IsDeleted)
         {
             return null;
         }
@@ -308,14 +334,15 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
 
     private async Task<FileHashInfo?> PrepareTransferData(HistoryRecordEntity entity, CancellationToken token)
     {
-        var profile = entity.ToProfile(_persistentDir);
-        var transferData = await profile.PrepareTransferData(_persistentDir, token);
+        var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
+        var profile = entity.ToProfile(historyDir);
+        var transferData = await profile.PrepareTransferData(historyDir, token);
         if (transferData is null)
         {
             return null;
         }
 
-        var persistentInfo = await profile.Persist(_persistentDir, token);
+        var persistentInfo = await profile.Persist(historyDir, token);
         UpdateEntityLocalData(entity, persistentInfo, persistentInfo.TransferDataHash);
         await _dbContext.SaveChangesAsync(token);
         return transferData;
@@ -358,7 +385,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         await _dbContext.SaveChangesAsync(token);
         await NotifyProfileChangeAsync(entity);
 
-        return entity.ToProfile(_persistentDir);
+        return entity.ToProfile(_profileEnv.GetUserHistoryDir(userId));
     }
 
     public async Task<HistoryRecordDto> AddRecordDto(
@@ -437,7 +464,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             return;
         }
 
-        var existingProfile = existing.ToProfile(_persistentDir);
+        var existingProfile = existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId));
         if (await existingProfile.IsLocalDataValid(true, token) is false)
         {
             throw new ArgumentException("Needs tranfer data.");
@@ -457,7 +484,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         else
         {
             entity.TransferDataHash = null;
-            var profile = entity.ToProfile(_persistentDir);
+            var profile = entity.ToProfile(_profileEnv.GetUserHistoryDir(userId));
             if (!await profile.IsLocalDataValid(false, token))
             {
                 throw new ArgumentException("Local data is missing or does not match the profile hash.");
@@ -497,8 +524,9 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         Stream transferFileStream, CancellationToken token)
     {
         entity.TransferDataHash = null;
-        var profile = entity.ToProfile(_persistentDir);
-        var filePath = profile.GetTransferDataSavePath(_persistentDir)
+        var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
+        var profile = entity.ToProfile(historyDir);
+        var filePath = profile.GetTransferDataSavePath(historyDir)
             ?? throw new HistoryTransferDataException("Profile does not support transfer data.");
 
         var directory = Path.GetDirectoryName(filePath);
@@ -518,7 +546,7 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             await profile.SetTransferData(new FileHashInfo(filePath, actualTransferDataHash), true, token);
             actualTransferDataHash = profile.TransferDataHash
                 ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
-            var persistentInfo = await profile.Persist(_persistentDir, token);
+            var persistentInfo = await profile.Persist(historyDir, token);
             UpdateEntityLocalData(entity, persistentInfo, actualTransferDataHash);
             return profile;
         }
@@ -569,17 +597,17 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
             return;
         }
 
-        var workingDir = Profile.QueryGetWorkingDir(_persistentDir, entity.Type, entity.Hash);
+        var workingDir = Profile.QueryGetWorkingDir(_profileEnv.GetUserHistoryDir(entity.UserId), entity.Type, entity.Hash);
+        if (!Directory.Exists(workingDir))
+            return;
+
         await Task.Run(() =>
         {
-            if (!string.IsNullOrEmpty(workingDir) && Directory.Exists(workingDir))
+            try
             {
-                try
-                {
-                    Directory.Delete(workingDir, true);
-                }
-                catch when (!token.IsCancellationRequested) { }
+                Directory.Delete(workingDir, true);
             }
+            catch when (!token.IsCancellationRequested) { }
         }, token);
     }
 
@@ -605,26 +633,29 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        var toDeletes = _dbContext.HistoryRecords
-            .Where(r => r.UserId == HARD_CODED_USER_ID && r.IsDeleted && r.LastModified < DateTime.UtcNow.AddDays(-30));
-
-        if (!toDeletes.Any())
-        {
-            return;
-        }
-
-        _dbContext.HistoryRecords.RemoveRange(toDeletes);
-        await _dbContext.SaveChangesAsync(token);
-
-        foreach (var rec in toDeletes)
-        {
-            await DeleteProfileDataIfNeed(rec, token);
-        }
+        var cutoff = DateTime.UtcNow.AddDays(-30);
+        var expired = _dbContext.HistoryRecords.Where(r => r.IsDeleted && r.LastModified < cutoff);
+        expired = _embeddedSettings is null
+            ? expired.Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId))
+            : expired.Where(r => r.UserId == _embeddedSettings.UserId);
+        await expired.ExecuteDeleteAsync(token);
     }
 
-    public Task RemoveOutOfRetentionRecords(CancellationToken token = default)
+    public async Task ApplyRetentionPoliciesAsync(CancellationToken token = default)
     {
-        return _historyManagerHelper.RemoveExpiredInBatchesAsync(token);
+        // The embedded host still supplies a single policy from desktop settings.
+        List<UserHistorySettingsEntity> policies = _embeddedSettings is null
+            ? await _dbContext.UserHistorySettings.AsNoTracking().ToListAsync(token)
+            : [_embeddedSettings];
+
+        foreach (var policy in policies)
+        {
+            var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
+            // A legacy retention period can extend beyond the earliest representable timestamp.
+            if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
+                await cleanup.RemoveExpiredInBatchesAsync(token);
+            await cleanup.SetRecordsMaxCount(policy.MaxSavedHistoryCount, token);
+        }
     }
 
     public async Task<int> ClearAllAsync(string userId, CancellationToken token = default)
@@ -648,77 +679,53 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         return count;
     }
 
-    # region IHistoryEntityRepository Implementation
-    private readonly HistoryManagerHelper<HistoryRecordEntity, DateTime> _historyManagerHelper;
-
-    public DbSet<HistoryRecordEntity> RecordDbSet => _dbContext.HistoryRecords;
-
-    public Expression<Func<HistoryRecordEntity, bool>> QueryCount => entity => entity.UserId == HARD_CODED_USER_ID && !entity.IsDeleted;
-    public Expression<Func<HistoryRecordEntity, bool>> AutoDeletePredicate =>
-        entity => entity.UserId == HARD_CODED_USER_ID && !entity.Stared && !entity.Pinned && !entity.IsDeleted
-                  && (!_options.Value.ProtectTaggedRecords || entity.Tags == null || entity.Tags.Length == 0)
-                  && (!_options.Value.ProtectTitledRecords || string.IsNullOrEmpty(entity.Title));
-    public Expression<Func<HistoryRecordEntity, DateTime>> QueryLastActivityTime => entity =>
-        entity.LastModified > entity.LastAccessed ? entity.LastModified : entity.LastAccessed;
-
-    public uint HistoryRetentionMinutes => _options.Value.HistoryRetentionMinutes;
-
-    public Expression<Func<HistoryRecordEntity, DateTime>> QueryDeleteOrderBy => entity => entity.LastModified > entity.LastAccessed ? entity.LastModified : entity.LastAccessed;
-
-    public async Task MarkForDeletionAsync(HistoryRecordEntity entity, CancellationToken token)
+    private sealed class CleanupRepository(HistoryService service, UserHistorySettingsEntity policy)
+        : IHistoryEntityRepository<HistoryRecordEntity, DateTime>
     {
-        if (_dbContext.Entry(entity).State == EntityState.Detached)
+        private bool _deletedRecords;
+
+        public DbSet<HistoryRecordEntity> RecordDbSet => service._dbContext.HistoryRecords;
+        public uint HistoryRetentionMinutes => policy.HistoryRetentionMinutes;
+        public Expression<Func<HistoryRecordEntity, bool>> QueryCount =>
+            entity => entity.UserId == policy.UserId && !entity.IsDeleted;
+        public Expression<Func<HistoryRecordEntity, bool>> AutoDeletePredicate =>
+            entity => entity.UserId == policy.UserId && !entity.Stared && !entity.Pinned && !entity.IsDeleted
+                      && (!policy.ProtectTaggedRecords || entity.Tags == null || entity.Tags.Length == 0)
+                      && (!policy.ProtectTitledRecords || string.IsNullOrEmpty(entity.Title));
+        public Expression<Func<HistoryRecordEntity, DateTime>> QueryLastActivityTime => entity =>
+            entity.LastModified > entity.LastAccessed ? entity.LastModified : entity.LastAccessed;
+        public Expression<Func<HistoryRecordEntity, DateTime>> QueryDeleteOrderBy => QueryLastActivityTime;
+
+        public Task MarkForDeletionAsync(HistoryRecordEntity entity, CancellationToken token)
         {
-            // 外部单独调用：Query 拿到被跟踪的 existing，改 existing 字段（会被 SaveChanges 持久化）
-            var existing = await Query(entity.UserId, entity.Type, entity.Hash, token);
-            if (existing is null)
-            {
-                return;
-            }
-            existing.IsDeleted = true;
-            existing.LastModified = DateTime.UtcNow;
-            existing.Version++;
-            // 同步到原 entity 用于后续 OnRecordDeletedAsync 的广播/删文件
-            entity.IsDeleted = existing.IsDeleted;
-            entity.LastModified = existing.LastModified;
-            entity.Version = existing.Version;
-            return;
+            entity.IsDeleted = true;
+            entity.LastModified = DateTime.UtcNow;
+            entity.Version++;
+            return Task.CompletedTask;
         }
 
-        // helper 路径：entity 已被 ToListAsync 跟踪，直接改字段
-        entity.IsDeleted = true;
-        entity.LastModified = DateTime.UtcNow;
-        entity.Version++;
-    }
+        public Task<int> SaveChangesAsync(CancellationToken token) => service._dbContext.SaveChangesAsync(token);
 
-    public Task<int> SaveChangesAsync(CancellationToken token)
-    {
-        return _dbContext.SaveChangesAsync(token);
-    }
+        public async Task OnRecordDeletedAsync(HistoryRecordEntity entity, CancellationToken token)
+        {
+            _deletedRecords = true;
+            await service.NotifyProfileChangeAsync(entity);
+            await service.DeleteProfileDataIfNeed(entity, token);
+        }
 
-    public async Task OnRecordDeletedAsync(HistoryRecordEntity entity, CancellationToken token)
-    {
-        await NotifyProfileChangeAsync(entity);
-        await DeleteProfileDataIfNeed(entity, token);
-    }
+        public Task OnBatchStartAsync(CancellationToken token) => service._sem.WaitAsync(token);
 
-    public async Task OnBatchStartAsync(CancellationToken token)
-    {
-        await _sem.WaitAsync(token);
+        public async Task OnBatchEndAsync(CancellationToken token)
+        {
+            service._dbContext.ChangeTracker.Clear();
+            service._sem.Release();
+            if (_deletedRecords)
+            {
+                _deletedRecords = false;
+                await Task.Delay(TimeSpan.FromSeconds(10), token);
+            }
+        }
     }
-
-    public async Task OnBatchEndAsync(CancellationToken token)
-    {
-        _dbContext.ChangeTracker.Clear();
-        _sem.Release();
-        await Task.Delay(TimeSpan.FromSeconds(10), token);
-    }
-
-    public Task<uint> SetRecordsMaxCount(uint maxCount, CancellationToken token = default)
-    {
-        return _historyManagerHelper.SetRecordsMaxCount(maxCount, token);
-    }
-    #endregion
 
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
@@ -734,13 +741,13 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
         var deletedCount = records.Count(r => r.IsDeleted);
         var activeCount = records.Count(r => !r.IsDeleted);
 
-        // 计算_persistentDir文件夹的总大小
+        var directory = _profileEnv.GetUserHistoryDir(userId);
         long totalFileSizeBytes = 0;
-        if (Directory.Exists(_persistentDir))
+        if (Directory.Exists(directory))
         {
             try
             {
-                var dirInfo = new DirectoryInfo(_persistentDir);
+                var dirInfo = new DirectoryInfo(directory);
                 totalFileSizeBytes = dirInfo.EnumerateFiles("*", SearchOption.AllDirectories)
                     .Sum(file => file.Length);
             }
@@ -769,38 +776,49 @@ public class HistoryService : IHistoryEntityRepository<HistoryRecordEntity, Date
 
     public async Task CleanOrphanedFolders(CancellationToken token = default)
     {
-        if (!Directory.Exists(_persistentDir))
-        {
-            return;
-        }
-
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
-        var directories = Directory.GetDirectories(_persistentDir);
-        foreach (var directory in directories)
+        var users = _embeddedSettings is null
+            ? await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token)
+            : [_embeddedSettings.UserId];
+        foreach (var userId in users)
         {
             token.ThrowIfCancellationRequested();
-
-            var dirName = Path.GetFileName(directory);
-            var parts = dirName.Split('_', 2);
-            if (parts.Length != 2)
-            {
+            var root = _profileEnv.GetUserHistoryDir(userId);
+            if (!Directory.Exists(root))
                 continue;
-            }
 
-            if (!Enum.TryParse<ProfileType>(parts[0], out var type))
+            await _sem.WaitAsync(token);
+            using var guard = new ScopeGuard(() => _sem.Release());
+            var active = await _dbContext.HistoryRecords
+                .Where(r => r.UserId == userId && !r.IsDeleted)
+                .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
+                .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
+            try
             {
-                continue;
+                foreach (var directory in Directory.EnumerateDirectories(root))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var name = Path.GetFileName(directory);
+                    var parts = name.Split('_', 2);
+                    if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
+                        DeleteOrphanedFolder(directory);
+                }
             }
-
-            var hash = parts[1];
-            var entity = await Query(HARD_CODED_USER_ID, type, hash, token);
-
-            if (entity is null || entity.IsDeleted)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Directory.Delete(directory, true);
+                _logger?.LogWarning(ex, "Cannot enumerate history directories under {Root}.", root);
             }
+        }
+    }
+
+    private void DeleteOrphanedFolder(string directory)
+    {
+        try
+        {
+            Directory.Delete(directory, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "Cannot delete orphaned history directory {Directory}.", directory);
         }
     }
 }

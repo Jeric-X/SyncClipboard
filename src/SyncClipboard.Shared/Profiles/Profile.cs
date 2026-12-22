@@ -101,12 +101,30 @@ public abstract class Profile
     /// </summary>
     public abstract Task SetTransferData(FileHashInfo file, bool verify, CancellationToken token);
 
-    public abstract Task SetAndMoveTransferData(string persistentDir, string path, CancellationToken token);
+    public async Task SetAndMoveTransferData(string persistentDir, string path, CancellationToken token)
+    {
+        using var prepared = await PrepareTransferDataMoveCore(path, null, token);
+        prepared.MoveTo(persistentDir);
+    }
 
     /// <summary>
     /// 验证 Profile 语义并移动调用方已核对 SHA-256 的文件。
     /// </summary>
-    public abstract Task SetAndMoveTransferData(string persistentDir, FileHashInfo file, CancellationToken token);
+    public async Task SetAndMoveTransferData(string persistentDir, FileHashInfo file, CancellationToken token)
+    {
+        using var prepared = await PrepareTransferDataMove(file, token);
+        prepared.MoveTo(persistentDir);
+    }
+
+    /// <summary>
+    /// 在写入历史目录前完成解压和语义验证。调用方已核对文件 SHA-256。
+    /// </summary>
+    public Task<PreparedTransferDataMove> PrepareTransferDataMove(FileHashInfo file, CancellationToken token)
+        => PrepareTransferDataMoveCore(file.Path, file.Hash, token);
+
+    protected abstract Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
+        string path, string? transferDataHash, CancellationToken token);
+
     /// <summary>
     /// 仅根据现有元数据计算接收传输文件的保存路径，不验证数据或创建目录。
     /// 不支持传输文件时返回 null。

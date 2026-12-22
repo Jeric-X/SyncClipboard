@@ -15,7 +15,9 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
+using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Profiles;
+using SyncClipboard.Shared.Profiles.Models;
 using SyncClipboard.Shared.Utilities;
 
 namespace SyncClipboard.Test.Server.History;
@@ -24,6 +26,113 @@ namespace SyncClipboard.Test.Server.History;
 public class HistoryTransferDataHashTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    private sealed class UploadProfile(HistoryService service) : FileProfile(null, "upload.bin")
+    {
+        public Task Cleanup { get; private set; } = null!;
+
+        public override Task<ProfilePersistentInfo> Persist(string persistentDir, CancellationToken token)
+        {
+            Cleanup = service.CleanOrphanedFolders(token);
+            return base.Persist(persistentDir, token);
+        }
+    }
+
+    private sealed class GroupUpload(ProfileDto dto, HistoryService reader) : GroupProfile(dto)
+    {
+        protected override async Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
+            string path, string? transferDataHash, CancellationToken token)
+        {
+            // A second request must be able to list history while the upload is being prepared.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await reader.GetListAsync(HistoryService.HARD_CODED_USER_ID, 1, 10, token: timeout.Token);
+            return await base.PrepareTransferDataMoveCore(path, transferDataHash, token);
+        }
+    }
+
+    [TestMethod]
+    public async Task GroupUpload_AllowsHistoryQueriesDuringPreparation()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        var source = Path.Combine(fixture.RootDirectory, "source.txt");
+        await File.WriteAllTextAsync(source, "group attachment", token);
+        var group = new GroupProfile([source]);
+        var transfer = await group.PrepareTransferData(Path.Combine(fixture.RootDirectory, "client"), token);
+        Assert.IsNotNull(transfer);
+        var options = new DbContextOptionsBuilder<ServerDbContext>()
+            .UseSqlite(fixture.DbContext.Database.GetConnectionString()).Options;
+        await using var db = new ServerDbContext(options, fixture.ServerEnv);
+        var reader = new HistoryService(db, fixture.ServerEnv, new TestHubContext());
+        var upload = new GroupUpload(await group.ToProfileDto(token), reader);
+        const string user = HistoryService.HARD_CODED_USER_ID;
+
+        await fixture.Service.AddProfile(user, upload, token, transfer);
+
+        var id = Profile.GetProfileId(upload.Type, await upload.GetHash(token));
+        var saved = await reader.GetTransferDataByProfileId(user, id, token);
+        Assert.IsNotNull(saved);
+        Assert.AreEqual(transfer.Hash, saved.Hash);
+    }
+
+    [TestMethod]
+    public async Task OrphanCleanup_DuringUploadKeepsTheSavedAttachment()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        const string user = HistoryService.HARD_CODED_USER_ID;
+        var settings = new UserHistorySettingsEntity { UserId = user };
+        var service = new HistoryService(fixture.DbContext, fixture.ServerEnv, new TestHubContext(), settings);
+        var path = Path.Combine(fixture.RootDirectory, "upload.bin");
+        await File.WriteAllTextAsync(path, "attachment", token);
+        var transfer = new FileHashInfo(path, await Utility.CalculateFileSHA256(path, token));
+        var profile = new UploadProfile(service);
+
+        await service.AddProfile(user, profile, token, transfer);
+        await profile.Cleanup;
+
+        var id = Profile.GetProfileId(profile.Type, await profile.GetHash(token));
+        var saved = await service.GetTransferDataByProfileId(user, id, token);
+        Assert.IsNotNull(saved);
+        Assert.AreEqual("attachment", await File.ReadAllTextAsync(saved.Path, token));
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformMacOS")]
+    [TestCategory("PlatformLinux")]
+    public async Task OrphanCleanup_ContinuesAfterDirectoryPermissionFailure()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux())
+        {
+            Assert.Inconclusive("Requires Unix directory permissions.");
+            return;
+        }
+
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        const string user = HistoryService.HARD_CODED_USER_ID;
+        var settings = new UserHistorySettingsEntity { UserId = user };
+        var service = new HistoryService(fixture.DbContext, fixture.ServerEnv, new TestHubContext(), settings);
+        var root = fixture.ServerEnv.GetUserHistoryDir(user);
+        var blocked = Profile.CreateWorkingDir(root, ProfileType.File, "BLOCKED");
+        var other = Profile.CreateWorkingDir(root, ProfileType.File, "OTHER");
+        await File.WriteAllTextAsync(Path.Combine(blocked, "keep"), "busy", token);
+        var mode = File.GetUnixFileMode(blocked);
+        try
+        {
+            File.SetUnixFileMode(blocked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            await service.CleanOrphanedFolders(token);
+            if (!Directory.Exists(blocked))
+                Assert.Inconclusive("Process can bypass directory permissions.");
+            Assert.IsFalse(Directory.Exists(other));
+        }
+        finally
+        {
+            if (Directory.Exists(blocked))
+                File.SetUnixFileMode(blocked, mode);
+        }
+    }
 
     [TestMethod]
     [DataRow(false)]
@@ -107,7 +216,7 @@ public class HistoryTransferDataHashTests
         fixture.DbContext.HistoryRecords.Add(existing);
         await fixture.DbContext.SaveChangesAsync(token);
 
-        var workingDir = Profile.CreateWorkingDir(fixture.PersistentDirectory, dto.Type, dto.Hash);
+        var workingDir = Profile.CreateWorkingDir(fixture.ServerEnv.GetUserHistoryDir("user"), dto.Type, dto.Hash);
         var uploadPath = Path.Combine(workingDir, existing.TransferDataFile);
         var oldExtractDir = uploadPath[..^4];
         Directory.CreateDirectory(oldExtractDir);
@@ -174,7 +283,7 @@ public class HistoryTransferDataHashTests
         var existing = await fixture.DbContext.HistoryRecords.SingleAsync(token);
         existing.IsDeleted = deleted;
         await fixture.DbContext.SaveChangesAsync(token);
-        Assert.IsTrue(await existing.ToProfile(fixture.PersistentDirectory).IsLocalDataValid(false, token));
+        Assert.IsTrue(await existing.ToProfile(fixture.ServerEnv.GetUserHistoryDir("user")).IsLocalDataValid(false, token));
 
         await using var stream = File.OpenRead(archivePath);
         if (deleted && invalidHash)
@@ -190,7 +299,7 @@ public class HistoryTransferDataHashTests
             Assert.IsFalse(result.IsDeleted);
             Assert.AreEqual(hash, existing.TransferDataHash);
             Assert.AreEqual(deleted ? stream.Length : 0, stream.Position);
-            Assert.IsTrue(await existing.ToProfile(fixture.PersistentDirectory).IsLocalDataValid(false, token));
+            Assert.IsTrue(await existing.ToProfile(fixture.ServerEnv.GetUserHistoryDir("user")).IsLocalDataValid(false, token));
         }
         Assert.AreEqual(1, await fixture.DbContext.HistoryRecords.CountAsync(token));
     }
@@ -228,7 +337,7 @@ public class HistoryTransferDataHashTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await TestFixture.CreateAsync(token);
         var profileHash = new string('B', 64);
-        var workingDirectory = Profile.CreateWorkingDir(fixture.PersistentDirectory, ProfileType.Group, profileHash);
+        var workingDirectory = Profile.CreateWorkingDir(fixture.ServerEnv.GetUserHistoryDir("user"), ProfileType.Group, profileHash);
         var archivePath = Path.Combine(workingDirectory, "verified.zip");
         await CreateArchiveAsync(archivePath, "different.txt", "different", token);
         var transferDataHash = await Utility.CalculateFileSHA256(archivePath, token);
@@ -276,7 +385,7 @@ public class HistoryTransferDataHashTests
 
         var entity = await fixture.DbContext.HistoryRecords.SingleAsync(token);
         var storedArchivePath = Profile.GetFullPath(
-            fixture.PersistentDirectory, entity.Type, entity.Hash, entity.TransferDataFile);
+            fixture.ServerEnv.GetUserHistoryDir("user"), entity.Type, entity.Hash, entity.TransferDataFile);
         Assert.IsNotNull(storedArchivePath);
         if (archiveState == "missing")
             File.Delete(storedArchivePath);
@@ -312,7 +421,7 @@ public class HistoryTransferDataHashTests
         var sourcePath = Path.Combine(fixture.RootDirectory, "file.bin");
         await File.WriteAllTextAsync(sourcePath, "content", token);
         var profileHash = await new FileProfile(sourcePath).GetHash(token);
-        var workingDirectory = Profile.CreateWorkingDir(fixture.PersistentDirectory, ProfileType.File, profileHash);
+        var workingDirectory = Profile.CreateWorkingDir(fixture.ServerEnv.GetHistoryPersistentDir(), ProfileType.File, profileHash);
         var filePath = Path.Combine(workingDirectory, "file.bin");
         await File.WriteAllTextAsync(filePath, "content", token);
         var transferDataHash = await Utility.CalculateFileSHA256(filePath, token);
@@ -574,8 +683,8 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var text = new string('x', 15000);
         var entity = await new TextProfile(text).ToHistoryEntity(
-            fixture.PersistentDirectory, HistoryService.HARD_CODED_USER_ID, token);
-        var path = Profile.GetFullPath(fixture.PersistentDirectory, entity.Type, entity.Hash, entity.FilePaths.Single());
+            fixture.ServerEnv.GetHistoryPersistentDir(), HistoryService.HARD_CODED_USER_ID, token);
+        var path = Profile.GetFullPath(fixture.ServerEnv.GetHistoryPersistentDir(), entity.Type, entity.Hash, entity.FilePaths.Single());
         if (pathsOnly)
             entity.TransferDataFile = string.Empty;
         if (attachment == "missing")
@@ -609,18 +718,16 @@ public class HistoryTransferDataHashTests
     private sealed class TestFixture : IAsyncDisposable
     {
         private TestFixture(
-            string rootDirectory, string persistentDirectory, ServerDbContext dbContext, ServerEnvProvider serverEnv,
+            string rootDirectory, ServerDbContext dbContext, ServerEnvProvider serverEnv,
             HistoryService service)
         {
             RootDirectory = rootDirectory;
-            PersistentDirectory = persistentDirectory;
             DbContext = dbContext;
             ServerEnv = serverEnv;
             Service = service;
         }
 
         public string RootDirectory { get; }
-        public string PersistentDirectory { get; }
         public ServerDbContext DbContext { get; }
         public ServerEnvProvider ServerEnv { get; }
         public HistoryService Service { get; }
@@ -638,10 +745,8 @@ public class HistoryTransferDataHashTests
             var serverEnv = new ServerEnvProvider(new TestWebHostEnvironment(rootDirectory));
             var dbContext = new ServerDbContext(options, serverEnv);
             await dbContext.Database.EnsureCreatedAsync(token);
-            var persistentDirectory = serverEnv.GetPersistentDir();
-            Directory.CreateDirectory(persistentDirectory);
-            var service = new HistoryService(dbContext, new TestProfileEnv(persistentDirectory), null!);
-            return new TestFixture(rootDirectory, persistentDirectory, dbContext, serverEnv, service);
+            var service = new HistoryService(dbContext, serverEnv, null!);
+            return new TestFixture(rootDirectory, dbContext, serverEnv, service);
         }
 
         public async ValueTask DisposeAsync()
@@ -650,12 +755,6 @@ public class HistoryTransferDataHashTests
             SqliteConnection.ClearAllPools();
             Directory.Delete(RootDirectory, recursive: true);
         }
-    }
-
-    private sealed class TestProfileEnv(string persistentDirectory) : IProfileEnv
-    {
-        public string GetPersistentDir() => persistentDirectory;
-        public string GetHistoryPersistentDir() => persistentDirectory;
     }
 
     private sealed class TestWebHostEnvironment(string contentRootPath) : IWebHostEnvironment

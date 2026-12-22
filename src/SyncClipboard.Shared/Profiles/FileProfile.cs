@@ -191,21 +191,15 @@ public class FileProfile : Profile
         }
     }
 
-    public override Task SetAndMoveTransferData(string persistentDir, string path, CancellationToken token)
-    {
-        return SetAndMoveTransferDataCore(persistentDir, path, null, token);
-    }
-
-    public override Task SetAndMoveTransferData(string persistentDir, FileHashInfo file, CancellationToken token)
-    {
-        return SetAndMoveTransferDataCore(persistentDir, file.Path, file.Hash, token);
-    }
-
-    private async Task SetAndMoveTransferDataCore(
-        string persistentDir, string path, string? transferDataHash, CancellationToken token)
+    protected override async Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
+        string path, string? transferDataHash, CancellationToken token)
     {
         await SetTransferDataCore(path, transferDataHash, true, token);
+        return new PreparedTransferDataMove(dir => MoveTransferData(dir, path));
+    }
 
+    private void MoveTransferData(string persistentDir, string path)
+    {
         var workingDir = CreateWorkingDir(persistentDir, Type, Hash!);
         var persistentPath = GetPersistentPath(workingDir, path);
 
