@@ -40,13 +40,16 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
         SaveChange((version, session) =>
             credentials.ChangePassword(db, version, session, request.CurrentPassword, request.NewPassword));
 
-    private async Task<IActionResult> SaveChange(Func<string?, string?, bool> change)
+    private async Task<IActionResult> SaveChange(Func<string?, string?, CredentialChangeResult> change)
     {
         try
         {
             var versionId = User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
             var webSessionId = User.FindFirstValue(ClaimTypes.Sid);
-            if (!change(versionId, webSessionId))
+            var result = change(versionId, webSessionId);
+            if (result == CredentialChangeResult.IncorrectCurrentPassword)
+                return BadRequest(new { code = "incorrect_current_password" });
+            if (result != CredentialChangeResult.Success)
                 return Unauthorized();
         }
         catch (ArgumentException)

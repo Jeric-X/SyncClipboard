@@ -11,6 +11,13 @@ using System.Text;
 
 namespace SyncClipboard.Server.Core.CredentialChecker;
 
+internal enum CredentialChangeResult
+{
+    Unauthorized,
+    IncorrectCurrentPassword,
+    Success
+}
+
 public sealed class DatabaseCredentialChecker : ICredentialChecker
 {
     private const int MaxWebSessions = 32;
@@ -103,13 +110,21 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             _current.WebSessions.RemoveAll(s => s.Id == sessionId);
     }
 
-    internal bool ChangePassword(ServerDbContext db, string? versionId, string? webSessionId,
+    internal CredentialChangeResult ChangePassword(ServerDbContext db, string? versionId, string? webSessionId,
         string currentPassword, string newPassword)
     {
         var version = _current;
         var name = version.UserName;
-        if (versionId != version.Id || !Check(name, currentPassword))
-            return false;
+        if (versionId != version.Id)
+            return CredentialChangeResult.Unauthorized;
+        if (!Check(name, currentPassword))
+        {
+            // A concurrent credential change can also make verification fail.
+            lock (_gate)
+                return _current == version && version.WebSessions.Exists(s => s.Id == webSessionId)
+                    ? CredentialChangeResult.IncorrectCurrentPassword
+                    : CredentialChangeResult.Unauthorized;
+        }
 
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword == currentPassword ||
             Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes)
@@ -121,11 +136,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             .SetProperty(user => user.PasswordChangeRequired, false)));
     }
 
-    internal bool ChangeUserName(ServerDbContext db, string? versionId, string? webSessionId, string userName)
+    internal CredentialChangeResult ChangeUserName(ServerDbContext db, string? versionId, string? webSessionId, string userName)
     {
         var version = _current;
         if (versionId != version.Id || version.PasswordChangeRequired)
-            return false;
+            return CredentialChangeResult.Unauthorized;
 
         if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
             userName.EnumerateRunes().Count() > MaxUserNameRunes || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
@@ -143,24 +158,24 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    private bool CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,
+    private CredentialChangeResult CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,
         CredentialVersion updated, Func<IQueryable<UserEntity>, int> save)
     {
         lock (_gate)
         {
             if (_current != version || !version.WebSessions.Exists(s => s.Id == webSessionId))
-                return false;
+                return CredentialChangeResult.Unauthorized;
 
             // Commit only the requested fields before switching credentials and revoking old connections.
             var owner = db.Users.Where(user => user.UserId == _userId &&
                 user.UserName == version.UserName && user.PasswordHash == version.PasswordHash);
             if (save(owner) != 1)
-                return false;
+                return CredentialChangeResult.Unauthorized;
 
             _current = updated;
         }
         version.Revoked.Cancel();
-        return true;
+        return CredentialChangeResult.Success;
     }
 
     internal static string HashInitialPassword([NotNull] string? name, string? password)

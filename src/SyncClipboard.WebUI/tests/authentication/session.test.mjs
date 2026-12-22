@@ -160,9 +160,9 @@ test('A wrong password and a failed save allow retry, a successful change requir
   const page = await openPage(t, (method, path, data) => {
     if (path === '/api/account') return active ? signedIn : unauthorized
     if (method !== 'PUT' || path !== '/api/account/password') return { status: 404 }
-    if (data.currentPassword !== 'old') return unauthorized
-    if (failSave) return { status: 500 }
+    if (data.currentPassword !== 'old') return { status: 400, json: { code: 'incorrect_current_password' } }
     if (data.newPassword !== 'new') return { status: 400 }
+    if (failSave) return { status: 500 }
     active = false
     return success
   })
@@ -176,6 +176,12 @@ test('A wrong password and a failed save allow retry, a successful change requir
   await save.click()
   await page.getByText('Incorrect current password.').waitFor()
   await current.fill('old')
+  await page.getByLabel('New password', { exact: true }).fill('rejected')
+  await page.getByLabel('Confirm new password', { exact: true }).fill('rejected')
+  await save.click()
+  await page.getByText(/The server rejected the new password/).waitFor()
+  await page.getByLabel('New password', { exact: true }).fill('new')
+  await page.getByLabel('Confirm new password', { exact: true }).fill('new')
   await save.click()
   await page.getByText(/Could not save/).waitFor()
   failSave = false

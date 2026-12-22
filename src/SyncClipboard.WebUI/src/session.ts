@@ -48,8 +48,10 @@ async function request(pageSignal: AbortSignal, path: string, method = 'GET', bo
       cache: 'no-store',
       signal: controller.signal,
     })
-    // Keep cancellation active while reading the account response.
-    const data = response.ok && method === 'GET' ? await response.json() : undefined
+    // Keep cancellation active while reading account data and form errors.
+    const formError =
+      response.status === 400 && response.headers.get('content-type')?.startsWith('application/json')
+    const data = (response.ok && method === 'GET') || formError ? await response.json() : undefined
     return { status: response.status, ok: response.ok, data }
   } catch (error) {
     if (controller.signal.aborted && !pageSignal.aborted) throw new RequestTimeout()
@@ -161,13 +163,12 @@ export function useSession() {
       if (response.status === 204) {
         await endSession('changed')
       } else if (response.status === 401) {
-        // The API returns 401 for both expired sessions and incorrect passwords.
-        const current = await readAccount(signal)
-        if (signal.aborted) return
-        if (current) notice.value = 'wrongPassword'
-        else await endSession('expired')
+        await endSession('expired')
+      } else if (response.status === 400) {
+        notice.value =
+          response.data?.code === 'incorrect_current_password' ? 'wrongPassword' : 'invalidPassword'
       } else {
-        notice.value = response.status === 400 ? 'invalidPassword' : 'saveFailed'
+        notice.value = 'saveFailed'
       }
     })
   }
