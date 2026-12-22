@@ -32,15 +32,21 @@ function save() {
       </div>
     </aside>
     <section>
-      <h1>{{ t('account') }}</h1>
-      <p>{{ t('shared') }}</p>
-      <div class="account-name">
-        <svg aria-hidden="true"><use href="#person" /></svg>
-        <div>
-          <small>{{ t('userName') }}</small>
-          {{ account.userName }}
+      <template v-if="account.passwordChangeRequired">
+        <h1>{{ t('firstChange') }}</h1>
+        <p>{{ t('firstChangeHint') }}</p>
+      </template>
+      <template v-else>
+        <h1>{{ t('account') }}</h1>
+        <p>{{ t('shared') }}</p>
+        <div class="account-name">
+          <svg aria-hidden="true"><use href="#person" /></svg>
+          <div>
+            <small>{{ t('userName') }}</small>
+            {{ account.userName }}
+          </div>
         </div>
-      </div>
+      </template>
       <form method="post" @submit.prevent="save">
         <fieldset :disabled="busy">
           <legend>{{ t('change') }}</legend>

@@ -34,6 +34,7 @@ async function openPage(t, respond) {
 }
 
 const signedIn = { json: { userName: 'owner', passwordChangeRequired: false } }
+const firstLogin = { json: { userName: 'owner', passwordChangeRequired: true } }
 const unauthorized = { status: 401 }
 const success = { status: 204 }
 
@@ -78,6 +79,81 @@ test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
   await page.goBack()
   await page.getByRole('link', { name: 'Settings' }).click()
   await signIn.waitFor()
+})
+
+test('First sign-in requires a different password and a new sign-in before settings', async t => {
+  let active = false
+  let password = 'initial'
+  const page = await openPage(t, (method, path, data) => {
+    if (path === '/api/session' && method === 'POST') {
+      active = data.userName === 'owner' && data.password === password
+      return active ? success : unauthorized
+    }
+    if (!active) return unauthorized
+    if (path === '/api/account') return password === 'initial' ? firstLogin : signedIn
+    if (path !== '/api/account/password' || method !== 'PUT') return { status: 404 }
+    if (data.currentPassword !== password) return { status: 400 }
+    password = data.newPassword
+    active = false
+    return success
+  })
+
+  async function signIn(value) {
+    await page.getByLabel('Username').fill('owner')
+    await page.getByLabel('Password', { exact: true }).fill(value)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+  }
+
+  await page.goto(origin + 'change-password')
+  await signIn('initial')
+  await page.getByRole('heading', { name: 'Change your initial password' }).waitFor()
+  assert.equal(page.url(), origin + 'change-password')
+  await page.getByText(/To access settings/).waitFor()
+  await page.getByLabel('Current password', { exact: true }).fill('initial')
+  const save = page.getByRole('button', { name: 'Save new password' })
+  for (const value of ['initial', 'replacement']) {
+    await page.getByLabel('New password', { exact: true }).fill(value)
+    await page.getByLabel('Confirm new password', { exact: true }).fill(value)
+    await save.click()
+    if (value === 'initial') await page.getByText(/Enter a different/).waitFor()
+  }
+  await page.getByText(/Sign in again with your new password/).waitFor()
+  await signIn('replacement')
+  const settings = page.getByRole('heading', { name: 'Account and security' })
+  await settings.waitFor()
+  await page.goto(origin + 'change-password')
+  await settings.waitFor()
+  assert.equal(page.url(), origin + 'settings/account')
+})
+
+test('Pending accounts stay on password change across navigation and can sign out', async t => {
+  let session = signedIn
+  const page = await openPage(t, (method, path) => {
+    if (path === '/api/account') return session
+    if (path !== '/api/session' || method !== 'DELETE') return { status: 404 }
+    session = unauthorized
+    return success
+  })
+
+  await page.goto(origin + 'settings')
+  const settings = page.getByRole('heading', { name: 'Account and security' })
+  await settings.waitFor()
+  session = firstLogin
+  await restoreCachedPage(page)
+  const heading = page.getByRole('heading', { name: 'Change your initial password' })
+  await heading.waitFor()
+  await page.reload()
+  await heading.waitFor()
+  for (const path of ['login', 'settings', 'settings/account']) {
+    await page.goto(origin + path)
+    await heading.waitFor()
+    assert.equal(page.url(), origin + 'change-password')
+    assert.equal(await settings.count(), 0)
+    assert.equal(await page.getByRole('link').count(), 0)
+  }
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign in' }).waitFor()
+  assert.equal(page.url(), origin + 'login')
 })
 
 test('Restoring a cached login form clears the previous sign-in error', async t => {

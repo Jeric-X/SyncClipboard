@@ -92,7 +92,7 @@ export function useSession() {
     const loginNotice = pendingLoginNotice
     pendingLogin = false
     pendingLoginNotice = undefined
-    if (route.name !== 'account' && route.name !== 'login') return
+    if (!route.matched.length || route.meta.public) return
     checking.value = true
     checkError.value = undefined
     try {
@@ -100,11 +100,13 @@ export function useSession() {
       if (signal.aborted) return
       const previous = account.value
       account.value = current
-      if (route.name === 'login') {
-        if (current) await router.replace('/settings')
-        else notice.value = loginNotice
-      } else if (!current) {
-        await endSession(afterLogin ? 'cookies' : previous ? 'expired' : undefined)
+      if (!current) {
+        if (route.name === 'login') notice.value = loginNotice
+        else await endSession(afterLogin ? 'cookies' : previous ? 'expired' : undefined)
+      } else if (current.passwordChangeRequired) {
+        if (route.name !== 'changePassword') await router.replace('/change-password')
+      } else if (route.name === 'login' || route.name === 'changePassword') {
+        await router.replace('/settings')
       }
     } catch (error) {
       if (!signal.aborted) checkError.value = requestError(error)
