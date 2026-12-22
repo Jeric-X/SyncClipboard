@@ -38,18 +38,14 @@ public class EmbeddedServerTests
         });
         dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task>>()))
             .Returns((Func<Task> action) => _transition = action());
-        var statuses = new ServiceStatusViewModel(dispatcher.Object);
-        var tray = new Mock<ITrayIcon>();
-        tray.Setup(t => t.SetStatusString(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .Callback((string name, string status, bool error) => statuses.SetStatusString(name, status, error));
         _config = new ConfigManager(Path.Combine(_host.Root, "desktop.json"), _configuration.Upgrader);
         _services = new ServiceCollection().AddSingleton(_config).AddSingleton(dispatcher.Object)
-            .AddSingleton(tray.Object).AddSingleton(Mock.Of<IContextMenu>()).AddSingleton(Mock.Of<ILogger>())
+            .AddSingleton(Mock.Of<ITrayIcon>()).AddSingleton(Mock.Of<IContextMenu>()).AddSingleton(Mock.Of<ILogger>())
             .BuildServiceProvider();
         var site = Directory.CreateDirectory(Path.Combine(_host.Root, "site"));
         File.WriteAllText(Path.Combine(site.FullName, "index.html"), "embedded");
         _server = new EmbeddedService(_services, _host.Root, site.FullName);
-        _page = new ServerConfigViewModel(_config, _server, statuses);
+        _page = new ServerConfigViewModel(_config, _server);
     }
 
     [TestCleanup]
@@ -81,7 +77,7 @@ public class EmbeddedServerTests
         ConfigureEndpoint(((IPEndPoint)listener.LocalEndpoint).Port);
         _server.Start();
         await _transition;
-        Assert.IsTrue(_page.Status.IsError);
+        Assert.IsTrue(_page.CanRetry);
         Assert.IsFalse(_page.CanOpenWebUI);
         Assert.IsFalse(_page.ShowCredentials);
 
@@ -97,12 +93,13 @@ public class EmbeddedServerTests
         Assert.HasCount(2, copied);
         Assert.IsTrue(copied[0] == _page.InitialUserName && copied[1] == _page.InitialPassword);
         var json = File.ReadAllText(_config.Path);
-        Assert.IsFalse(copied.Any(value => json.Contains(value) || _page.Status.StatusString.Contains(value)));
+        Assert.IsFalse(copied.Any(value => json.Contains(value) || _page.StatusText.Contains(value)));
 
         listener.Stop();
         await _page.RetryCommand.ExecuteAsync(null);
         Assert.IsTrue(_page.CanOpenWebUI);
-        Assert.IsFalse(_page.Status.IsError);
+        Assert.IsFalse(_page.CanRetry);
+        Assert.AreEqual(Strings.ServerRunning, _page.StatusText);
         using var client = new HttpClient { BaseAddress = new Uri(_page.WebDescription) };
         client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
         Assert.AreEqual("embedded", await client.GetStringAsync(_page.WebDescription, Token));
@@ -133,7 +130,8 @@ public class EmbeddedServerTests
 
         Assert.IsNotNull(_server.Application);
         await _server.Application.StopAsync(Token);
-        Assert.IsTrue(_page.Status.IsError);
+        Assert.IsTrue(_page.CanRetry);
+        Assert.AreEqual(Strings.ServerExited, _page.StatusText);
         Assert.IsTrue(_page.ServerEnable);
         Assert.IsFalse(_page.CanOpenWebUI);
         await _page.RetryCommand.ExecuteAsync(null);
@@ -141,8 +139,8 @@ public class EmbeddedServerTests
         Assert.IsFalse(_page.ShowCredentials);
         _page.ServerEnable = false;
         await _transition;
-        Assert.AreEqual(Strings.ServerStopped, _page.Status.StatusString);
-        Assert.IsFalse(_page.Status.IsError);
+        Assert.AreEqual(Strings.ServerStopped, _page.StatusText);
+        Assert.IsFalse(_page.CanRetry);
         Assert.IsFalse(_page.CanOpenWebUI);
     }
 
@@ -159,7 +157,7 @@ public class EmbeddedServerTests
         Directory.CreateDirectory(database);
         _server.Start();
         await _transition;
-        Assert.IsTrue(_page.Status.IsError);
+        Assert.IsTrue(_page.CanRetry);
         Assert.AreEqual("legacy", _config.GetNode(ServerConfig.ConfigKey)!["Password"]!.GetValue<string>());
         Directory.Delete(database);
         await _page.RetryCommand.ExecuteAsync(null);
@@ -174,7 +172,7 @@ public class EmbeddedServerTests
         _page.ServerEnable = true;
         await _transition;
         Assert.IsTrue(_page.CanOpenWebUI);
-        Assert.IsFalse(_page.Status.IsError);
+        Assert.IsFalse(_page.CanRetry);
         Assert.IsFalse(_page.ShowCredentials);
         var saved = new ConfigBase(_config.Path);
         Assert.AreEqual((ushort)5678, saved.GetConfig<ServerConfig>().Port);

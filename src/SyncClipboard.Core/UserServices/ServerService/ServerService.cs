@@ -33,6 +33,8 @@ public class ServerService : Service
     private CancellationTokenRegistration _credentialRegistration;
 
     internal event Action? Changed;
+    internal string StatusText { get; private set; } = Strings.ServerStopped;
+    internal bool HasError { get; private set; }
     internal bool Running => Application is not null && !Application.Lifetime.ApplicationStopping.IsCancellationRequested;
     internal Uri? WebAddress => Running && File.Exists(Path.Combine(_webRoot, "index.html")) ? LocalAddress(Application!.Urls) : null;
     internal (string UserName, string Password)? Credentials { get; private set; }
@@ -196,6 +198,8 @@ public class ServerService : Service
 
     private void Report(string message, bool error = false)
     {
+        StatusText = message;
+        HasError = error;
         _tray.SetStatusString(SERVICE_NAME, message, error);
         Changed?.Invoke();
     }

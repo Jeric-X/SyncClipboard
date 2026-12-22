@@ -66,9 +66,9 @@
                 <ToggleSwitch OnContent="{x:Static i18n:Strings.On}" OffContent="{x:Static i18n:Strings.Off}" IsChecked="{Binding ServerEnable, Mode=TwoWay}" />
             </ui:FASettingsExpander.Footer>
             <ui:FASettingsExpander.Items>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Status}" Description="{Binding Status.StatusString, Mode=OneWay}">
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Status}" Description="{Binding StatusText, Mode=OneWay}">
                     <ui:FASettingsExpanderItem.Footer>
-                        <Button Content="{x:Static i18n:Strings.Retry}" Command="{Binding RetryCommand, Mode=OneWay}" IsVisible="{Binding Status.IsError, Mode=OneWay}" />
+                        <Button Content="{x:Static i18n:Strings.Retry}" Command="{Binding RetryCommand, Mode=OneWay}" IsVisible="{Binding CanRetry, Mode=OneWay}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.ServerManage}" Description="{Binding WebDescription, Mode=OneWay}">

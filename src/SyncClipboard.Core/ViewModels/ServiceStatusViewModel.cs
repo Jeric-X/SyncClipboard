@@ -9,24 +9,23 @@ public partial class ServiceStatusViewModel(IThreadDispatcher dispatcher) : Obse
 {
     public BindingList<ServiceStatus> StatusList { get; } = [];
 
-    internal ServiceStatus GetOrAdd(string name)
-    {
-        var item = StatusList.FirstOrDefault(item => item.Name == name);
-        if (item is null)
-        {
-            item = new ServiceStatus { Name = name };
-            StatusList.Add(item);
-        }
-        return item;
-    }
-
     public void SetStatusString(string name, string statusStr, bool? error = null)
     {
         dispatcher.RunOnMainThreadAsync(() =>
         {
-            var item = GetOrAdd(name);
-            item.IsError = error ?? item.IsError;
-            item.StatusString = statusStr;
+            foreach (var item in StatusList)
+            {
+                if (item.Name == name)
+                {
+                    item.IsError = error ?? item.IsError;
+                    item.StatusString = statusStr;
+                    return;
+                }
+            }
+            var newitem = StatusList.AddNew();
+            newitem.StatusString = statusStr;
+            newitem.Name = name;
+            newitem.IsError = error ?? newitem.IsError;
         });
     }
 }

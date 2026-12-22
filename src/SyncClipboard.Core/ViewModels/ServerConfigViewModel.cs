@@ -5,7 +5,6 @@ using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.UserServices.ServerService;
 using SyncClipboard.Core.Utilities;
-using SyncClipboard.Core.ViewModels.Sub;
 
 namespace SyncClipboard.Core.ViewModels;
 
@@ -20,11 +19,10 @@ public partial class ServerConfigViewModel : ObservableObject
     private Func<string, Task>? _copy;
     private ServerConfig Host => _config.GetConfig<ServerConfig>();
 
-    public ServerConfigViewModel(ConfigManager config, ServerService service, ServiceStatusViewModel statuses)
+    public ServerConfigViewModel(ConfigManager config, ServerService service)
     {
         _config = config;
         _service = service;
-        Status = statuses.GetOrAdd(ServerService.SERVICE_NAME);
         Port = Host.Port.ToString();
         _config.ListenConfig<ServerConfig>(value =>
         {
@@ -93,7 +91,8 @@ public partial class ServerConfigViewModel : ObservableObject
         _config.SetConfig(Host with { Port = value });
     }
 
-    public ServiceStatus Status { get; }
+    public string StatusText => _service.StatusText;
+    public bool CanRetry => _service.HasError;
     public bool CanOpenWebUI => _service.WebAddress is not null;
     public string WebDescription => _service.WebAddress?.AbsoluteUri ??
         (_service.Running ? Strings.ServerWebUnavailable : Strings.ServerWebRequiresRunning);
@@ -164,6 +163,8 @@ public partial class ServerConfigViewModel : ObservableObject
     {
         if (!ShowCredentials)
             CopyMessage = string.Empty;
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CanRetry));
         OnPropertyChanged(nameof(CanOpenWebUI));
         OnPropertyChanged(nameof(WebDescription));
         OnPropertyChanged(nameof(InitialUserName));

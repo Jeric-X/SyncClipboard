@@ -61,8 +61,8 @@
             </ui:SettingsExpander.HeaderIcon>
             <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.ServerEnable, Mode=TwoWay}" />
             <ui:SettingsExpander.Items>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.Status}" Description="{x:Bind _viewModel.Status.StatusString, Mode=OneWay}">
-                    <Button Content="{x:Bind i18n:Strings.Retry}" Command="{x:Bind _viewModel.RetryCommand, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Status.IsError), Mode=OneWay}" />
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.Status}" Description="{x:Bind _viewModel.StatusText, Mode=OneWay}">
+                    <Button Content="{x:Bind i18n:Strings.Retry}" Command="{x:Bind _viewModel.RetryCommand, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.CanRetry), Mode=OneWay}" />
                 </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerManage}" Description="{x:Bind _viewModel.WebDescription, Mode=OneWay}">
                     <Button Content="{x:Bind i18n:Strings.OpenWebUI}" Command="{x:Bind _viewModel.OpenWebUICommand, Mode=OneWay}" IsEnabled="{x:Bind _viewModel.CanOpenWebUI, Mode=OneWay}" />
