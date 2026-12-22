@@ -175,6 +175,28 @@ test('Undo after a timed-out save allows retrying a failed reload', { timeout: 1
   assert(await save.isDisabled())
 })
 
+test('Signing out cancels an unfinished history load', { timeout: 15000 }, async t => {
+  let active = true
+  const page = await openPage(t, (method, path) => {
+    if (method === 'DELETE' && path === '/api/session') {
+      active = false
+      return success
+    }
+    return active ? signedIn : unauthorized
+  })
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await page.goto(origin + 'settings/history')
+  const read = await pending.promise
+  const cancelled = page.waitForEvent('requestfailed', request => request === read.request())
+  await page.getByText('Loading history settings…').waitFor()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign in' }).waitFor()
+  await read.fulfill({ json: defaults })
+  await cancelled
+  assert.equal(page.url(), origin + 'login')
+})
+
 test('Leaving or signing out prompts before discarding unsaved changes', async t => {
   const { page, count, undo } = await historyPage(t, () => ({ json: defaults }))
   const account = page.getByRole('link', { name: 'Account and security' })

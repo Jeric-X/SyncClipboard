@@ -28,7 +28,7 @@ function isHistorySettings(value: unknown): value is HistorySettings {
 
 const historyDirty = ref(false)
 const account = shallowRef<Account | null>(null)
-type SessionAction = 'login' | 'logout' | 'loadHistory' | 'saveHistory' | 'changeUserName' | 'changePassword'
+type SessionAction = 'login' | 'logout' | 'saveHistory' | 'changeUserName' | 'changePassword'
 const activeAction = ref<SessionAction>()
 const busy = computed(() => activeAction.value !== undefined)
 const savingHistory = computed(() => activeAction.value === 'saveHistory')
@@ -206,18 +206,20 @@ export function useSession() {
   const historyError = ref<Message>()
   const saveUnconfirmed = ref(false)
 
-  function loadHistory() {
-    return submit(
-      'loadHistory',
-      async signal => {
-        const response = await request(signal, 'account/history-settings')
-        if (signal.aborted) return
-        if (response.status === 401) await endSession('expired')
-        else if (response.ok && isHistorySettings(response.data)) historySettings.value = response.data
-        else historyError.value = 'historyLoadFailed'
-      },
-      historyError,
-    )
+  async function loadHistory() {
+    // Keep sign-out available while reading the policy. Leaving the page cancels the read.
+    const { signal } = page
+    if (signal.aborted) return
+    historyError.value = undefined
+    try {
+      const response = await request(signal, 'account/history-settings')
+      if (signal.aborted) return
+      if (response.status === 401) await endSession(activeAction.value === 'logout' ? undefined : 'expired')
+      else if (response.ok && isHistorySettings(response.data)) historySettings.value = response.data
+      else historyError.value = 'historyLoadFailed'
+    } catch (error) {
+      if (!signal.aborted) historyError.value = requestError(error)
+    }
   }
 
   function saveHistory(settings: HistorySettings) {
