@@ -18,12 +18,26 @@ jobs:
       with:
         global-json-file: global.json
 
+    - name: Install Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: src/SyncClipboard.WebUI/package-lock.json
+
     - name: Install dependencies
       working-directory: ./src
       run: dotnet restore SyncClipboard.Server
 
     - name: Build SyncClipboard.Server
       run: dotnet publish src/SyncClipboard.Server/SyncClipboard.Server.csproj --configuration Release --no-restore
+
+    - name: Verify published WebUI
+      run: diff -r src/SyncClipboard.WebUI/dist/Release src/SyncClipboard.Server/bin/Release/net10.0/publish/wwwroot
+
+    - name: Build server image for pull requests
+      if: github.event_name == 'pull_request'
+      run: docker build -f src/SyncClipboard.Server/Dockerfile src
 
     - name: copy SyncClipboard.Server
       run: |
