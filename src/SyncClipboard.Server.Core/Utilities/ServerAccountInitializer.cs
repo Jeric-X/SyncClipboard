@@ -11,18 +11,33 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
 
     public void Initialize(ServerDbContext db, string directory, IConfiguration configuration)
     {
+        var initial = new InitialCredentials();
+        var created = InitializeIfMissing(db, () =>
+        {
+            var (name, password) = initial.Read(configuration, getEnvironment);
+            var settings = configuration.GetSection(nameof(AppSettings)).Get<AppSettings>() ?? new AppSettings();
+            return (name, password, settings);
+        });
+        if (created)
+            initial.AfterSave(directory, output);
+    }
+
+    public static (string UserName, string Password) GenerateCredentials() =>
+        (InitialCredentials.GenerateUserName(), InitialCredentials.GeneratePassword());
+
+    public static bool InitializeIfMissing(ServerDbContext db,
+        Func<(string UserName, string Password, AppSettings Settings)> readInitial)
+    {
         // SQLite acquires the write lock before checking the owner, so only one starter generates credentials.
         using var transaction = db.Database.BeginTransaction();
         if (db.Users.Any(user => user.UserId == OwnerId))
         {
             if (!db.UserHistorySettings.Any(row => row.UserId == OwnerId))
                 throw new InvalidDataException("Missing history settings for the server owner.");
-            return;
+            return false;
         }
 
-        var initial = new InitialCredentials();
-        var (name, password) = initial.Read(configuration, getEnvironment);
-        var settings = configuration.GetSection(nameof(AppSettings)).Get<AppSettings>() ?? new AppSettings();
+        var (name, password, settings) = readInitial();
         db.Users.Add(new UserEntity
         {
             UserId = OwnerId,
@@ -40,6 +55,6 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
         });
         db.SaveChanges();
         transaction.Commit();
-        initial.AfterSave(directory, output);
+        return true;
     }
 }

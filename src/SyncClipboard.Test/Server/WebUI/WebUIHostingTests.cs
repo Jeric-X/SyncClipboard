@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.UserServices.ServerService;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Models;
-using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using SyncClipboard.Test.Server.Authentication;
 using System.Net;
@@ -152,13 +153,11 @@ public class WebUIHostingTests
         await using (var db = _host.OpenDatabase())
         {
             await db.Database.MigrateAsync(Token);
-            var initializer = new ServerAccountInitializer(key => key switch
-            {
-                "SYNCCLIPBOARD_USERNAME" => "owner",
-                "SYNCCLIPBOARD_PASSWORD" => "initial",
-                _ => null
-            });
-            initializer.Initialize(db, _host.Root, new ConfigurationBuilder().Build());
+            var desktop = new ConfigBase(Path.Combine(_host.Root, "desktop.json"));
+            desktop.SetConfig(ServerConfig.ConfigKey, new ServerConfig { UserName = "owner", Password = "initial" });
+            var result = EmbeddedServerAccount.Initialize(db, desktop);
+            Assert.AreEqual(EmbeddedAccountOrigin.Migrated, result.Origin);
+            Assert.IsNull(result.TakeCredentials());
         }
 
         const string settingsPath = "/api/account/history-settings";
