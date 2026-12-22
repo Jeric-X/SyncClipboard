@@ -376,7 +376,9 @@ public class WebAuthenticationTests
     public async Task Rename_CountsUnicodeCodePointsAndAllowsShorteningLegacyNames()
     {
         var legacy = new string('名', 65);
-        await using var app = _host.Configure(legacy, Original);
+        var settings = new { AppSettings = new { UserName = legacy, Password = Original } };
+        File.WriteAllText(_host.LegacyPath, JsonSerializer.Serialize(settings));
+        await using var app = _host.Configure();
         await app.StartAsync(Token);
         using var browser = Browser(app);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Original, legacy));

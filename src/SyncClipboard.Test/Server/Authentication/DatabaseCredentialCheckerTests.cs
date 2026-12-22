@@ -217,11 +217,21 @@ public class DatabaseCredentialCheckerTests
     }
 
     [TestMethod]
+    public void NewInstallation_Accepts64UnicodeCodePoints()
+    {
+        var name = new string('名', 63) + "😀";
+        using var output = new StringWriter();
+        var initial = _host.Open(name, "specified", output);
+        Assert.IsTrue(initial.Check(name, "specified"));
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
+    }
+
+    [TestMethod]
     [DataRow(null)]
     [DataRow("specified")]
-    public async Task NewInstallation_NameLeavesNoRoomForPassword_GeneratesBothCredentialsOnce(string? suppliedPassword)
+    public async Task NewInstallation_Over64UnicodeCodePoints_GeneratesBothCredentialsOnce(string? suppliedPassword)
     {
-        var name = new string('名', 5461) + "a"; // Exactly 16 KiB in UTF-8.
+        var name = new string('名', 64) + "😀";
         using var output = new StringWriter();
         var initial = _host.Open(name, suppliedPassword, output);
         var (userName, password) = ReadGeneratedCredentials(output);

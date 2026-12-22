@@ -47,8 +47,7 @@ internal sealed class InitialCredentials
         name = name?.Replace("\r", "").Replace("\n", "");
         password = password?.Replace("\r", "").Replace("\n", "");
 
-        // A name that consumes the entire Basic credential budget would prevent the mandatory password change.
-        if (name is not null && !DatabaseCredentialChecker.HasRoomForPassword(name))
+        if (name is not null && DatabaseCredentialChecker.IsUserNameTooLong(name))
         {
             name = null;
             password = null;

@@ -155,7 +155,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             return CredentialChangeResult.Unauthorized;
 
         if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
-            userName.EnumerateRunes().Count() > MaxUserNameRunes || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
+            IsUserNameTooLong(userName) || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
             throw new ArgumentException("Choose a different, valid username that fits in the Basic header.");
 
         var updated = new CredentialVersion(userName, version.PasswordHash, version.PasswordChangeRequired);
@@ -191,7 +191,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return CredentialChangeResult.Success;
     }
 
-    internal static bool HasRoomForPassword(string name) => Encoding.UTF8.GetByteCount(name) < MaxCredentialBytes;
+    internal static bool IsUserNameTooLong(string name) => name.EnumerateRunes().Count() > MaxUserNameRunes;
 
     internal static string HashInitialPassword([NotNull] string? name, string? password)
     {
