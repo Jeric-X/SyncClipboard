@@ -10,7 +10,7 @@ interface Account {
 const account = shallowRef<Account | null>(null)
 const busy = ref(false)
 let pendingLogin = false
-type LoginNotice = 'changed' | 'expired' | 'cookies'
+type LoginNotice = 'changed' | 'renamed' | 'expired' | 'cookies'
 let pendingLoginNotice: LoginNotice | undefined
 const notice = ref<Message>()
 const checking = ref(false)
@@ -115,15 +115,15 @@ export function useSession() {
     }
   }
 
-  async function submit(action: (signal: AbortSignal) => Promise<void>) {
+  async function submit(action: (signal: AbortSignal) => Promise<void>, errorNotice = notice) {
     const { signal } = page
     if (busy.value || signal.aborted) return
     busy.value = true
-    notice.value = undefined
+    errorNotice.value = undefined
     try {
       await action(signal)
     } catch (error) {
-      if (!signal.aborted) notice.value = requestError(error)
+      if (!signal.aborted) errorNotice.value = requestError(error)
     } finally {
       if (!signal.aborted) busy.value = false
     }
@@ -158,6 +158,18 @@ export function useSession() {
     })
   }
 
+  const userNameError = ref<Message>()
+
+  function changeUserName(userName: string) {
+    return submit(async signal => {
+      const response = await request(signal, 'account/username', 'PUT', { userName })
+      if (signal.aborted) return
+      if (response.status === 204) await endSession('renamed')
+      else if (response.status === 401) await endSession('expired')
+      else userNameError.value = response.status === 400 ? 'rejectedUserName' : 'renameFailed'
+    }, userNameError)
+  }
+
   function changePassword(currentPassword: string, newPassword: string) {
     return submit(async signal => {
       const response = await request(signal, 'account/password', 'PUT', { currentPassword, newPassword })
@@ -175,5 +187,18 @@ export function useSession() {
     })
   }
 
-  return { account, busy, notice, checking, checkError, restore, leavePage, login, logout, changePassword }
+  return {
+    account,
+    busy,
+    notice,
+    checking,
+    checkError,
+    restore,
+    leavePage,
+    login,
+    logout,
+    changePassword,
+    changeUserName,
+    userNameError,
+  }
 }

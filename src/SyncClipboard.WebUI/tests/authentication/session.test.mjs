@@ -308,3 +308,113 @@ test('A revoked session during a password change returns to sign-in', async t =>
   await page.getByText(/session has expired/).waitFor()
   await page.getByRole('button', { name: 'Sign in' }).waitFor()
 })
+
+test('An existing long username can be shortened to 64 code points without changing the password', async t => {
+  const name = '中'.repeat(63) + '😀'
+  const original = name + '字'
+  let userName = original
+  let active = true
+  const writes = []
+  const page = await openPage(t, (method, path, data) => {
+    if (path === '/api/account')
+      return active ? { json: { userName, passwordChangeRequired: false } } : unauthorized
+    if (method === 'PUT' && path === '/api/account/username') {
+      writes.push(data)
+      userName = data.userName
+      active = false
+      return success
+    }
+    if (method === 'POST' && path === '/api/session') {
+      active = data.userName === userName && data.password === 'original'
+      return active ? success : unauthorized
+    }
+    return { status: 404 }
+  })
+
+  await page.goto(origin + 'settings')
+  await page.getByText(original, { exact: true }).first().waitFor()
+  await page.getByLabel('Current password', { exact: true }).fill('unsaved')
+  const edit = page.getByRole('button', { name: 'Edit username' })
+  await edit.click()
+  const input = page.getByLabel('New username', { exact: true })
+  const save = page.getByRole('button', { name: 'Save username' })
+  assert.equal(await input.inputValue(), original)
+  await page.getByText('65 / 64').waitFor()
+  await page.getByText(/at most 64 Unicode code points/).waitFor()
+  assert(await save.isDisabled())
+  await input.fill('temporary')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await page.getByLabel('Current password', { exact: true }).inputValue(), 'unsaved')
+  await edit.click()
+  assert.equal(await input.inputValue(), original)
+  await input.fill(name + '😀')
+  assert(await save.isDisabled())
+  await input.fill(name)
+  await page.getByText('64 / 64').waitFor()
+  await save.click()
+  await page.getByText(/Username changed.*original password.*sync clients/).waitFor()
+  assert.deepEqual(writes, [{ userName: name }])
+  await page.getByLabel('Username').fill(name)
+  await page.getByLabel('Password', { exact: true }).fill('original')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await edit.waitFor()
+  await page.getByText(name, { exact: true }).first().waitFor()
+})
+
+test('Invalid usernames stay local and failed saves can be retried in the dialog', async t => {
+  const writes = []
+  const page = await openPage(t, (method, path, data) => {
+    if (path === '/api/account') return writes.length < 3 ? signedIn : unauthorized
+    if (method !== 'PUT' || path !== '/api/account/username') return { status: 404 }
+    writes.push(data.userName)
+    return { status: [400, 500, 204][writes.length - 1] }
+  })
+  await page.goto(origin + 'settings')
+  await page.getByRole('button', { name: 'Edit username' }).click()
+  const dialog = page.getByRole('dialog')
+  const input = dialog.getByLabel('New username')
+  const save = dialog.getByRole('button', { name: 'Save username' })
+  await save.click()
+  await dialog.getByText(/different username/).waitFor()
+  for (const invalid of ['', '  ', 'bad:name', 'bad\u007fname']) {
+    await input.fill(invalid)
+    await save.click()
+    await dialog.getByText(/non-blank username/).waitFor()
+  }
+  assert.deepEqual(writes, [])
+  await input.fill('rejected')
+  await save.click()
+  await dialog.getByText(/server rejected/).waitFor()
+  assert.equal(await input.inputValue(), 'rejected')
+  await input.fill('replacement')
+  await save.click()
+  await dialog.getByText(/Could not save/).waitFor()
+  assert.equal(await input.inputValue(), 'replacement')
+  await save.click()
+  await page.getByText(/Username changed/).waitFor()
+  assert.deepEqual(writes, ['rejected', 'replacement', 'replacement'])
+})
+
+test(
+  'Restoring a cached page cancels a pending rename and reloads the account',
+  { timeout: 15000 },
+  async t => {
+    let account = signedIn
+    const page = await openPage(t, () => account)
+    const pending = Promise.withResolvers()
+    await page.route('**/api/account/username', route => pending.resolve(route), { times: 1 })
+    await page.goto(origin + 'settings')
+    await page.getByRole('button', { name: 'Edit username' }).click()
+    await page.getByLabel('New username').fill('pending')
+    await page.getByRole('button', { name: 'Save username' }).click()
+    const rename = await pending.promise
+    const cancelled = page.waitForEvent('requestfailed', request => request === rename.request())
+    account = { json: { userName: 'latest', passwordChangeRequired: false } }
+    await restoreCachedPage(page)
+    await rename.fulfill(success)
+    await cancelled
+    await page.getByText('latest', { exact: true }).first().waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    assert.equal(page.url(), origin + 'settings/account')
+  },
+)

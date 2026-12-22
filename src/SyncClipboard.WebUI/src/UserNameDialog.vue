@@ -1,0 +1,122 @@
+<script setup lang="ts">
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+  DialogTrigger,
+} from 'reka-ui'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import CredentialField from './CredentialField.vue'
+import { useSession } from './session'
+
+const props = defineProps<{ userName: string }>()
+const { t } = useI18n()
+const { busy, changeUserName, userNameError } = useSession()
+const open = ref(false)
+const draft = ref('')
+const limit = 64
+const count = computed(() => Array.from(draft.value).length)
+
+function toggle(value: boolean) {
+  if (busy.value) return
+  open.value = value
+  draft.value = props.userName
+  userNameError.value = undefined
+}
+
+function save() {
+  if (count.value > limit) return
+  if (!draft.value.trim() || /[:\p{Cc}]/u.test(draft.value)) {
+    userNameError.value = 'invalidUserName'
+  } else if (draft.value === props.userName) {
+    userNameError.value = 'sameUserName'
+  } else {
+    void changeUserName(draft.value)
+  }
+}
+</script>
+
+<template>
+  <DialogRoot :open="open" @update:open="toggle">
+    <DialogTrigger class="edit" :aria-label="t('editUserName')" :disabled="busy">{{
+      t('edit')
+    }}</DialogTrigger>
+    <DialogPortal>
+      <DialogOverlay class="overlay" />
+      <DialogContent class="rename">
+        <DialogTitle>{{ t('rename') }}</DialogTitle>
+        <DialogDescription>{{ t('nameHint') }}</DialogDescription>
+        <form method="post" novalidate @submit.prevent="save">
+          <fieldset :disabled="busy">
+            <CredentialField
+              v-model="draft"
+              :label="t('newUserName')"
+              autocomplete="username"
+              @update:model-value="userNameError = undefined"
+            />
+            <p class="count">{{ count }} / {{ limit }}</p>
+            <p v-if="count > limit" class="status" role="alert">{{ t('nameLimit', { limit }) }}</p>
+            <p v-else-if="userNameError" class="status" role="alert">{{ t(userNameError) }}</p>
+            <div class="actions">
+              <DialogClose>{{ t('cancel') }}</DialogClose>
+              <button class="action" :disabled="count > limit">{{ t('saveUserName') }}</button>
+            </div>
+          </fieldset>
+        </form>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
+</template>
+
+<style scoped>
+.edit {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  background: var(--surface);
+  padding: 8px 16px;
+  font-weight: 600;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 38%);
+}
+.rename {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, 100% - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 24px;
+}
+h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 20px;
+  margin-top: 20px;
+}
+.actions .action {
+  margin: 0;
+}
+.action:disabled {
+  cursor: not-allowed;
+}
+</style>
