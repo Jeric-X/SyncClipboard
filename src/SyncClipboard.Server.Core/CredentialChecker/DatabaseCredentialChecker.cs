@@ -59,6 +59,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         _current = new(owner.UserName, owner.PasswordHash, owner.PasswordChangeRequired, owner.AllowSyncBeforePasswordChange);
     }
 
+    public CancellationToken CredentialsChanged => _current.Revoked.Token;
     public bool PasswordChangeRequired => _current.PasswordChangeRequired;
 
     public bool Check(string name, string password) => Authenticate(name, password) is not null;

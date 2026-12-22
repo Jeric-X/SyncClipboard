@@ -156,15 +156,6 @@
   <data name="Password" xml:space="preserve">
     <value>Password</value>
   </data>
-  <data name="PortTabRepeat" xml:space="preserve">
-    <value>1</value>
-  </data>
-  <data name="UserNameTabRepeat" xml:space="preserve">
-    <value>1</value>
-  </data>
-  <data name="PasswordTabRepeat" xml:space="preserve">
-    <value>1</value>
-  </data>
   <data name="Confirm" xml:space="preserve">
     <value>Confirm</value>
   </data>
@@ -431,9 +422,6 @@
   </data>
   <data name="PortRangeIs" xml:space="preserve">
     <value>Port range is 1~65535</value>
-  </data>
-  <data name="UsernameOrPasswordBlank" xml:space="preserve">
-    <value>Username or password can't be blank</value>
   </data>
   <data name="Exit" xml:space="preserve">
     <value>Exit</value>
@@ -1064,18 +1052,6 @@ This operation cannot be undone.</value>
   <data name="CannotCreateConfigInstance" xml:space="preserve">
     <value>Unable to create configuration instance, please check if input parameters are correct.</value>
   </data>
-  <data name="MaxHistoryCount" xml:space="preserve">
-    <value>History Limit</value>
-  </data>
-  <data name="MaxHistoryCountDescription" xml:space="preserve">
-    <value>Maximum number of history records saved by the server. Set to 0 for unlimited count.</value>
-  </data>
-  <data name="ServerHistoryRetentionMinutes" xml:space="preserve">
-    <value>History retention time (minutes)</value>
-  </data>
-  <data name="ServerHistoryRetentionDescription" xml:space="preserve">
-    <value>Retention period for server history records. Set to 0 for unlimited.</value>
-  </data>
   <data name="ShowSyncStatus" xml:space="preserve">
     <value>Show Sync Status</value>
   </data>
@@ -1688,9 +1664,6 @@ Choose whether to use the default location or select another folder.</value>
   <data name="ProtectTaggedRecords" xml:space="preserve">
     <value>Protect tagged records</value>
   </data>
-  <data name="ServerProtectTaggedRecordsDescription" xml:space="preserve">
-    <value>Records with tags will not be automatically deleted</value>
-  </data>
   <data name="ProtectTaggedRecordsDescription" xml:space="preserve">
     <value>Records with tags will not be automatically deleted</value>
   </data>
@@ -1858,5 +1831,62 @@ Choose whether to use the default location or select another folder.</value>
   </data>
   <data name="HistoryShortcutReassignMessage" xml:space="preserve">
     <value>{0} is assigned to this record:&#xA;&#xA;{1}&#xA;&#xA;Move the shortcut to the record you are editing?</value>
+  </data>
+  <data name="ServerStopped" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="ServerStarting" xml:space="preserve">
+    <value>Starting…</value>
+  </data>
+  <data name="ServerStopping" xml:space="preserve">
+    <value>Stopping…</value>
+  </data>
+  <data name="ServerRunning" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="ServerExited" xml:space="preserve">
+    <value>The server stopped unexpectedly. Check the configuration and retry.</value>
+  </data>
+  <data name="ServerPortError" xml:space="preserve">
+    <value>Could not bind the listening address. Check the address and port, then retry.</value>
+  </data>
+  <data name="ServerStartError" xml:space="preserve">
+    <value>Start failed. Check the server configuration, certificate and data folder, then retry.</value>
+  </data>
+  <data name="ServerDatabaseError" xml:space="preserve">
+    <value>Start failed. Check the server database and permissions, then retry.</value>
+  </data>
+  <data name="ServerWebUnavailable" xml:space="preserve">
+    <value>Check the installed WebUI files and listening address.</value>
+  </data>
+  <data name="ServerWebRequiresRunning" xml:space="preserve">
+    <value>Available once the server is running.</value>
+  </data>
+  <data name="ServerManage" xml:space="preserve">
+    <value>Account, password and history settings</value>
+  </data>
+  <data name="OpenWebUI" xml:space="preserve">
+    <value>Open WebUI</value>
+  </data>
+  <data name="ServerInitialCredentials" xml:space="preserve">
+    <value>These credentials are shown once. Sign in to WebUI and change the password before syncing.</value>
+  </data>
+  <data name="ServerCopyUserName" xml:space="preserve">
+    <value>Copy username</value>
+  </data>
+  <data name="ServerCopyPassword" xml:space="preserve">
+    <value>Copy password</value>
+  </data>
+  <data name="ServerUserNameCopied" xml:space="preserve">
+    <value>Username copied</value>
+  </data>
+  <data name="ServerPasswordCopied" xml:space="preserve">
+    <value>Password copied</value>
+  </data>
+  <data name="ServerCopyFailed" xml:space="preserve">
+    <value>Copy failed. Try again.</value>
+  </data>
+  <data name="ServerDismiss" xml:space="preserve">
+    <value>Dismiss</value>
   </data>
 </root>

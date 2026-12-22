@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Shared;
 using System.Net;
@@ -625,25 +624,5 @@ public class WebAuthenticationTests
         await CheckAccount(browser, true);
         clock.Now = clock.Now.AddDays(2);
         await CheckAccount(browser, null);
-    }
-
-    [TestMethod]
-    public async Task DesktopHost_DoesNotExposeWebAuthentication()
-    {
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var path = Path.Combine(_host.Root, "embedded.json");
-        File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
-        var config = new ServerPara(0, _host.Root, "user", Original, false, "", "", true, path, true, 0, 0, services);
-        await using var app = await Web.StartAsync(config);
-        using var browser = Browser(app);
-        browser.DefaultRequestHeaders.Authorization = Basic;
-        Assert.AreEqual(HttpStatusCode.NotFound, await Login(browser));
-        Assert.AreEqual(HttpStatusCode.NotFound, await ChangePassword(browser));
-        Assert.AreEqual(HttpStatusCode.NotFound, await Rename(browser, "new"));
-        using var account = await browser.GetAsync("/api/account", Token);
-        Assert.AreEqual(HttpStatusCode.NotFound, account.StatusCode);
-        var swagger = await browser.GetStringAsync("/swagger/v1/swagger.json", Token);
-        Assert.DoesNotContain("/api/session", swagger);
-        Assert.DoesNotContain("/api/account", swagger);
     }
 }

@@ -15,7 +15,6 @@ public class HistoryService
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
-    private readonly UserHistorySettingsEntity? _embeddedSettings;
     private readonly ILogger<HistoryService>? _logger;
     private readonly ServerDbContext _dbContext;
     private readonly IProfileEnv _profileEnv;
@@ -26,11 +25,9 @@ public class HistoryService
     public HistoryService(ServerDbContext dbContext,
         IProfileEnv profileEnv,
         IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
-        UserHistorySettingsEntity? embeddedSettings = null,
         ILogger<HistoryService>? logger = null)
     {
         _logger = logger;
-        _embeddedSettings = embeddedSettings;
         _dbContext = dbContext;
         _profileEnv = profileEnv;
         _sem = _dbContext.Database.IsSqlite() ? _processSem : new SemaphoreSlim(1, 1);
@@ -636,18 +633,13 @@ public class HistoryService
 
         var cutoff = DateTime.UtcNow.AddDays(-30);
         var expired = _dbContext.HistoryRecords.Where(r => r.IsDeleted && r.LastModified < cutoff);
-        expired = _embeddedSettings is null
-            ? expired.Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId))
-            : expired.Where(r => r.UserId == _embeddedSettings.UserId);
+        expired = expired.Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId));
         await expired.ExecuteDeleteAsync(token);
     }
 
     public async Task ApplyRetentionPoliciesAsync(CancellationToken token = default)
     {
-        // The embedded host still supplies a single policy from desktop settings.
-        List<UserHistorySettingsEntity> policies = _embeddedSettings is null
-            ? await _dbContext.UserHistorySettings.AsNoTracking().ToListAsync(token)
-            : [_embeddedSettings];
+        var policies = await _dbContext.UserHistorySettings.AsNoTracking().ToListAsync(token);
 
         foreach (var policy in policies)
         {
@@ -777,9 +769,7 @@ public class HistoryService
 
     public async Task CleanOrphanedFolders(CancellationToken token = default)
     {
-        var users = _embeddedSettings is null
-            ? await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token)
-            : [_embeddedSettings.UserId];
+        var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
             token.ThrowIfCancellationRequested();

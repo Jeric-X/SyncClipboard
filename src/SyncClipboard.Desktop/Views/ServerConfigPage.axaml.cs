@@ -2,11 +2,11 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
-using FluentAvalonia.UI.Controls;
 using Microsoft.Extensions.DependencyInjection;
-using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 
@@ -14,15 +14,40 @@ namespace SyncClipboard.Desktop.Views;
 
 public partial class ServerConfigPage : UserControl
 {
-    private ServerSettingDialog? _serverConfigDialog;
-
     private readonly ServerConfigViewModel _viewModel;
+    private TopLevel? _owner;
 
     public ServerConfigPage()
     {
         InitializeComponent();
         _viewModel = App.Current.Services.GetRequiredService<ServerConfigViewModel>();
-        this.DataContext = _viewModel;
+        DataContext = _viewModel;
+        Loaded += (_, _) =>
+        {
+            _owner = TopLevel.GetTopLevel(this);
+            _owner?.PropertyChanged += OwnerChanged;
+            UpdateVisibility();
+        };
+        Unloaded += (_, _) =>
+        {
+            _owner?.PropertyChanged -= OwnerChanged;
+            _owner = null;
+            _viewModel.PageClosed();
+        };
+    }
+
+    private void OwnerChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
+    {
+        if (args.Property == IsVisibleProperty)
+            UpdateVisibility();
+    }
+
+    private void UpdateVisibility()
+    {
+        if (_owner is { IsVisible: true, Clipboard: { } clipboard })
+            _viewModel.PageOpened(text => clipboard.SetTextAsync(text));
+        else
+            _viewModel.PageClosed();
     }
 
     private async Task<string?> GetFileByPicker(Button button, IEnumerable<string> types)
@@ -67,40 +92,5 @@ public partial class ServerConfigPage : UserControl
     {
         var fileName = await GetFileByPicker((Button)sender, ServerConfigViewModel.CustomConfigurationFileTypes);
         _viewModel.CustomConfigurationFilePath = fileName ?? _viewModel.CustomConfigurationFilePath;
-    }
-
-    private void ServerSettingDialog_OkClick(FAContentDialog _, FAContentDialogButtonClickEventArgs args)
-    {
-        ArgumentNullException.ThrowIfNull(_serverConfigDialog);
-        var res = _viewModel.SetServerConfig(_serverConfigDialog.Url, _serverConfigDialog.UserName, _serverConfigDialog.Password);
-        if (string.IsNullOrEmpty(res))
-        {
-            _serverConfigDialog.ErrorTip = "";
-            return;
-        }
-
-        _serverConfigDialog.ErrorTip = res;
-        args.Cancel = true;
-        return;
-    }
-
-    private void SetServerConfig(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-        _serverConfigDialog = new ServerSettingDialog
-        {
-            TextBoxName = Strings.Port,
-            Password = _viewModel.ServerConfig.Password,
-            UserName = _viewModel.ServerConfig.UserName,
-            Url = _viewModel.ServerConfig.Port.ToString()
-        };
-        var dialog = new FAContentDialog
-        {
-            Title = Strings.Settings,
-            PrimaryButtonText = Strings.Confirm,
-            CloseButtonText = Strings.Cancel,
-            Content = _serverConfigDialog
-        };
-        dialog.PrimaryButtonClick += ServerSettingDialog_OkClick;
-        dialog.ShowAsync();
     }
 }

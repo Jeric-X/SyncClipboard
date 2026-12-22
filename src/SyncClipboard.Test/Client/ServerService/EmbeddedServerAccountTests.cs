@@ -26,7 +26,7 @@ public class EmbeddedServerAccountTests
     private EmbeddedServerAccount Start()
     {
         using var db = _host.OpenDatabase();
-        return EmbeddedServerAccount.Initialize(db, new ConfigBase(ConfigPath));
+        return EmbeddedServerAccount.Initialize(db, new ConfigBase(ConfigPath).GetConfig<ServerConfig>());
     }
 
     [TestMethod]
@@ -34,21 +34,16 @@ public class EmbeddedServerAccountTests
     {
         using var services = new ConfigurationTestServices();
         var desktop = new ConfigManager(ConfigPath, services.Upgrader);
-        desktop.SetConfig(new ServerConfig
-        {
-            SwitchOn = true,
-            Port = 9876,
-            UserName = "legacy",
-            Password = "old:password",
-            MaxHistoryCount = 23,
-            HistoryRetentionMinutes = 456,
-            ProtectTaggedRecords = false,
-            ProtectTitledRecords = true
-        });
+        File.WriteAllText(ConfigPath, """
+            {"ServerService":{"UserName":"legacy","Password":"old:password","MaxHistoryCount":23,
+              "HistoryRetentionMinutes":456,"ProtectTaggedRecords":false,"ProtectTitledRecords":true}}
+            """);
+        desktop.Load();
+        desktop.SetConfig(desktop.GetConfig<ServerConfig>() with { SwitchOn = true, Port = 9876 });
         var original = File.ReadAllText(ConfigPath);
 
         using var db = _host.OpenDatabase();
-        var result = EmbeddedServerAccount.Initialize(db, desktop);
+        var result = EmbeddedServerAccount.Initialize(db, desktop.GetConfig<ServerConfig>());
         Assert.AreEqual(EmbeddedAccountOrigin.Migrated, result.Origin);
         Assert.IsNull(result.TakeCredentials());
         Assert.AreEqual(original, File.ReadAllText(ConfigPath));
@@ -67,7 +62,7 @@ public class EmbeddedServerAccountTests
         owner.PasswordChangeRequired = false;
         settings.ProtectTitledRecords = false;
         db.SaveChanges();
-        desktop.SetConfig(new ServerConfig { Password = "" });
+        File.WriteAllText(ConfigPath, """{"ServerService":{"Password":""}}""");
         var restarted = Start();
         Assert.AreEqual(EmbeddedAccountOrigin.Existing, restarted.Origin);
         Assert.IsNull(restarted.TakeCredentials());

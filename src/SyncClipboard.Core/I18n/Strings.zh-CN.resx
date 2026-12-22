@@ -156,15 +156,6 @@
   <data name="Password" xml:space="preserve">
     <value>密　码</value>
   </data>
-  <data name="PortTabRepeat" xml:space="preserve">
-    <value>0</value>
-  </data>
-  <data name="UserNameTabRepeat" xml:space="preserve">
-    <value>0</value>
-  </data>
-  <data name="PasswordTabRepeat" xml:space="preserve">
-    <value>0</value>
-  </data>
   <data name="Confirm" xml:space="preserve">
     <value>确定</value>
   </data>
@@ -431,9 +422,6 @@
   </data>
   <data name="PortRangeIs" xml:space="preserve">
     <value>端口号的范围是1~65535</value>
-  </data>
-  <data name="UsernameOrPasswordBlank" xml:space="preserve">
-    <value>用户名或密码不能为空</value>
   </data>
   <data name="Exit" xml:space="preserve">
     <value>退出</value>
@@ -1064,18 +1052,6 @@ Shift + 左键：选中连续范围</value>
   <data name="CannotCreateConfigInstance" xml:space="preserve">
     <value>无法创建配置实例，请检查输入参数是否正确。</value>
   </data>
-  <data name="MaxHistoryCount" xml:space="preserve">
-    <value>历史记录上限</value>
-  </data>
-  <data name="MaxHistoryCountDescription" xml:space="preserve">
-    <value>服务器保存的最大历史记录条数，0表示不限制数量</value>
-  </data>
-  <data name="ServerHistoryRetentionMinutes" xml:space="preserve">
-    <value>历史记录保留时长(分钟)</value>
-  </data>
-  <data name="ServerHistoryRetentionDescription" xml:space="preserve">
-    <value>服务器历史记录的保留时长，0表示不限制时长</value>
-  </data>
   <data name="ShowSyncStatus" xml:space="preserve">
     <value>显示同步状态</value>
   </data>
@@ -1688,9 +1664,6 @@ Shift + 左键：选中连续范围</value>
   <data name="ProtectTaggedRecords" xml:space="preserve">
     <value>保护带标签的记录</value>
   </data>
-  <data name="ServerProtectTaggedRecordsDescription" xml:space="preserve">
-    <value>带标签的记录不会被自动删除</value>
-  </data>
   <data name="ProtectTaggedRecordsDescription" xml:space="preserve">
     <value>带标签的记录不会被自动删除</value>
   </data>
@@ -1858,5 +1831,62 @@ Shift + 左键：选中连续范围</value>
   </data>
   <data name="HistoryShortcutReassignMessage" xml:space="preserve">
     <value>{0} 已绑定到以下记录：&#xA;&#xA;{1}&#xA;&#xA;是否将这个快捷键改绑到当前记录？</value>
+  </data>
+  <data name="ServerStopped" xml:space="preserve">
+    <value>已停止</value>
+  </data>
+  <data name="ServerStarting" xml:space="preserve">
+    <value>启动中…</value>
+  </data>
+  <data name="ServerStopping" xml:space="preserve">
+    <value>停止中…</value>
+  </data>
+  <data name="ServerRunning" xml:space="preserve">
+    <value>运行中</value>
+  </data>
+  <data name="ServerExited" xml:space="preserve">
+    <value>服务异常退出，请检查配置后重试。</value>
+  </data>
+  <data name="ServerPortError" xml:space="preserve">
+    <value>启动失败，无法绑定监听地址。请检查地址和端口后重试。</value>
+  </data>
+  <data name="ServerStartError" xml:space="preserve">
+    <value>启动失败，请检查服务配置、证书和数据目录后重试。</value>
+  </data>
+  <data name="ServerDatabaseError" xml:space="preserve">
+    <value>启动失败，请检查服务端数据库和目录权限后重试。</value>
+  </data>
+  <data name="ServerWebUnavailable" xml:space="preserve">
+    <value>无法打开 WebUI，请检查安装文件和监听地址。</value>
+  </data>
+  <data name="ServerWebRequiresRunning" xml:space="preserve">
+    <value>服务运行后可用。</value>
+  </data>
+  <data name="ServerManage" xml:space="preserve">
+    <value>账号、密码与历史记录设置</value>
+  </data>
+  <data name="OpenWebUI" xml:space="preserve">
+    <value>打开 WebUI</value>
+  </data>
+  <data name="ServerInitialCredentials" xml:space="preserve">
+    <value>初始凭据仅显示一次。请登录 WebUI 修改密码后再同步。</value>
+  </data>
+  <data name="ServerCopyUserName" xml:space="preserve">
+    <value>复制用户名</value>
+  </data>
+  <data name="ServerCopyPassword" xml:space="preserve">
+    <value>复制密码</value>
+  </data>
+  <data name="ServerUserNameCopied" xml:space="preserve">
+    <value>已复制用户名</value>
+  </data>
+  <data name="ServerPasswordCopied" xml:space="preserve">
+    <value>已复制密码</value>
+  </data>
+  <data name="ServerCopyFailed" xml:space="preserve">
+    <value>复制失败，请重试。</value>
+  </data>
+  <data name="ServerDismiss" xml:space="preserve">
+    <value>关闭提示</value>
   </data>
 </root>

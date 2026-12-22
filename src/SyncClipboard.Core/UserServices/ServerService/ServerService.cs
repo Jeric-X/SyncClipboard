@@ -1,119 +1,224 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.DependencyInjection;
-using NativeNotification.Interface;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Server.Core;
+using SyncClipboard.Server.Core.CredentialChecker;
+using System.Net;
 
 namespace SyncClipboard.Core.UserServices.ServerService;
 
 public class ServerService : Service
 {
-    Microsoft.AspNetCore.Builder.WebApplication? app;
-    public readonly static string SERVICE_NAME = I18n.Strings.Server;
+    public static readonly string SERVICE_NAME = Strings.Server;
     public const string LOG_TAG = "INNERSERVER";
 
-    private readonly ConfigManager _configManager;
-    private ServerConfig _serverConfig = new();
-    private ProgramConfig _programConfig = new();
-    private readonly ToggleMenuItem _toggleMenuItem;
-
-    private readonly IServiceProvider _serviceProvider;
+    private readonly ConfigManager _config;
     private readonly IContextMenu _contextMenu;
+    private readonly ToggleMenuItem _toggle;
+    private readonly ITrayIcon _tray;
+    private readonly IThreadDispatcher _dispatcher;
     private readonly ILogger _logger;
-    private readonly ITrayIcon _trayIcon;
+    private readonly string _directory;
+    private readonly string _webRoot;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private ServerConfig _host = new();
+    private bool _diagnose;
+    private int _revision;
+    internal WebApplication? Application { get; private set; }
+    private CancellationTokenRegistration _credentialRegistration;
 
-    private INotificationManager NotificationManager => _serviceProvider.GetRequiredService<INotificationManager>();
+    internal event Action? Changed;
+    internal bool Running => Application is not null && !Application.Lifetime.ApplicationStopping.IsCancellationRequested;
+    internal Uri? WebAddress => Running && File.Exists(Path.Combine(_webRoot, "index.html")) ? LocalAddress(Application!.Urls) : null;
+    internal (string UserName, string Password)? Credentials { get; private set; }
 
-    public ServerService(IServiceProvider serviceProvider)
+    public ServerService(IServiceProvider services)
+        : this(services, Env.AppDataDirectory, Path.Combine(AppContext.BaseDirectory, "wwwroot")) { }
+
+    internal ServerService(IServiceProvider services, string directory, string webRoot)
     {
-        _serviceProvider = serviceProvider;
-        _trayIcon = serviceProvider.GetRequiredService<ITrayIcon>();
-        _logger = serviceProvider.GetRequiredService<ILogger>();
-        _configManager = serviceProvider.GetRequiredService<ConfigManager>();
-        _contextMenu = serviceProvider.GetRequiredService<IContextMenu>();
-        _toggleMenuItem = new ToggleMenuItem(
-            SERVICE_NAME,
-            _serverConfig.SwitchOn,
-            (status) =>
-            {
-                _configManager.SetConfig(_serverConfig with { SwitchOn = status });
-            }
-        );
+        _directory = directory;
+        _webRoot = webRoot;
+        _config = services.GetRequiredService<ConfigManager>();
+        _contextMenu = services.GetRequiredService<IContextMenu>();
+        _tray = services.GetRequiredService<ITrayIcon>();
+        _logger = services.GetRequiredService<ILogger>();
+        _dispatcher = services.GetRequiredService<IThreadDispatcher>();
+        _toggle = new ToggleMenuItem(SERVICE_NAME, false, enabled =>
+            _config.SetConfig(_config.GetConfig<ServerConfig>() with { SwitchOn = enabled }));
     }
 
     protected override void StartService()
     {
-        _configManager.ListenConfig<ServerConfig>(ConfigChanged);
-        _configManager.ListenConfig<ProgramConfig>(DiagnoseModeChanged);
-        _serverConfig = _configManager.GetConfig<ServerConfig>();
-        _programConfig = _configManager.GetConfig<ProgramConfig>();
-        _contextMenu.AddMenuItem(_toggleMenuItem, SyncService.ContextMenuGroupName);
-        RestartServer();
+        _contextMenu.AddMenuItem(_toggle, SyncService.ContextMenuGroupName);
+        _config.ListenConfig<ServerConfig>(_ => Reload());
+        _config.ListenConfig<ProgramConfig>(_ => Reload());
+        Reload(force: true);
     }
 
-    private void ConfigChanged(ServerConfig config)
+    private void Reload(bool force = false)
     {
-        if (config != _serverConfig)
-        {
-            _serverConfig = config;
-            RestartServer();
-        }
+        if (!Enabled)
+            return;
+
+        var config = _config.GetConfig<ServerConfig>() with { Legacy = null };
+        var diagnose = _config.GetConfig<ProgramConfig>().DiagnoseMode;
+        if (!force && _host == config && _diagnose == diagnose)
+            return;
+
+        _host = config;
+        _diagnose = diagnose;
+        _toggle.Checked = config.SwitchOn;
+        DelegateExtention.SafeFireAndForget(RestartAsync, LOG_TAG);
     }
 
-    private void DiagnoseModeChanged(ProgramConfig config)
-    {
-        if (config.DiagnoseMode != _programConfig.DiagnoseMode)
-        {
-            _programConfig = config;
-            RestartServer();
-        }
-    }
+    internal Task RestartAsync() => _dispatcher.RunOnMainThreadAsync(() => ApplyAsync(++_revision));
 
-    public async void RestartServer()
+    protected override Task StopSerivceAsync() => RestartAsync();
+
+    // Serialize stop/dispose/start and discard queued requests superseded by a newer configuration.
+    private async Task ApplyAsync(int revision)
     {
-        _toggleMenuItem.Checked = _serverConfig.SwitchOn;
-        StopSerivce();
-        if (_serverConfig.SwitchOn)
+        await _lifecycle.WaitAsync();
+        try
         {
-            try
+            if (revision != _revision)
+                return;
+
+            if (Application is { } previous)
             {
-                app = await Web.StartAsync(
-                    new ServerPara(
-                        _serverConfig.Port,
-                        Env.AppDataDirectory,
-                        _serverConfig.UserName,
-                        _serverConfig.Password,
-                        _serverConfig.EnableHttps,
-                        _serverConfig.CertificatePemPath,
-                        _serverConfig.CertificatePemKeyPath,
-                        _serverConfig.EnableCustomConfigurationFile,
-                        _serverConfig.CustomConfigurationFilePath,
-                        _programConfig.DiagnoseMode,
-                        _serverConfig.MaxHistoryCount,
-                        _serverConfig.HistoryRetentionMinutes,
-                        _serviceProvider,
-                        _serverConfig.ProtectTaggedRecords,
-                        _serverConfig.ProtectTitledRecords
-                    )
-                );
-                _trayIcon.SetStatusString(SERVICE_NAME, "Running.", false);
+                Application = null;
+                Report(Strings.ServerStopping);
+                await StopHostAsync(previous);
             }
-            catch (Exception ex)
+
+            if (revision != _revision)
+                return;
+
+            if (Enabled && _host.SwitchOn)
+                await StartHostAsync(revision);
+            else
             {
-                await _logger.WriteAsync(LOG_TAG, ex.ToString());
-                _trayIcon.SetStatusString(SERVICE_NAME, ex.Message, true);
-                NotificationManager.ShowText(I18n.Strings.FailedToStartServer, ex.Message);
+                if (!Enabled)
+                    Credentials = null;
+                Report(Strings.ServerStopped);
             }
         }
+        catch (Exception ex)
+        {
+            // Host exceptions can contain custom configuration values. Do not surface raw messages.
+            _logger.Write(LOG_TAG, ex.GetType().Name);
+            if (revision == _revision)
+            {
+                var hint = ex.GetBaseException() switch
+                {
+                    System.Net.Sockets.SocketException or AddressInUseException => Strings.ServerPortError,
+                    Microsoft.Data.Sqlite.SqliteException => Strings.ServerDatabaseError,
+                    _ => Strings.ServerStartError
+                };
+                Report(hint, error: true);
+            }
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
     }
 
-    protected override void StopSerivce()
+    private async Task StopHostAsync(WebApplication app)
     {
-        _trayIcon.SetStatusString(SERVICE_NAME, "Stopped.");
-        var oldApp = app;
-        app = null;
-        Task.Run(() => oldApp?.StopAsync());
+        try
+        {
+            await app.StopAsync();
+        }
+        finally
+        {
+            _credentialRegistration.Dispose();
+            await app.DisposeAsync();
+        }
+    }
+
+    private async Task StartHostAsync(int revision)
+    {
+        Report(Strings.ServerStarting);
+        var config = _config.GetConfig<ServerConfig>();
+        var options = new ServerPara(config.Port, _directory, config.EnableHttps, config.CertificatePemPath,
+            config.CertificatePemKeyPath, config.EnableCustomConfigurationFile, config.CustomConfigurationFilePath, _diagnose);
+        EmbeddedServerAccount? account = null;
+        WebApplication? app = null;
+        try
+        {
+            app = await Task.Run(() => Web.ConfigureEmbedded(options,
+                db => account = EmbeddedServerAccount.Initialize(db, config), _webRoot));
+            EmbeddedServerAccount.ClearLegacySettings(_config);
+            if (revision != _revision)
+                return;
+
+            await app.StartAsync();
+            Application = app;
+        }
+        finally
+        {
+            // Committing the account and binding the port can succeed independently.
+            if (account?.TakeCredentials() is { } generated)
+                Credentials = generated;
+            if (app is not null && Application != app)
+                await StopHostAsync(app);
+        }
+
+        if (Credentials is { } pending)
+        {
+            var checker = app.Services.GetRequiredService<DatabaseCredentialChecker>();
+            _credentialRegistration = checker.CredentialsChanged.Register(() =>
+                _ = _dispatcher.RunOnMainThreadAsync(DismissCredentials));
+            if (!checker.PasswordChangeRequired || !checker.Check(pending.UserName, pending.Password))
+                Credentials = null;
+        }
+
+        Report(Strings.ServerRunning);
+        app.Lifetime.ApplicationStopping.Register(() => _ = _dispatcher.RunOnMainThreadAsync(() =>
+        {
+            if (Application == app)
+                Report(Strings.ServerExited, error: true);
+        }));
+    }
+
+    internal void DismissCredentials()
+    {
+        Credentials = null;
+        Changed?.Invoke();
+    }
+
+    private void Report(string message, bool error = false)
+    {
+        _tray.SetStatusString(SERVICE_NAME, message, error);
+        Changed?.Invoke();
+    }
+
+    internal static Uri? LocalAddress(IEnumerable<string> addresses)
+    {
+        foreach (var url in addresses.OrderByDescending(url => url.StartsWith("https:", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") ||
+                uri.Port <= 0 || uri.UserInfo.Length != 0)
+                continue;
+
+            var host = uri.Host;
+            if (IPAddress.TryParse(host, out var ip))
+            {
+                if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+                    host = "localhost";
+            }
+            else if (!uri.IsLoopback)
+                continue;
+
+            return new UriBuilder(uri.Scheme, host, uri.Port, "/settings").Uri;
+        }
+        return null;
     }
 }
