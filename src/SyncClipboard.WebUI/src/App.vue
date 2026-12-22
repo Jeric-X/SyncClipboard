@@ -69,7 +69,8 @@ onUnmounted(() => {
         </label>
         <label class="picker">
           <svg aria-hidden="true">
-            <use :href="theme === 'system' ? '#system' : theme === 'light' ? '#sun' : '#moon'" />
+            <use href="#sun" stroke="light-dark(currentColor, transparent)" />
+            <use href="#moon" stroke="light-dark(transparent, currentColor)" />
           </svg>
           <select v-model="theme" :aria-label="t('theme')" :title="t('theme')">
             <option value="system">{{ t('system') }}</option>
