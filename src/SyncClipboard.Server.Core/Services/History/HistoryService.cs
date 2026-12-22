@@ -233,7 +233,20 @@ public class HistoryService
     public async Task AddProfile(string userId, Profile profile, CancellationToken token, FileHashInfo? transferData = null)
     {
         var historyDir = _profileEnv.GetUserHistoryDir(userId);
-        using var prepared = transferData is null ? null : await PrepareUploadAsync(profile, transferData, token);
+        if (transferData is not null)
+        {
+            try
+            {
+                await profile.SetTransferData(transferData, true, token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                throw new HistoryTransferDataException("Hash is not match data.", ex);
+            }
+        }
+
+        using var extraction = transferData is not null && profile is GroupProfile group
+            ? new ScopeGuard(group.DiscardPendingExtraction) : null;
 
         // Orphan cleanup must not see the new directory before the record is saved.
         await _sem.WaitAsync(token);
@@ -241,7 +254,8 @@ public class HistoryService
 
         try
         {
-            prepared?.MoveTo(historyDir);
+            if (transferData is not null)
+                profile.MoveTransferData(historyDir);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -270,19 +284,6 @@ public class HistoryService
         await _dbContext.HistoryRecords.AddAsync(entity, token);
         await _dbContext.SaveChangesAsync(token);
         await NotifyProfileChangeAsync(entity);
-    }
-
-    private static async Task<PreparedTransferDataMove> PrepareUploadAsync(
-        Profile profile, FileHashInfo file, CancellationToken token)
-    {
-        try
-        {
-            return await profile.PrepareTransferDataMove(file, token);
-        }
-        catch (Exception ex) when (!token.IsCancellationRequested)
-        {
-            throw new HistoryTransferDataException("Hash is not match data.", ex);
-        }
     }
 
     public async Task<string?> GetRecentTransferFile(string userId, string fileName, CancellationToken token = default)

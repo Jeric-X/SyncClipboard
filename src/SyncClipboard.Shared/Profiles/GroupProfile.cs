@@ -18,6 +18,7 @@ public class GroupProfile : Profile
     public override bool HasTransferData => true;
     private string? _transferDataName = null;
     private string? _transferDataPath;
+    private string? _pendingExtraction;
     private string[]? _files;
     public string[] Files => _files ?? [];
 
@@ -704,7 +705,7 @@ public class GroupProfile : Profile
         return SetTransferDataCore(file.Path, file.Hash, verify, token);
     }
 
-    private async Task<string?> SetTransferDataCore(string path, string? transferDataHash, bool verify, CancellationToken token)
+    private async Task SetTransferDataCore(string path, string? transferDataHash, bool verify, CancellationToken token)
     {
         if (transferDataHash is not null)
         {
@@ -727,7 +728,7 @@ public class GroupProfile : Profile
         _transferDataPath = path;
         _transferDataName = Path.GetFileName(path);
         TransferDataHash = transferDataHash;
-        return extractDir;
+        _pendingExtraction = extractDir;
     }
 
     private static string ValidateTransferDataPath(string path)
@@ -824,27 +825,33 @@ public class GroupProfile : Profile
         { }
     }
 
-    protected override async Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
-        string path, string? transferDataHash, CancellationToken token)
+    public void DiscardPendingExtraction()
     {
-        var extractDir = (await SetTransferDataCore(path, transferDataHash, true, token))!;
-        return new PreparedTransferDataMove(
-            dir => MoveTransferData(dir, path, extractDir), () => DeleteExtractionDirectory(extractDir));
+        if (_pendingExtraction is not null)
+        {
+            DeleteExtractionDirectory(_pendingExtraction);
+            _pendingExtraction = null;
+            _files = null;
+        }
     }
 
-    private void MoveTransferData(string persistentDir, string path, string extractDir)
+    public override void MoveTransferData(string persistentDir)
     {
+        var extractDir = _pendingExtraction ?? throw new InvalidOperationException("No verified archive to move.");
+        var path = _transferDataPath ?? throw new InvalidOperationException("No transfer file to move.");
         var workingDir = CreateWorkingDir(persistentDir, Type, Hash!);
         var persistentPath = GetPersistentPath(workingDir, path);
 
         if (Path.IsPathRooted(persistentPath!) is false)
         {
+            _pendingExtraction = null;
             return;
         }
 
         var targetPath = Path.Combine(workingDir, _transferDataName!);
         var targetExtractDir = Path.Combine(workingDir, Path.GetFileName(extractDir));
         Directory.Move(extractDir, targetExtractDir);
+        _pendingExtraction = null;
         _files = RemapExtractedFiles(_files!, extractDir, targetExtractDir);
         File.Move(path, targetPath, true);
         _transferDataPath = targetPath;

@@ -73,8 +73,7 @@ public class UnknownProfile : Profile
         throw new NotImplementedException();
     }
 
-    protected override Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
-        string path, string? transferDataHash, CancellationToken token)
+    public override void MoveTransferData(string persistentDir)
     {
         throw new NotImplementedException();
     }

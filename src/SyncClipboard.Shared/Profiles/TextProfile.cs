@@ -368,15 +368,9 @@ public class TextProfile : Profile
         }
     }
 
-    protected override async Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
-        string path, string? transferDataHash, CancellationToken token)
+    public override void MoveTransferData(string persistentDir)
     {
-        await SetTransferDataCore(path, transferDataHash, true, token);
-        return new PreparedTransferDataMove(dir => MoveTransferData(dir, path));
-    }
-
-    private void MoveTransferData(string persistentDir, string path)
-    {
+        var path = _transferDataPath ?? throw new InvalidOperationException("No transfer file to move.");
         var workingDir = CreateWorkingDir(persistentDir, Type, Hash!);
         var persistentPath = GetPersistentPath(workingDir, path);
 

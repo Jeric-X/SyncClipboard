@@ -40,14 +40,13 @@ public class HistoryTransferDataHashTests
 
     private sealed class GroupUpload(ProfileDto dto, HistoryService reader) : GroupProfile(dto)
     {
-        protected override async Task<PreparedTransferDataMove> PrepareTransferDataMoveCore(
-            string path, string? transferDataHash, CancellationToken token)
+        public override async Task SetTransferData(FileHashInfo file, bool verify, CancellationToken token)
         {
             // A second request must be able to list history while the upload is being prepared.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             await reader.GetListAsync(HistoryService.HARD_CODED_USER_ID, 1, 10, token: timeout.Token);
-            return await base.PrepareTransferDataMoveCore(path, transferDataHash, token);
+            await base.SetTransferData(file, verify, token);
         }
     }
 
