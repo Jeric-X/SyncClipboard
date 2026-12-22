@@ -195,6 +195,33 @@ public class DatabaseCredentialCheckerTests
     }
 
     [TestMethod]
+    [DataRow(null)]
+    [DataRow("specified")]
+    public async Task NewInstallation_NameLeavesNoRoomForPassword_GeneratesBothCredentialsOnce(string? suppliedPassword)
+    {
+        var name = new string('名', 5461) + "a"; // Exactly 16 KiB in UTF-8.
+        using var output = new StringWriter();
+        var initial = _host.Open(name, suppliedPassword, output);
+        var (userName, password) = ReadGeneratedCredentials(output);
+        Assert.IsTrue(userName != name && password != suppliedPassword);
+        Assert.IsTrue(initial.Check(userName, password));
+        Assert.IsTrue(initial.PasswordChangeRequired);
+
+        output.GetStringBuilder().Clear();
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var app = _host.Configure(name, suppliedPassword, output);
+        await app.StartAsync(token);
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
+        using var browser = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        browser.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+        using var login = await browser.PostAsJsonAsync("/api/session", new { userName, password }, token);
+        Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
+        var change = new { currentPassword = password, newPassword = "replacement" };
+        using var changed = await browser.PutAsJsonAsync("/api/account/password", change, token);
+        Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
+    }
+
+    [TestMethod]
     public void EnvironmentCredentials_WinOnceEvenWithOldVolumeTemplate()
     {
         File.WriteAllText(LegacyPath, """{"AppSettings":{"UserName":"your_username","Password":"your_password"}}""");

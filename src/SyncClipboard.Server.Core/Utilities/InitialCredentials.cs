@@ -1,3 +1,4 @@
+using SyncClipboard.Server.Core.CredentialChecker;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -24,7 +25,7 @@ internal sealed class InitialCredentials
         var password = getEnvironment("SYNCCLIPBOARD_PASSWORD");
         // Both releases accept a complete pair. Only a legacy database migration distinguishes an upgrade.
         if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(password))
-            return (name, password, migratedHistory);
+            return migratedHistory ? (name, password, true) : NewInstallation(name, password);
 
         var settings = configuration.GetSection("AppSettings");
         if (settings.GetChildren().Any(section => section.Key.Equals("UserName", StringComparison.OrdinalIgnoreCase)
@@ -35,6 +36,22 @@ internal sealed class InitialCredentials
                 throw new InvalidDataException("Supply the original server credentials.");
 
             return (settings["UserName"] ?? "admin", _importedPassword, true);
+        }
+
+        return NewInstallation(name, password);
+    }
+
+    private (string UserName, string Password, bool AllowSync) NewInstallation(string? name, string? password)
+    {
+        // A name that consumes the entire Basic credential budget would prevent the mandatory password change.
+        if (name is not null && !DatabaseCredentialChecker.HasRoomForPassword(name))
+        {
+            name = null;
+            password = null;
+        }
+        else if (name is not null && password is not null)
+        {
+            return (name, password, false);
         }
 
         if (name?.Any(char.IsControl) == true)

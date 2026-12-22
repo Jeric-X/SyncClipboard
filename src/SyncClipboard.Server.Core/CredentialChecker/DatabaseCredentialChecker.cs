@@ -191,6 +191,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return CredentialChangeResult.Success;
     }
 
+    internal static bool HasRoomForPassword(string name) => Encoding.UTF8.GetByteCount(name) < MaxCredentialBytes;
+
     internal static string HashInitialPassword([NotNull] string? name, string? password)
     {
         if (!ValidName(name) || string.IsNullOrWhiteSpace(password))
