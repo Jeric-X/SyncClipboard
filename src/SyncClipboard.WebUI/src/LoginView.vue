@@ -33,7 +33,7 @@ const password = ref('')
             {{ t(notice) }}
           </p>
           <button class="action">
-            {{ t('login') }}
+            {{ t(busy ? 'signingIn' : 'login') }}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
           </button>
         </fieldset>

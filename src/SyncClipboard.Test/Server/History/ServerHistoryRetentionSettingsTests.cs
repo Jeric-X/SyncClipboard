@@ -163,6 +163,7 @@ public class ServerHistoryRetentionSettingsTests
         {
             var first = await writer.UserHistorySettings.SingleAsync(s => s.UserId == owner, token);
             first.MaxSavedHistoryCount = 2;
+            first.HistoryRetentionMinutes = uint.MaxValue;
             first.ProtectTaggedRecords = false;
             var second = await writer.UserHistorySettings.SingleAsync(s => s.UserId == other, token);
             second.HistoryRetentionMinutes = 60;

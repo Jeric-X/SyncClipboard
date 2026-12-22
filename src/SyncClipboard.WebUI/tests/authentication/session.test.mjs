@@ -1,55 +1,21 @@
 import assert from 'node:assert/strict'
-import { after, before, test } from 'node:test'
-import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
+import { test } from 'node:test'
+import { openPage, origin, restoreCachedPage, signedIn, success, unauthorized } from '../browser.mjs'
 
-let browser
-let server
-let origin
-
-before(async () => {
-  server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } })
-  await server.listen()
-  origin = server.resolvedUrls.local[0]
-  browser = await chromium.launch({ channel: 'chrome' })
-})
-
-after(async () => {
-  await browser?.close()
-  await server?.close()
-})
-
-async function openPage(t, respond) {
-  const page = await browser.newPage({ locale: 'en-US' })
-  t.after(() => page.close())
-  page.setDefaultTimeout(5000)
-  await page.route('**/api/**', route => {
-    const request = route.request()
-    if (request.method() !== 'GET' && request.headers()['x-syncclipboard-request'] !== '1') {
-      return route.fulfill({ status: 403 })
-    }
-    return route.fulfill(respond(request.method(), new URL(request.url()).pathname, request.postDataJSON()))
-  })
-  return page
-}
-
-const signedIn = { json: { userName: 'owner', passwordChangeRequired: false } }
 const firstLogin = { json: { userName: 'owner', passwordChangeRequired: true } }
-const unauthorized = { status: 401 }
-const success = { status: 204 }
-
-async function restoreCachedPage(page) {
-  const checked = page.waitForResponse('**/api/account')
-  await page.evaluate(() => {
-    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
-    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
-  })
-  await checked
+const historySettings = {
+  json: {
+    maxSavedHistoryCount: 1000,
+    historyRetentionMinutes: 0,
+    protectTaggedRecords: true,
+    protectTitledRecords: true,
+  },
 }
 
 test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
   let active = false
   const page = await openPage(t, (method, path, data) => {
+    if (path === '/api/account/history-settings') return historySettings
     if (path === '/api/account') return active ? signedIn : unauthorized
     if (path !== '/api/session') return { status: 404 }
     if (method === 'DELETE') {
@@ -72,13 +38,38 @@ test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
   await page.getByText('Incorrect username or password.').waitFor()
   await password.fill('correct')
   await signIn.click()
-  await page.getByRole('heading', { name: 'Account and security' }).waitFor()
+  await page.getByRole('heading', { name: 'History' }).waitFor()
   await page.reload()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await signIn.waitFor()
   await page.goBack()
   await page.getByRole('link', { name: 'Settings' }).click()
   await signIn.waitFor()
+})
+
+test('Sign-in verifies the session before leaving the login form', { timeout: 15000 }, async t => {
+  const page = await openPage(t, (method, path) => {
+    if (path === '/api/session' && method === 'POST') return success
+    if (path === '/api/account/history-settings') return historySettings
+    return unauthorized
+  })
+  await page.goto(origin + 'login')
+  await page.getByLabel('Username').fill('owner')
+  await page.getByLabel('Password', { exact: true }).fill('correct')
+  const signIn = page.getByRole('button', { name: 'Sign in' })
+  await signIn.click()
+  await page.getByText(/Allow cookies/).waitFor()
+  assert.equal(page.url(), origin + 'login')
+
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account', route => pending.resolve(route), { times: 1 })
+  await signIn.click()
+  const account = await pending.promise
+  assert.equal(page.url(), origin + 'login')
+  assert(await page.getByRole('button', { name: 'Signing in…' }).isDisabled())
+  await account.fulfill(signedIn)
+  await page.getByLabel('Record limit').waitFor()
+  assert.equal(page.url(), origin + 'settings/history')
 })
 
 test('First sign-in requires a different password and a new sign-in before settings', async t => {
@@ -90,6 +81,7 @@ test('First sign-in requires a different password and a new sign-in before setti
       return active ? success : unauthorized
     }
     if (!active) return unauthorized
+    if (path === '/api/account/history-settings') return historySettings
     if (path === '/api/account') return password === 'initial' ? firstLogin : signedIn
     if (path !== '/api/account/password' || method !== 'PUT') return { status: 404 }
     if (data.currentPassword !== password) return { status: 400 }
@@ -119,16 +111,17 @@ test('First sign-in requires a different password and a new sign-in before setti
   }
   await page.getByText(/Sign in again with your new password/).waitFor()
   await signIn('replacement')
-  const settings = page.getByRole('heading', { name: 'Account and security' })
+  const settings = page.getByRole('heading', { name: 'History' })
   await settings.waitFor()
   await page.goto(origin + 'change-password')
   await settings.waitFor()
-  assert.equal(page.url(), origin + 'settings/account')
+  assert.equal(page.url(), origin + 'settings/history')
 })
 
 test('Pending accounts stay on password change across navigation and can sign out', async t => {
   let session = signedIn
   const page = await openPage(t, (method, path) => {
+    if (path === '/api/account/history-settings') return historySettings
     if (path === '/api/account') return session
     if (path !== '/api/session' || method !== 'DELETE') return { status: 404 }
     session = unauthorized
@@ -136,7 +129,7 @@ test('Pending accounts stay on password change across navigation and can sign ou
   })
 
   await page.goto(origin + 'settings')
-  const settings = page.getByRole('heading', { name: 'Account and security' })
+  const settings = page.getByRole('heading', { name: 'History' })
   await settings.waitFor()
   session = firstLogin
   await restoreCachedPage(page)
@@ -144,7 +137,7 @@ test('Pending accounts stay on password change across navigation and can sign ou
   await heading.waitFor()
   await page.reload()
   await heading.waitFor()
-  for (const path of ['login', 'settings', 'settings/account']) {
+  for (const path of ['login', 'settings', 'settings/account', 'settings/history']) {
     await page.goto(origin + path)
     await heading.waitFor()
     assert.equal(page.url(), origin + 'change-password')
@@ -299,7 +292,7 @@ test(
 test('A revoked session during a password change returns to sign-in', async t => {
   let active = true
   const page = await openPage(t, () => (active ? signedIn : unauthorized))
-  await page.goto(origin + 'settings')
+  await page.goto(origin + 'settings/account')
   await page.getByLabel('Current password', { exact: true }).fill('old')
   await page.getByLabel('New password', { exact: true }).fill('new')
   await page.getByLabel('Confirm new password', { exact: true }).fill('new')
@@ -316,6 +309,7 @@ test('An existing long username can be shortened to 64 code points without chang
   let active = true
   const writes = []
   const page = await openPage(t, (method, path, data) => {
+    if (path === '/api/account/history-settings') return historySettings
     if (path === '/api/account')
       return active ? { json: { userName, passwordChangeRequired: false } } : unauthorized
     if (method === 'PUT' && path === '/api/account/username') {
@@ -331,7 +325,7 @@ test('An existing long username can be shortened to 64 code points without chang
     return { status: 404 }
   })
 
-  await page.goto(origin + 'settings')
+  await page.goto(origin + 'settings/account')
   await page.getByText(original, { exact: true }).first().waitFor()
   await page.getByLabel('Current password', { exact: true }).fill('unsaved')
   const edit = page.getByRole('button', { name: 'Edit username' })
@@ -357,6 +351,7 @@ test('An existing long username can be shortened to 64 code points without chang
   await page.getByLabel('Username').fill(name)
   await page.getByLabel('Password', { exact: true }).fill('original')
   await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Account and security' }).click()
   await edit.waitFor()
   await page.getByText(name, { exact: true }).first().waitFor()
 })
@@ -369,7 +364,7 @@ test('Invalid usernames stay local and failed saves can be retried in the dialog
     writes.push(data.userName)
     return { status: [400, 500, 204][writes.length - 1] }
   })
-  await page.goto(origin + 'settings')
+  await page.goto(origin + 'settings/account')
   await page.getByRole('button', { name: 'Edit username' }).click()
   const dialog = page.getByRole('dialog')
   const input = dialog.getByLabel('New username')
@@ -403,7 +398,7 @@ test(
     const page = await openPage(t, () => account)
     const pending = Promise.withResolvers()
     await page.route('**/api/account/username', route => pending.resolve(route), { times: 1 })
-    await page.goto(origin + 'settings')
+    await page.goto(origin + 'settings/account')
     await page.getByRole('button', { name: 'Edit username' }).click()
     await page.getByLabel('New username').fill('pending')
     await page.getByRole('button', { name: 'Save username' }).click()

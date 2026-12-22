@@ -70,10 +70,6 @@ defineProps<{ name: 'symbols' | 'login' | 'server' }>()
     <symbol id="language" viewBox="0 0 24 24">
       <path d="M3 5h12M9 3v2M12 5C11 10 8 14 3 16M5 9c1 2 3 4 6 5m1 7 5-12 5 12m-8-4h6" />
     </symbol>
-    <symbol id="system" viewBox="0 0 24 24">
-      <rect x="2" y="4" width="20" height="13" rx="2" />
-      <path d="M12 17v4m-5 0h10" />
-    </symbol>
   </svg>
   <svg v-else-if="name === 'login'" class="art" viewBox="0 0 252 133" aria-hidden="true">
     <defs>

@@ -1,0 +1,57 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before } from 'node:test'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+
+let cacheDir
+let browser
+let server
+let origin
+
+before(async () => {
+  cacheDir = await mkdtemp(join(tmpdir(), 'syncclipboard-vite-'))
+  server = await createServer({ cacheDir, server: { host: '127.0.0.1', port: 0, hmr: false } })
+  await server.listen()
+  origin = server.resolvedUrls.local[0]
+  browser = await chromium.launch({ channel: 'chrome' })
+})
+
+after(async () => {
+  try {
+    await browser?.close()
+  } finally {
+    await server?.close()
+    if (cacheDir) await rm(cacheDir, { recursive: true, force: true })
+  }
+})
+
+async function openPage(t, respond) {
+  const page = await browser.newPage({ locale: 'en-US' })
+  t.after(() => page.close())
+  page.setDefaultTimeout(5000)
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    if (request.method() !== 'GET' && request.headers()['x-syncclipboard-request'] !== '1') {
+      return route.fulfill({ status: 403 })
+    }
+    return route.fulfill(respond(request.method(), new URL(request.url()).pathname, request.postDataJSON()))
+  })
+  return page
+}
+
+const signedIn = { json: { userName: 'owner', passwordChangeRequired: false } }
+const unauthorized = { status: 401 }
+const success = { status: 204 }
+
+async function restoreCachedPage(page) {
+  const checked = page.waitForResponse('**/api/account')
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+  })
+  await checked
+}
+
+export { openPage, origin, restoreCachedPage, signedIn, success, unauthorized }

@@ -126,14 +126,13 @@ public class HistorySettingsApiTests
                 Assert.AreEqual(HttpStatusCode.BadRequest, await Put(client, input), key);
             }
         }
-        Assert.AreEqual(HttpStatusCode.BadRequest, await Put(client, Custom with { HistoryRetentionMinutes = uint.MaxValue }));
         await CheckSettings(client, Defaults);
     }
 
     [TestMethod]
     public async Task Save_OnlyUpdatesCurrentUserAndSurvivesCredentialChangesAndRestart()
     {
-        var replacement = new Settings(uint.MaxValue, 0, true, false);
+        var replacement = new Settings(uint.MaxValue, uint.MaxValue, true, false);
         await using (var app = _host.Configure("user", "initial"))
         {
             await app.StartAsync(Token);
