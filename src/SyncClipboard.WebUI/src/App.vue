@@ -4,14 +4,34 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import Artwork from './Artwork.vue'
 import { usePreferences } from './preferences'
-import { useSession } from './session'
+import { server, useSession } from './session'
 
 const { t } = useI18n()
 const { language, theme } = usePreferences()
-const { account, busy, checking, checkError, restore, leavePage, logout } = useSession()
-const page = useRouter().currentRoute
+const { account, busy, savingHistory, checking, checkError, restore, leavePage, logout, historyDirty } =
+  useSession()
+const router = useRouter()
+const page = router.currentRoute
 const firstChange = computed(() => page.value.name === 'changePassword')
 const signedIn = computed(() => account.value && !checking.value && !checkError.value)
+
+function confirmLeave() {
+  return !historyDirty.value || window.confirm(t(savingHistory.value ? 'leaveSaving' : 'discardHistory'))
+}
+
+// Expired sessions and completed sign-outs must always reach the login page.
+const removeGuard = router.beforeEach(() => !account.value || confirmLeave())
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+
+watch(historyDirty, (dirty, _, onCleanup) => {
+  if (!dirty) return
+  window.addEventListener('beforeunload', beforeUnload)
+  onCleanup(() => window.removeEventListener('beforeunload', beforeUnload))
+})
 
 watch(page, restore, { immediate: true, flush: 'sync' })
 
@@ -21,6 +41,7 @@ function onPageShow(event: PageTransitionEvent) {
 window.addEventListener('pagehide', leavePage)
 window.addEventListener('pageshow', onPageShow)
 onUnmounted(() => {
+  removeGuard()
   leavePage()
   window.removeEventListener('pagehide', leavePage)
   window.removeEventListener('pageshow', onPageShow)
@@ -56,17 +77,116 @@ onUnmounted(() => {
             <option value="dark">{{ t('dark') }}</option>
           </select>
         </label>
-        <button v-if="signedIn" class="logout" :disabled="busy" :aria-label="t('logout')" @click="logout">
+        <button
+          v-if="signedIn"
+          class="logout"
+          :disabled="busy"
+          :aria-label="t('logout')"
+          @click="confirmLeave() && logout()"
+        >
           <svg aria-hidden="true"><use href="#exit" /></svg>
           <span>{{ t('logout') }}</span>
         </button>
       </div>
     </header>
-    <main v-if="checking" class="center" role="status">{{ t('loading') }}</main>
+    <main v-if="checking" class="center" role="status">
+      {{ t(page.name === 'login' ? 'loading' : 'loadingSettings') }}
+    </main>
     <main v-else-if="checkError" class="center">
       <p role="alert">{{ t(checkError) }}</p>
       <button class="action" @click="restore">{{ t('retry') }}</button>
     </main>
-    <RouterView v-else />
+    <main v-else-if="account && page.name !== 'login'" class="settings">
+      <aside>
+        <Artwork name="server" />
+        <div>
+          <strong>{{ account.userName }}</strong>
+          <p>{{ server }}</p>
+        </div>
+        <nav v-if="!firstChange" :aria-label="t('settings')">
+          <RouterLink to="/settings/history">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 4v5h5M3.7 8.5A9 9 0 1 1 3 14M12 7v5l3.5 2" />
+            </svg>
+            {{ t('history') }}
+            <span v-if="historyDirty" class="dot" :aria-label="t('unsaved')" role="img"></span>
+          </RouterLink>
+          <RouterLink to="/settings/account">
+            <svg aria-hidden="true"><use href="#person" /></svg>
+            {{ t('account') }}
+          </RouterLink>
+        </nav>
+      </aside>
+      <RouterView />
+    </main>
+    <RouterView v-else-if="page.name === 'login'" />
   </template>
 </template>
+
+<style scoped>
+nav {
+  display: grid;
+  gap: 4px;
+  margin-top: 28px;
+}
+nav a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: 14px;
+  padding: 14px 16px;
+  color: var(--secondary);
+  text-decoration: none;
+  font-weight: 600;
+  text-align: left;
+}
+nav a:hover {
+  background: var(--panel);
+}
+nav a[aria-current] {
+  color: light-dark(#0067d9, #73b7ff);
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+  flex: none;
+}
+@media (max-width: 720px) {
+  aside {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  aside nav {
+    grid-column: 1 / -1;
+    order: 2;
+    margin: 0;
+    padding: 4px;
+    grid-template-columns: 1fr 1fr;
+    background: var(--panel);
+    border-radius: 26px;
+  }
+  nav a {
+    padding: 10px 4px;
+    border-radius: 24px;
+    justify-content: center;
+    text-align: center;
+    gap: 6px;
+    font-size: 14px;
+  }
+  nav a[aria-current] {
+    background: var(--surface);
+    box-shadow: 0 1px 5px rgb(0 0 0 / 8%);
+  }
+}
+@media (max-width: 460px) {
+  nav:lang(en) {
+    grid-template-columns: 2fr 3fr;
+  }
+  nav:lang(en) svg {
+    display: none;
+  }
+}
+</style>

@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { openPage, origin, restoreCachedPage, signedIn, success, unauthorized } from '../browser.mjs'
+
+const defaults = {
+  maxSavedHistoryCount: 1000,
+  historyRetentionMinutes: 0,
+  protectTaggedRecords: true,
+  protectTitledRecords: true,
+}
+
+async function historyPage(t, respond) {
+  const page = await openPage(t, (method, path, data) => {
+    if (path === '/api/account') return signedIn
+    if (path === '/api/account/history-settings') return respond(method, data)
+    return { status: 404 }
+  })
+  await page.goto(origin + 'settings')
+  return {
+    page,
+    count: page.getByLabel('Record limit'),
+    duration: page.getByLabel('Keep records for'),
+    unit: page.getByLabel('Time unit'),
+    tagged: page.getByRole('switch', { name: 'Keep tagged records' }),
+    titled: page.getByRole('switch', { name: 'Keep titled records' }),
+    save: page.getByRole('button', { name: 'Save settings' }),
+    undo: page.getByRole('button', { name: 'Undo changes' }),
+  }
+}
+
+test('Limits, time units and independent protection switches round-trip', async t => {
+  let stored = defaults
+  const { page, count, duration, unit, tagged, titled, save, undo } = await historyPage(t, (method, data) => {
+    if (method === 'GET') return { json: stored }
+    if (method !== 'PUT') return { status: 405 }
+    stored = data
+    return success
+  })
+  async function commit(minutes) {
+    await save.click()
+    await page.getByText('Settings saved').waitFor()
+    assert(await save.isDisabled())
+    assert.equal(stored.historyRetentionMinutes, minutes)
+  }
+
+  assert.equal(await count.inputValue(), '1000')
+  assert.equal(page.url(), origin + 'settings/history')
+  assert.equal(await duration.inputValue(), '0')
+  assert.equal(await unit.inputValue(), '1440')
+  assert(await save.isDisabled())
+  await count.fill('0')
+  await tagged.click()
+  await duration.fill('7')
+  assert.deepEqual(stored, defaults)
+  await commit(10080)
+  assert.deepEqual(stored, {
+    ...defaults,
+    maxSavedHistoryCount: 0,
+    historyRetentionMinutes: 10080,
+    protectTaggedRecords: false,
+  })
+  await titled.click()
+  await count.fill('123')
+  await unit.selectOption({ label: 'Hours' })
+  await undo.click()
+  assert.equal(await count.inputValue(), '0')
+  assert.equal(await duration.inputValue(), '7')
+  assert.equal(await unit.inputValue(), '1440')
+  assert.equal(await titled.getAttribute('aria-checked'), 'true')
+  assert.equal(await tagged.getAttribute('aria-checked'), 'false')
+  await tagged.click()
+  await titled.click()
+  await duration.fill('13')
+  for (const [label, factor] of [
+    ['Minutes', 1],
+    ['Hours', 60],
+    ['Days', 1440],
+  ]) {
+    await unit.selectOption({ label })
+    await commit(13 * factor)
+    await page.reload()
+    assert.equal(await duration.inputValue(), '13')
+    assert.equal(await unit.inputValue(), String(factor))
+  }
+  assert.equal(stored.protectTaggedRecords, true)
+  assert.equal(stored.protectTitledRecords, false)
+  await unit.selectOption({ label: 'Minutes' })
+  await duration.fill('4294967295')
+  await commit(4294967295)
+  await page.reload()
+  assert.equal(await duration.inputValue(), '4294967295')
+  assert.equal(await unit.inputValue(), '1')
+  await duration.fill('0')
+  await commit(0)
+})
+
+test('Invalid numbers never save and retry preserves edits across server failures', async t => {
+  let failed = true
+  const writes = []
+  const { page, count, duration, unit, save } = await historyPage(t, (method, data) => {
+    if (method === 'GET') return failed ? { status: 500 } : { json: defaults }
+    writes.push(data)
+    return { status: [400, 500, 204][writes.length - 1] }
+  })
+  await page.getByText(/Could not load/).waitFor()
+  failed = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  for (const text of ['', '-1', '1.2', '1e3', '4294967296']) {
+    await count.fill(text)
+    assert(await save.isDisabled())
+  }
+  await count.fill('4294967295')
+  await unit.selectOption({ label: 'Hours' })
+  for (const text of ['', '-1', '1.2', '1e3', '71582789']) {
+    await duration.fill(text)
+    assert(await save.isDisabled())
+  }
+  assert.deepEqual(writes, [])
+  await duration.fill('2')
+  await save.click()
+  await page.getByText(/server rejected/).waitFor()
+  await save.click()
+  await page.getByText(/Could not save/).waitFor()
+  assert.equal(await duration.inputValue(), '2')
+  await save.click()
+  await page.getByText('Settings saved').waitFor()
+  assert.deepEqual(
+    writes,
+    Array(3).fill({ ...defaults, maxSavedHistoryCount: 4294967295, historyRetentionMinutes: 120 }),
+  )
+})
+
+test('Undo reloads the committed settings after a lost save response', async t => {
+  let stored = defaults
+  const { page, count, save, undo } = await historyPage(t, () => ({ json: stored }))
+  await count.fill('2')
+  await page.route(
+    '**/api/account/history-settings',
+    route => {
+      stored = route.request().postDataJSON()
+      return route.abort()
+    },
+    { times: 1 },
+  )
+  await save.click()
+  await page.getByText(/could not be confirmed/).waitFor()
+  assert.equal(await count.inputValue(), '2')
+  await count.fill('1000')
+  await undo.click()
+  await page.getByLabel('Record limit').waitFor()
+  assert.equal(await count.inputValue(), '2')
+  assert(await save.isDisabled())
+})
+
+test('Undo after a timed-out save allows retrying a failed reload', { timeout: 15000 }, async t => {
+  let offline = false
+  const { page, count, save, undo } = await historyPage(t, () =>
+    offline ? { status: 503 } : { json: defaults },
+  )
+  await count.fill('5')
+  await page.clock.install()
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await save.click()
+  const write = await pending.promise
+  await page.clock.fastForward(60000)
+  await page.getByText(/Request timed out/).waitFor()
+  await write.abort()
+  offline = true
+  await undo.click()
+  await page.getByText(/Could not load/).waitFor()
+  offline = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  assert.equal(await count.inputValue(), '1000')
+  assert(await save.isDisabled())
+})
+
+test('Leaving or signing out prompts before discarding unsaved changes', async t => {
+  const { page, count, undo } = await historyPage(t, () => ({ json: defaults }))
+  const account = page.getByRole('link', { name: 'Account and security' })
+  let dialogs = 0
+  page.on('dialog', async dialog => {
+    assert.match(dialog.message(), /Discard unsaved changes/)
+    if (++dialogs === 4) await dialog.accept()
+    else await dialog.dismiss()
+  })
+  await count.fill('27')
+  await account.click()
+  await page.getByRole('link', { name: 'SyncClipboard' }).click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  assert.equal(await count.inputValue(), '27')
+  assert.equal(dialogs, 3)
+  await account.click()
+  await page.getByRole('heading', { name: 'Account and security' }).waitFor()
+  await page.goBack()
+  assert.equal(await count.inputValue(), '1000')
+  await count.fill('20')
+  await undo.click()
+  await account.click()
+  await page.getByRole('heading', { name: 'Account and security' }).waitFor()
+  assert.equal(dialogs, 4)
+})
+
+test(
+  'Only a pending history write warns that the server may still save changes',
+  { timeout: 15000 },
+  async t => {
+    const { page, count, save } = await historyPage(t, () => ({ json: defaults }))
+    await count.fill('7')
+    const account = page.getByRole('link', { name: 'Account and security' })
+    const messages = []
+    page.on('dialog', async dialog => {
+      messages.push(dialog.message())
+      if (messages.length === 1) await dialog.accept()
+      else await dialog.dismiss()
+    })
+
+    const signOut = Promise.withResolvers()
+    await page.route('**/api/session', route => signOut.resolve(route), { times: 1 })
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    const logout = await signOut.promise
+    await account.click()
+    assert.match(messages[1], /Discard unsaved changes/)
+    await logout.fulfill({ status: 500 })
+    await page.getByText(/Could not sign out/).waitFor()
+
+    const pending = Promise.withResolvers()
+    await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+    await save.click()
+    const write = await pending.promise
+    await account.click()
+    assert.match(messages[2], /Leave while saving/)
+    await write.fulfill(success)
+    await page.getByText('Settings saved').waitFor()
+  },
+)
+
+test('Cache restoration cancels a pending save and reloads server values', { timeout: 15000 }, async t => {
+  let stored = defaults
+  const { page, count, save } = await historyPage(t, () => ({ json: stored }))
+  await count.fill('27')
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await save.click()
+  const write = await pending.promise
+  const cancelled = page.waitForEvent('requestfailed', request => request === write.request())
+  stored = { ...defaults, maxSavedHistoryCount: 52 }
+  await restoreCachedPage(page)
+  await write.fulfill(unauthorized)
+  await cancelled
+  assert.equal(await count.inputValue(), '52')
+  assert(await save.isDisabled())
+})
+
+test('Revocation during save returns to sign-in even with unsaved changes', async t => {
+  let active = true
+  const page = await openPage(t, (method, path) => {
+    if (method === 'PUT') active = false
+    if (!active) return unauthorized
+    return path === '/api/account' ? signedIn : { json: defaults }
+  })
+  await page.goto(origin + 'settings/history')
+  await page.getByLabel('Record limit').fill('7')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await page.getByText(/session has expired/).waitFor()
+})

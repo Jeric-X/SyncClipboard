@@ -32,10 +32,6 @@ public sealed class HistorySettingsController(UserHistorySettingsService service
         if (User.FindFirstValue(ClaimTypes.NameIdentifier) is not { } userId)
             return Unauthorized();
 
-        // The cleanup cutoff must be representable as a UTC DateTime.
-        if (settings.HistoryRetentionMinutes > DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
-            return BadRequest();
-
         try
         {
             return await service.SaveAsync(userId, settings, token) ? NoContent() : NotFound();
