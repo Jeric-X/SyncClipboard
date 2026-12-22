@@ -24,7 +24,12 @@ const password = ref('')
         <fieldset :disabled="busy">
           <CredentialField v-model="userName" :label="t('userName')" autocomplete="username" />
           <CredentialField v-model="password" :label="t('password')" autocomplete="current-password" />
-          <p v-if="notice" class="status" :class="{ success: notice === 'changed' }" role="status">
+          <p
+            v-if="notice"
+            class="status"
+            :class="{ success: notice === 'changed' || notice === 'renamed' }"
+            role="status"
+          >
             {{ t(notice) }}
           </p>
           <button class="action">

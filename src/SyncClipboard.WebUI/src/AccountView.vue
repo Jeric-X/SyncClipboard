@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Artwork from './Artwork.vue'
 import CredentialField from './CredentialField.vue'
+import UserNameDialog from './UserNameDialog.vue'
 import { server, useSession } from './session'
 
 const { t } = useI18n()
@@ -45,6 +46,7 @@ function save() {
             <small>{{ t('userName') }}</small>
             {{ account.userName }}
           </div>
+          <UserNameDialog :user-name="account.userName" />
         </div>
       </template>
       <form method="post" @submit.prevent="save">
