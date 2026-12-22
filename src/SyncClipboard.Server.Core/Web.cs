@@ -32,7 +32,7 @@ public class Web
     }
 
     public static WebApplication ConfigureStandalone(WebApplicationBuilder builder,
-        Func<string, string?> getEnvironment, TextWriter? output = null)
+        Func<string, string?> getEnvironment, TextWriter? output = null, string? webRoot = null)
     {
         builder.Services.AddSingleton(new ServerAccountInitializer(getEnvironment, output));
         builder.Services.AddSingleton(provider =>
@@ -50,10 +50,11 @@ public class Web
                 options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
         });
         builder.Services.AddScoped<UserHistorySettingsService>();
-        return Configure(builder, useSwagger: false, standalone: true);
+        return Configure(builder, useSwagger: false, standalone: true, webRoot);
     }
 
-    private static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, bool standalone)
+    private static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, bool standalone,
+        string? webRoot = null)
     {
         var services = builder.Services;
 
@@ -115,6 +116,9 @@ public class Web
 
         if (standalone)
             app.UseForwardedHeaders();
+
+        if (!standalone || !WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
+            app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
 
         app.UseAuthentication();
         app.UseAuthorization();

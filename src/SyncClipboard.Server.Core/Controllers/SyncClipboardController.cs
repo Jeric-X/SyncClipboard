@@ -203,13 +203,6 @@ public class SyncClipboardController(
         return await CreateAndSaveNewProfile(dto, token);
     }
 
-    [HttpGet("")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public IActionResult GetRoot()
-    {
-        return Ok("Server is running.");
-    }
-
     private async Task<IActionResult> CreateAndSaveNewProfile(ProfileDto dto, CancellationToken token)
     {
         var newProfile = Profile.Create(dto with { TransferDataHash = null });

@@ -21,7 +21,8 @@ internal sealed class AuthenticationTestHost : IDisposable
         DataSource = Path.Combine(Root, "server", "data", "server.db")
     }.ToString();
 
-    public WebApplication Configure(string? name = null, string? password = null, TextWriter? output = null)
+    public WebApplication Configure(string? name = null, string? password = null, TextWriter? output = null,
+        string? webRoot = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = Root });
         builder.Configuration.Sources.Clear();
@@ -32,7 +33,7 @@ internal sealed class AuthenticationTestHost : IDisposable
             "SYNCCLIPBOARD_USERNAME" => name,
             "SYNCCLIPBOARD_PASSWORD" => password,
             _ => null
-        }, output ?? TextWriter.Null);
+        }, output ?? TextWriter.Null, webRoot);
     }
 
     public static DatabaseCredentialChecker Credentials(WebApplication app) =>
