@@ -1,0 +1,53 @@
+<Project>
+  <PropertyGroup>
+    <WebUIRoot>$(MSBuildThisFileDirectory)</WebUIRoot>
+    <WebUIDist>$(WebUIRoot)dist/$(Configuration)</WebUIDist>
+    <WebUIDist Condition="'$(PrebuiltWebUI)' != ''">$(PrebuiltWebUI)</WebUIDist>
+    <_WebUIPublishAfter>ComputeFilesToPublish</_WebUIPublishAfter>
+    <!-- The macOS SDK flattens assembly paths. Add the site after it computes the bundle layout. -->
+    <_WebUIPublishAfter Condition="'$(MSBuildProjectName)' == 'SyncClipboard.Desktop.MacOS'">_ComputePublishLocation</_WebUIPublishAfter>
+  </PropertyGroup>
+
+  <Target Name="PrepareWebUI" Condition="'$(PrebuiltWebUI)' == ''">
+    <Exec Command="node --version" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="NodeExitCode" />
+    </Exec>
+    <Error Condition="'$(NodeExitCode)' != '0'"
+           Text="Install Node.js and npm to publish the host or build with BuildWebUI=true." />
+    <Exec WorkingDirectory="$(WebUIRoot)" Command="node build.mjs &quot;$(Configuration)&quot;" />
+  </Target>
+
+  <Target Name="BuildWebUIForOutput" BeforeTargets="CopyWebUI" DependsOnTargets="PrepareWebUI"
+          Condition="'$(DesignTimeBuild)' != 'true' and ('$(BuildWebUI)' == 'true' or '$(_IsPublishing)' == 'true')" />
+
+  <!-- Local builds can reuse existing assets from the same configuration. -->
+  <Target Name="CopyWebUI" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <WebUIFile Include="$(WebUIDist)/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WebUIFile)" SkipUnchangedFiles="true"
+          DestinationFiles="@(WebUIFile->'$(TargetDir)wwwroot/%(RecursiveDir)%(Filename)%(Extension)')">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
+
+  <!-- macOS computes publish files even during a normal build to assemble the .app. -->
+  <Target Name="RequirePublishedWebUI" BeforeTargets="PublishWebUI" DependsOnTargets="PrepareWebUI"
+          Condition="'$(MSBuildProjectName)' != 'SyncClipboard.Desktop.MacOS' or '$(_IsPublishing)' == 'true' or '$(BuildWebUI)' == 'true'">
+    <Error Condition="!Exists('$(WebUIDist)/index.html')" Text="Missing WebUI entry point in $(WebUIDist)." />
+  </Target>
+  <Target Name="PublishWebUI" AfterTargets="$(_WebUIPublishAfter)" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup Condition="'$(MSBuildProjectName)' == 'SyncClipboard.Desktop.MacOS'">
+      <_WebUIPublishPrefix>$(_AssemblyPublishDir)</_WebUIPublishPrefix>
+    </PropertyGroup>
+    <ItemGroup>
+      <WebUIFileToPublish Include="$(WebUIDist)/**/*" />
+      <ResolvedFileToPublish Include="@(WebUIFileToPublish)">
+        <RelativePath>$(_WebUIPublishPrefix)wwwroot/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+</Project>

@@ -34,6 +34,7 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Import Project="../SyncClipboard.WebUI/WebUI.targets" />
   <Import Project="../SyncClipboard.Updater.Core/Updater.targets" />
 
 </Project>

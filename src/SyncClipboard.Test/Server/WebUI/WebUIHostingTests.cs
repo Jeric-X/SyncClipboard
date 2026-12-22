@@ -1,10 +1,15 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Server.Core;
+using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using SyncClipboard.Test.Server.Authentication;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 
 namespace SyncClipboard.Test.Server.WebUI;
 
@@ -20,7 +25,7 @@ public class WebUIHostingTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
-    private WebApplication Configure()
+    private string InstallSite()
     {
         var webRoot = Path.Combine(_host.Root, "install", "wwwroot");
         Directory.CreateDirectory(Path.Combine(webRoot, "assets"));
@@ -28,8 +33,10 @@ public class WebUIHostingTests
         File.WriteAllText(Path.Combine(webRoot, "assets", "app.js"), "app");
         var dataAssets = Directory.CreateDirectory(Path.Combine(_host.Root, "wwwroot", "assets"));
         File.WriteAllText(Path.Combine(dataAssets.FullName, "private.js"), "private");
-        return _host.Configure("user", "original", webRoot: webRoot);
+        return webRoot;
     }
+
+    private WebApplication Configure() => _host.Configure("user", "original", webRoot: InstallSite());
 
     [TestMethod]
     public async Task AnonymousPages_UseTheDeploymentBaseAndOnlyInstalledAssets()
@@ -119,15 +126,89 @@ public class WebUIHostingTests
         Assert.AreEqual(HttpStatusCode.OK, negotiate.StatusCode);
     }
 
+    private ServerPara EmbeddedConfig(IServiceProvider services)
+    {
+        var path = Path.Combine(_host.Root, "embedded.json");
+        File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
+        return new ServerPara(0, _host.Root, "user", "original", false, "", "", true, path, false, 0, 0, services);
+    }
+
+    private async Task<HttpClient> LoginAsync(WebApplication app, string password)
+    {
+        var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+        using var login = await client.PostAsJsonAsync("/api/session", new { userName = "owner", password }, Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
+        return client;
+    }
+
+    [TestMethod]
+    public async Task EmbeddedWebUI_UsesInstalledAssetsAndPersistsDatabaseCredentialsAndSettings()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var config = EmbeddedConfig(services);
+        var webRoot = InstallSite();
+        Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
+        await using (var db = _host.OpenDatabase())
+        {
+            await db.Database.MigrateAsync(Token);
+            var initializer = new ServerAccountInitializer(key => key switch
+            {
+                "SYNCCLIPBOARD_USERNAME" => "owner",
+                "SYNCCLIPBOARD_PASSWORD" => "initial",
+                _ => null
+            });
+            initializer.Initialize(db, _host.Root, new ConfigurationBuilder().Build());
+        }
+
+        const string settingsPath = "/api/account/history-settings";
+        await using (var app = await Web.StartWithWebUIAsync(config, webRoot))
+        {
+            using var client = await LoginAsync(app, "initial");
+            Assert.AreEqual(Index, await client.GetStringAsync("/", Token));
+            Assert.AreEqual("app", await client.GetStringAsync("/assets/app.js", Token));
+            using var missing = await client.GetAsync("/assets/private.js", Token);
+            Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
+            using var blocked = await client.GetAsync(settingsPath, Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
+
+            var change = new { currentPassword = "initial", newPassword = "replacement" };
+            using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+            Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
+            using var browser = await LoginAsync(app, "replacement");
+            var settings = new UserHistorySettings
+            {
+                MaxSavedHistoryCount = 23,
+                HistoryRetentionMinutes = 90,
+                ProtectTaggedRecords = false,
+                ProtectTitledRecords = true
+            };
+            using var saved = await browser.PutAsJsonAsync(settingsPath, settings, Token);
+            Assert.AreEqual(HttpStatusCode.NoContent, saved.StatusCode);
+            await app.StopAsync(Token);
+        }
+
+        await using var restarted = await Web.StartWithWebUIAsync(config, webRoot);
+        using var session = await LoginAsync(restarted, "replacement");
+        var stored = await session.GetFromJsonAsync<UserHistorySettings>(settingsPath, Token);
+        Assert.IsNotNull(stored);
+        Assert.AreEqual(23u, stored.MaxSavedHistoryCount);
+        Assert.AreEqual(90u, stored.HistoryRetentionMinutes);
+        Assert.IsFalse(stored.ProtectTaggedRecords);
+        Assert.IsTrue(stored.ProtectTitledRecords);
+
+        session.DefaultRequestHeaders.Authorization = Basic;
+        using var legacy = await session.GetAsync("/api/time", Token);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, legacy.StatusCode);
+    }
+
     [TestMethod]
     public async Task DesktopHost_KeepsBasicRootAndDoesNotServePages()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
-        var path = Path.Combine(_host.Root, "embedded.json");
-        File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
+        var config = EmbeddedConfig(services);
         var site = Directory.CreateDirectory(Path.Combine(_host.Root, "wwwroot"));
         File.WriteAllText(Path.Combine(site.FullName, "index.html"), Index);
-        var config = new ServerPara(0, _host.Root, "user", "original", false, "", "", true, path, false, 0, 0, services);
         await using var app = await Web.StartAsync(config);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         client.DefaultRequestHeaders.Accept.ParseAdd("text/html");

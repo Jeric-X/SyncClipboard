@@ -35,7 +35,13 @@ jobs:
         repository: ${{ inputs.checkout-repo }}
         ref: ${{ inputs.checkout-ref }}
 
-    # Install the .NET workload
+    - name: Install Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: src/SyncClipboard.WebUI/package-lock.json
+
     - name: Install .NET
       uses: actions/setup-dotnet@v5
       with:
@@ -55,6 +61,10 @@ jobs:
         -f net10.0 -r linux-${{ matrix.cpu }} -c Release
         -p:Platform=${{ matrix.cpu }} --self-contained ${{ matrix.ifSelf }}
         -o linux-${{ matrix.cpu }}-${{ matrix.type }}
+
+    - name: Verify packaged WebUI
+      shell: bash
+      run: diff -r src/SyncClipboard.WebUI/dist/Release linux-${{ matrix.cpu }}-${{ matrix.type }}/wwwroot
 
     - name: Upload linux-${{ matrix.cpu }}-${{ matrix.type }}
       uses: actions/upload-artifact@v7
