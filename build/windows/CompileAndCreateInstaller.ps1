@@ -211,6 +211,7 @@ $msbuildArgs = @(
     "/p:Configuration=Release",
     "/p:WindowsAppSDKSelfContained=$IncludeAppSDK",
     "/p:SelfContained=$SelfContained",
+    "/p:BuildWebUI=true",
     "/v:m",
     "-restore"
 )

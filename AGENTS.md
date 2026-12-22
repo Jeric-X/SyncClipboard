@@ -25,8 +25,10 @@ dotnet restore src/SyncClipboard.WinUI3
 # Build (Release, x64 — CI command)
 msbuild src\SyncClipboard.WinUI3\SyncClipboard.WinUI3.csproj \
   /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:Configuration=Release \
-  /p:WindowsAppSDKSelfContained=true /p:SelfContained=true /v:m -restore
+  /p:WindowsAppSDKSelfContained=true /p:SelfContained=true /p:BuildWebUI=true /v:m -restore
 ```
+
+CI and `build/windows/CompileAndCreateInstaller.ps1` build the WebUI with Node.js and npm. Omit `/p:BuildWebUI=true` for a regular development build that skips frontend compilation.
 
 For `arm64`, swap `/p:Platform=arm64 /p:RuntimeIdentifier=win-arm64`. Set `/p:SelfContained=false` to skip bundling the .NET runtime; set `/p:WindowsAppSDKSelfContained=false` to skip bundling the Windows App SDK.
 

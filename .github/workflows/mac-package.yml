@@ -32,6 +32,13 @@ jobs:
           export HOMEBREW_NO_AUTO_UPDATE=true
           brew install create-dmg tree
 
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/SyncClipboard.WebUI/package-lock.json
+
       - name: Install .NET
         uses: actions/setup-dotnet@v5
         env:
@@ -66,6 +73,10 @@ jobs:
         run: |
           dotnet publish SyncClipboard.Desktop.MacOS.csproj -r osx-${{ matrix.cpu }} -c Release
         working-directory: ./src/SyncClipboard.Desktop.MacOS
+
+      - name: Verify packaged WebUI
+        shell: bash
+        run: diff -r src/SyncClipboard.WebUI/dist/Release src/SyncClipboard.Desktop.MacOS/bin/Release/net10.0-macos/osx-${{ matrix.cpu }}/SyncClipboard.Desktop.MacOS.app/Contents/MonoBundle/wwwroot
 
       - name: mv app
         run: | 

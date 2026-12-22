@@ -21,7 +21,7 @@ namespace SyncClipboard.Server.Core;
 
 public class Web
 {
-    private sealed class ExcludeStandaloneControllers : IApplicationFeatureProvider<ControllerFeature>
+    private sealed class ExcludeManagementControllers : IApplicationFeatureProvider<ControllerFeature>
     {
         public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
         {
@@ -35,32 +35,42 @@ public class Web
         Func<string, string?> getEnvironment, TextWriter? output = null, string? webRoot = null)
     {
         builder.Services.AddSingleton(new ServerAccountInitializer(getEnvironment, output));
-        builder.Services.AddSingleton(provider =>
-        {
-            using var scope = provider.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
-            var owner = db.Users.AsNoTracking().Single(user => user.UserId == HistoryService.HARD_CODED_USER_ID);
-            return new DatabaseCredentialChecker(owner);
-        });
-        builder.Services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
             foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
                 options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
         });
-        builder.Services.AddScoped<UserHistorySettingsService>();
-        return Configure(builder, useSwagger: false, standalone: true, webRoot);
+        return Configure(builder, useSwagger: false, HostMode.Standalone, webRoot);
     }
 
-    private static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, bool standalone,
+    private enum HostMode { Standalone, Embedded, EmbeddedWithWebUI }
+
+    private static void AddManagementServices(IServiceCollection services)
+    {
+        services.AddSingleton(provider =>
+        {
+            using var scope = provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+            var owner = db.Users.AsNoTracking().Single(user => user.UserId == HistoryService.HARD_CODED_USER_ID);
+            return new DatabaseCredentialChecker(owner);
+        });
+        services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
+        services.AddScoped<UserHistorySettingsService>();
+    }
+
+    private static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, HostMode mode,
         string? webRoot = null)
     {
         var services = builder.Services;
+        var standalone = mode == HostMode.Standalone;
+        var enableWebUI = mode != HostMode.Embedded;
+        if (enableWebUI)
+            AddManagementServices(services);
 
         services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = int.MaxValue);
 
-        WebAuthentication.Configure(services, standalone);
+        WebAuthentication.Configure(services, enableWebUI);
 
         var mvc = services.AddControllers()
             .AddJsonOptions(o =>
@@ -68,8 +78,8 @@ public class Web
                 o.JsonSerializerOptions.Encoder = JavaScriptEncoder.Create(UnicodeRanges.All);
             })
             .AddApplicationPart(typeof(SyncClipboardController).Assembly);
-        if (!standalone)
-            mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new ExcludeStandaloneControllers()));
+        if (!enableWebUI)
+            mvc.ConfigureApplicationPartManager(manager => manager.FeatureProviders.Add(new ExcludeManagementControllers()));
 
         services.AddMemoryCache();
         services.AddSignalR();
@@ -99,7 +109,7 @@ public class Web
         try
         {
             MigrationHelper.EnsureServerMigrations(app.Services, app.Lifetime, standalone);
-            if (standalone)
+            if (enableWebUI)
                 app.Services.GetRequiredService<DatabaseCredentialChecker>();
         }
         catch
@@ -117,7 +127,7 @@ public class Web
         if (standalone)
             app.UseForwardedHeaders();
 
-        if (!standalone || !WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
+        if (!enableWebUI || !WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
 
         app.UseAuthentication();
@@ -128,7 +138,14 @@ public class Web
         return app;
     }
 
-    public static async Task<WebApplication> StartAsync(ServerPara serverConfig)
+    public static Task<WebApplication> StartAsync(ServerPara serverConfig) =>
+        StartEmbeddedAsync(serverConfig, HostMode.Embedded);
+
+    // The caller must provision the SQLite owner and history settings before starting this host.
+    public static Task<WebApplication> StartWithWebUIAsync(ServerPara serverConfig, string? webRoot = null) =>
+        StartEmbeddedAsync(serverConfig, HostMode.EmbeddedWithWebUI, webRoot);
+
+    private static async Task<WebApplication> StartEmbeddedAsync(ServerPara serverConfig, HostMode mode, string? webRoot = null)
     {
         var builder = WebApplication.CreateBuilder(
             new WebApplicationOptions
@@ -170,16 +187,21 @@ public class Web
                 serverOptions.ListenAnyIP(serverConfig.Port, OptionAction);
             });
         }
-        builder.Services.AddSingleton(new UserHistorySettingsEntity
+        if (mode == HostMode.Embedded)
         {
-            UserId = HistoryService.HARD_CODED_USER_ID,
-            MaxSavedHistoryCount = serverConfig.MaxSavedHistoryCount,
-            HistoryRetentionMinutes = serverConfig.HistoryRetentionMinutes,
-            ProtectTaggedRecords = serverConfig.ProtectTaggedRecords,
-            ProtectTitledRecords = serverConfig.ProtectTitledRecords
-        });
-        builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ => new StaticCredentialChecker(serverConfig.UserName, serverConfig.Password));
-        var app = Configure(builder, serverConfig.DiagnoseMode, standalone: false);
+            builder.Services.AddSingleton(new UserHistorySettingsEntity
+            {
+                UserId = HistoryService.HARD_CODED_USER_ID,
+                MaxSavedHistoryCount = serverConfig.MaxSavedHistoryCount,
+                HistoryRetentionMinutes = serverConfig.HistoryRetentionMinutes,
+                ProtectTaggedRecords = serverConfig.ProtectTaggedRecords,
+                ProtectTitledRecords = serverConfig.ProtectTitledRecords
+            });
+            builder.Services.AddSingleton<ICredentialChecker>(_ =>
+                new StaticCredentialChecker(serverConfig.UserName, serverConfig.Password));
+        }
+
+        var app = Configure(builder, serverConfig.DiagnoseMode, mode, webRoot);
         await app.StartAsync();
         return app;
     }

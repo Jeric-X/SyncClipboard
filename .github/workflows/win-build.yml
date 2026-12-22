@@ -34,7 +34,13 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v6
 
-    # Install the .NET workload
+    - name: Install Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: src/SyncClipboard.WebUI/package-lock.json
+
     - name: Install .NET
       uses: actions/setup-dotnet@v5
       with:
@@ -62,10 +68,15 @@ jobs:
         /p:Configuration=Release
         /p:WindowsAppSDKSelfContained=${{ matrix.if_app_sdk }}
         /p:SelfContained=${{ matrix.if_self }}
+        /p:BuildWebUI=true
         /v:m -restore
 
     - name: copy SyncClipboard.WinUI3
       run: xcopy src\SyncClipboard.WinUI3\bin\${{ matrix.cpu }}\Release\net10.0-windows10.0.19041.0\win-${{ matrix.cpu }} WinUI3\ /s /e
+
+    - name: Verify packaged WebUI
+      shell: bash
+      run: diff -r src/SyncClipboard.WebUI/dist/Release WinUI3/wwwroot
 
     - name: set update info
       shell: bash
