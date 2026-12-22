@@ -36,9 +36,9 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
     [Authorize(Policy = WebAuthentication.Session)]
     [ChangesCredentials]
     [HttpPut("api/account/password")]
-    public Task<IActionResult> ChangePassword(PasswordChangeRequest request) =>
+    public Task<IActionResult> ChangePassword(PasswordChangeRequest request, CancellationToken token) =>
         SaveChange((version, session) =>
-            credentials.ChangePassword(db, version, session, request.CurrentPassword, request.NewPassword));
+            credentials.ChangePassword(db, version, session, request.CurrentPassword, request.NewPassword, token));
 
     private async Task<IActionResult> SaveChange(Func<string?, string?, CredentialChangeResult> change)
     {

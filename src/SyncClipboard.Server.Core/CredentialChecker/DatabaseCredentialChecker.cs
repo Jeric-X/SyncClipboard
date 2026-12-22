@@ -111,8 +111,9 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     }
 
     internal CredentialChangeResult ChangePassword(ServerDbContext db, string? versionId, string? webSessionId,
-        string currentPassword, string newPassword)
+        string currentPassword, string newPassword, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var version = _current;
         var name = version.UserName;
         if (versionId != version.Id)
@@ -130,10 +131,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes)
             throw new ArgumentException("Choose a different, non-blank password that fits in the Basic header.");
 
+        token.ThrowIfCancellationRequested();
         var updated = new CredentialVersion(name, Hasher.HashPassword(name, newPassword), passwordChangeRequired: false);
         return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
-            .SetProperty(user => user.PasswordChangeRequired, false)));
+            .SetProperty(user => user.PasswordChangeRequired, false)), token);
     }
 
     internal CredentialChangeResult ChangeUserName(ServerDbContext db, string? versionId, string? webSessionId, string userName)
@@ -159,7 +161,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     }
 
     private CredentialChangeResult CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,
-        CredentialVersion updated, Func<IQueryable<UserEntity>, int> save)
+        CredentialVersion updated, Func<IQueryable<UserEntity>, int> save, CancellationToken token = default)
     {
         lock (_gate)
         {
@@ -169,6 +171,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             // Commit only the requested fields before switching credentials and revoking old connections.
             var owner = db.Users.Where(user => user.UserId == _userId &&
                 user.UserName == version.UserName && user.PasswordHash == version.PasswordHash);
+            token.ThrowIfCancellationRequested();
             if (save(owner) != 1)
                 return CredentialChangeResult.Unauthorized;
 
