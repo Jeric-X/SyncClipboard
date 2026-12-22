@@ -1,13 +1,13 @@
-using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
-using SyncClipboard.Core.Interfaces;
+using Microsoft.UI.Xaml;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Windows.Storage.Pickers;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace SyncClipboard.WinUI3.Views;
 
@@ -18,16 +18,47 @@ public sealed partial class ServerConfigPage : Page
     public ServerConfigPage()
     {
         _viewModel = App.Current.Services.GetRequiredService<ServerConfigViewModel>();
-        this.InitializeComponent();
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            App.Current.MainWindow.VisibilityChanged += WindowVisibilityChanged;
+            UpdateVisibility(App.Current.MainWindow.Visible);
+        };
+        Unloaded += (_, _) =>
+        {
+            App.Current.MainWindow.VisibilityChanged -= WindowVisibilityChanged;
+            _viewModel.PageClosed();
+        };
     }
 
-    [RelayCommand]
-    private async Task SetServerAsync()
+    private void WindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) =>
+        UpdateVisibility(args.Visible);
+
+    private void PortLostFocus(object _, RoutedEventArgs _1) => _viewModel.SavePort();
+
+    private void PortKeyDown(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
-        _ServerSettingDialog.Password = _viewModel.ServerConfig.Password;
-        _ServerSettingDialog.UserName = _viewModel.ServerConfig.UserName;
-        _ServerSettingDialog.Url = _viewModel.ServerConfig.Port.ToString();
-        await _ServerSettingDialog.ShowAsync();
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            _viewModel.SavePort();
+            e.Handled = true;
+        }
+    }
+
+    private void UpdateVisibility(bool visible)
+    {
+        if (visible)
+            _viewModel.PageOpened(CopyAsync);
+        else
+            _viewModel.PageClosed();
+    }
+
+    private static Task CopyAsync(string text)
+    {
+        var data = new DataPackage();
+        data.SetText(text);
+        Clipboard.SetContent(data);
+        return Task.CompletedTask;
     }
 
     private async void SetCertificatePemPath(object sender, Microsoft.UI.Xaml.RoutedEventArgs _)
@@ -62,18 +93,5 @@ public sealed partial class ServerConfigPage : Page
 
         var file = await openPicker.PickSingleFileAsync();
         return file?.Path;
-    }
-
-    private void ServerSettingDialog_OkClick(ContentDialog _, ContentDialogButtonClickEventArgs args)
-    {
-        var res = _viewModel.SetServerConfig(_ServerSettingDialog.Url, _ServerSettingDialog.UserName, _ServerSettingDialog.Password);
-        if (string.IsNullOrEmpty(res))
-        {
-            _ServerSettingDialog.ErrorTip = "";
-            return;
-        }
-
-        _ServerSettingDialog.ErrorTip = res;
-        args.Cancel = true;
     }
 }

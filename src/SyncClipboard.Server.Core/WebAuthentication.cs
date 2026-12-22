@@ -17,7 +17,7 @@ internal static class WebAuthentication
     public const string CredentialVersionClaim = "credential_version";
     public const string PasswordChanged = "password_changed";
 
-    public static void Configure(IServiceCollection services, bool standalone)
+    public static void Configure(IServiceCollection services)
     {
         // Select authentication per endpoint so Basic cannot challenge a login or a WebUI request.
         var authentication = services.AddAuthentication()
@@ -25,8 +25,6 @@ internal static class WebAuthentication
         var authorization = services.AddAuthorizationBuilder()
             .AddDefaultPolicy(Basic, policy => policy.AddAuthenticationSchemes(Basic)
                 .RequireAuthenticatedUser().RequireAssertion(CanUseBasic));
-        if (!standalone)
-            return;
 
         authentication.AddCookie(Cookie, options =>
         {

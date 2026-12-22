@@ -344,15 +344,14 @@ public class ServerDatabaseMigrationTests
     }
 
     [TestMethod]
-    public async Task EmbeddedServer_CorruptDatabaseReturnsStartupErrorWithoutFallingBack()
+    public void EmbeddedServer_CorruptDatabaseReturnsStartupErrorWithoutFallingBack()
     {
         Directory.CreateDirectory(DataDir);
         File.WriteAllText(Current, "invalid database");
         File.WriteAllText(Legacy, "original");
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var config = new ServerPara(0, _root.FullName, "user", "password", false, "", "", false, "", false, 0, 0, services);
+        var config = new ServerPara(0, _root.FullName, false, "", "", false, "", false);
 
-        await Assert.ThrowsAsync<SqliteException>(() => Web.StartAsync(config));
+        Assert.Throws<SqliteException>(() => Web.ConfigureEmbedded(config, _ => Assert.Fail()));
 
         // A pooled SQLite handle prevents File.ReadAllText from opening the file on Windows.
         ClearCurrentPool();

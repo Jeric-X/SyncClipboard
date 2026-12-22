@@ -1,10 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
-using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -159,23 +156,5 @@ public class PasswordChangeTests
         var winner = passwords[Array.IndexOf(results, HttpStatusCode.NoContent)];
         Assert.IsTrue(checker.Check("user", winner));
         Assert.IsTrue(restarted.Check("user", winner));
-    }
-
-    [TestMethod]
-    public async Task StaticCredentials_StillAllowHttpAndSignalR()
-    {
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var path = Path.Combine(_host.Root, "embedded.json");
-        File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
-        var config = new ServerPara(0, _host.Root, "user", Original, false, "", "", true, path, false, 0, 0, services);
-        await using var app = await Web.StartAsync(config);
-        using var client = BasicClient(app, Original);
-        using var response = await client.GetAsync("/api/time", Token);
-        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        using var db = _host.OpenDatabase();
-        Assert.IsEmpty(db.Users);
-        await using var hub = Hub(app, Original);
-        await hub.StartAsync(Token);
-        Assert.AreEqual(HubConnectionState.Connected, hub.State);
     }
 }

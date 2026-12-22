@@ -81,8 +81,7 @@ public class HistoryTransferDataHashTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await TestFixture.CreateAsync(token);
         const string user = HistoryService.HARD_CODED_USER_ID;
-        var settings = new UserHistorySettingsEntity { UserId = user };
-        var service = new HistoryService(fixture.DbContext, fixture.ServerEnv, new TestHubContext(), settings);
+        var service = await fixture.CreateCleanupServiceAsync(token);
         var path = Path.Combine(fixture.RootDirectory, "upload.bin");
         await File.WriteAllTextAsync(path, "attachment", token);
         var transfer = new FileHashInfo(path, await Utility.CalculateFileSHA256(path, token));
@@ -111,8 +110,7 @@ public class HistoryTransferDataHashTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await TestFixture.CreateAsync(token);
         const string user = HistoryService.HARD_CODED_USER_ID;
-        var settings = new UserHistorySettingsEntity { UserId = user };
-        var service = new HistoryService(fixture.DbContext, fixture.ServerEnv, new TestHubContext(), settings);
+        var service = await fixture.CreateCleanupServiceAsync(token);
         var root = fixture.ServerEnv.GetUserHistoryDir(user);
         var blocked = Profile.CreateWorkingDir(root, ProfileType.File, "BLOCKED");
         var other = Profile.CreateWorkingDir(root, ProfileType.File, "OTHER");
@@ -746,6 +744,21 @@ public class HistoryTransferDataHashTests
             await dbContext.Database.EnsureCreatedAsync(token);
             var service = new HistoryService(dbContext, serverEnv, null!);
             return new TestFixture(rootDirectory, dbContext, serverEnv, service);
+        }
+
+        public async Task<HistoryService> CreateCleanupServiceAsync(CancellationToken token)
+        {
+            const string user = HistoryService.HARD_CODED_USER_ID;
+            DbContext.Users.Add(new UserEntity
+            {
+                UserId = user,
+                UserName = "owner",
+                PasswordHash = "unused",
+                PasswordChangeRequired = false
+            });
+            DbContext.UserHistorySettings.Add(new UserHistorySettingsEntity { UserId = user });
+            await DbContext.SaveChangesAsync(token);
+            return new HistoryService(DbContext, ServerEnv, new TestHubContext());
         }
 
         public async ValueTask DisposeAsync()

@@ -1,7 +1,4 @@
 using Microsoft.AspNetCore.Builder;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.UserServices.ServerService;
 using SyncClipboard.Server.Core;
@@ -12,6 +9,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 
 namespace SyncClipboard.Test.Server.WebUI;
 
@@ -129,11 +127,11 @@ public class WebUIHostingTests
         Assert.AreEqual(HttpStatusCode.OK, negotiate.StatusCode);
     }
 
-    private ServerPara EmbeddedConfig(IServiceProvider services)
+    private ServerPara EmbeddedConfig()
     {
         var path = Path.Combine(_host.Root, "embedded.json");
         File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
-        return new ServerPara(0, _host.Root, "user", "original", false, "", "", true, path, false, 0, 0, services);
+        return new ServerPara(0, _host.Root, false, "", "", true, path, false);
     }
 
     private async Task<HttpClient> LoginAsync(WebApplication app, string password)
@@ -148,23 +146,13 @@ public class WebUIHostingTests
     [TestMethod]
     public async Task EmbeddedWebUI_UsesInstalledAssetsAndPersistsDatabaseCredentialsAndSettings()
     {
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var config = EmbeddedConfig(services);
+        var config = EmbeddedConfig();
         var webRoot = InstallSite();
-        Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
-        await using (var db = _host.OpenDatabase())
-        {
-            await db.Database.MigrateAsync(Token);
-            var desktop = new ConfigBase(Path.Combine(_host.Root, "desktop.json"));
-            desktop.SetConfig(ServerConfig.ConfigKey, new ServerConfig { UserName = "owner", Password = "initial" });
-            var result = EmbeddedServerAccount.Initialize(db, desktop);
-            Assert.AreEqual(EmbeddedAccountOrigin.Migrated, result.Origin);
-            Assert.IsNull(result.TakeCredentials());
-        }
-
+        var desktop = JsonSerializer.Deserialize<ServerConfig>("""{"UserName":"owner","Password":"initial"}""")!;
         const string settingsPath = "/api/account/history-settings";
-        await using (var app = await Web.StartWithWebUIAsync(config, webRoot))
+        await using (var app = Web.ConfigureEmbedded(config, db => EmbeddedServerAccount.Initialize(db, desktop), webRoot))
         {
+            await app.StartAsync(Token);
             using var client = await LoginAsync(app, "initial");
             client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("owner:initial"u8));
             using var sync = await client.GetAsync("/api/time", Token);
@@ -194,7 +182,8 @@ public class WebUIHostingTests
             await app.StopAsync(Token);
         }
 
-        await using var restarted = await Web.StartWithWebUIAsync(config, webRoot);
+        await using var restarted = Web.ConfigureEmbedded(config, db => EmbeddedServerAccount.Initialize(db, desktop), webRoot);
+        await restarted.StartAsync(Token);
         using var session = await LoginAsync(restarted, "replacement");
         var stored = await session.GetFromJsonAsync<UserHistorySettings>(settingsPath, Token);
         Assert.IsNotNull(stored);
@@ -211,16 +200,14 @@ public class WebUIHostingTests
     [TestMethod]
     public async Task EmbeddedWebUI_GeneratedCredentialsRequirePasswordChangeBeforeSync()
     {
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var config = EmbeddedConfig(services);
-        Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
-        var desktop = new ConfigBase(Path.Combine(_host.Root, "desktop.json"));
-        await using var db = _host.OpenDatabase();
-        await db.Database.MigrateAsync(Token);
-        var credentials = EmbeddedServerAccount.Initialize(db, desktop).TakeCredentials();
+        var config = EmbeddedConfig();
+        EmbeddedServerAccount? account = null;
+        await using var app = Web.ConfigureEmbedded(config,
+            db => account = EmbeddedServerAccount.Initialize(db, new ServerConfig()), InstallSite());
+        await app.StartAsync(Token);
+        var credentials = account?.TakeCredentials();
         Assert.IsNotNull(credentials);
         var (userName, password) = credentials.Value;
-        await using var app = await Web.StartWithWebUIAsync(config, InstallSite());
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         using var login = await client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
@@ -234,23 +221,5 @@ public class WebUIHostingTests
         client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:replacement")));
         using var sync = await client.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.OK, sync.StatusCode);
-    }
-
-    [TestMethod]
-    public async Task DesktopHost_KeepsBasicRootAndDoesNotServePages()
-    {
-        using var services = new ServiceCollection().BuildServiceProvider();
-        var config = EmbeddedConfig(services);
-        var site = Directory.CreateDirectory(Path.Combine(_host.Root, "wwwroot"));
-        File.WriteAllText(Path.Combine(site.FullName, "index.html"), Index);
-        await using var app = await Web.StartAsync(config);
-        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-        client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
-        using var anonymous = await client.GetAsync("/", Token);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
-        client.DefaultRequestHeaders.Authorization = Basic;
-        Assert.AreEqual("Server is running.", await client.GetStringAsync("/", Token));
-        using var settings = await client.GetAsync("/settings", Token);
-        Assert.AreEqual(HttpStatusCode.NotFound, settings.StatusCode);
     }
 }

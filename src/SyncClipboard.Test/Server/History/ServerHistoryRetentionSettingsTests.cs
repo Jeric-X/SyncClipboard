@@ -59,7 +59,15 @@ public class ServerHistoryRetentionSettingsTests
                 settings.ProtectTaggedRecords = protectTagged.Value;
             if (protectTitled.HasValue)
                 settings.ProtectTitledRecords = protectTitled.Value;
-            var service = new HistoryService(db, env.Object, hub.Object, settings);
+            db.Users.Add(new UserEntity
+            {
+                UserId = settings.UserId,
+                UserName = "owner",
+                PasswordHash = "unused",
+                PasswordChangeRequired = false
+            });
+            db.UserHistorySettings.Add(settings);
+            var service = new HistoryService(db, env.Object, hub.Object);
             var records = CreateRecords(countLimit);
             db.AddRange(records);
             await db.SaveChangesAsync(token);

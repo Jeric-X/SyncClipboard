@@ -1,138 +1,182 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.UserServices.ServerService;
 using SyncClipboard.Core.Utilities;
 
 namespace SyncClipboard.Core.ViewModels;
 
 public partial class ServerConfigViewModel : ObservableObject
 {
-    #region server properties
-    [ObservableProperty]
-    private bool serverEnable;
-    partial void OnServerEnableChanged(bool value) => ServerConfig = ServerConfig with { SwitchOn = value };
-
-    [ObservableProperty]
-    private bool enableHttps;
-    partial void OnEnableHttpsChanged(bool value) => ServerConfig = ServerConfig with { EnableHttps = value };
-
     public static readonly IEnumerable<string> CertificatePemFileTypes = [".pem"];
-    [ObservableProperty]
-    private string certificatePemPath = string.Empty;
-    partial void OnCertificatePemPathChanged(string value) => ServerConfig = ServerConfig with { CertificatePemPath = value };
-
     public static readonly IEnumerable<string> CertificatePemKeyFileTypes = [".pem"];
-    [ObservableProperty]
-    private string certificatePemKeyPath = string.Empty;
-    partial void OnCertificatePemKeyPathChanged(string value) => ServerConfig = ServerConfig with { CertificatePemKeyPath = value };
-
-    [ObservableProperty]
-    private bool enableCustomConfigurationFile;
-    partial void OnEnableCustomConfigurationFileChanged(bool value) => ServerConfig = ServerConfig with { EnableCustomConfigurationFile = value };
-
     public static readonly IEnumerable<string> CustomConfigurationFileTypes = [".json"];
-    [ObservableProperty]
-    private string customConfigurationFilePath = string.Empty;
-    partial void OnCustomConfigurationFilePathChanged(string value) => ServerConfig = ServerConfig with { CustomConfigurationFilePath = value };
 
-    [ObservableProperty]
-    private uint maxHistoryCount;
-    partial void OnMaxHistoryCountChanged(uint value) => ServerConfig = ServerConfig with { MaxHistoryCount = value };
+    private readonly ConfigManager _config;
+    private readonly ServerService _service;
+    private Func<string, Task>? _copy;
+    private ServerConfig Host => _config.GetConfig<ServerConfig>();
 
-    [ObservableProperty]
-    private uint historyRetentionMinutes;
-    partial void OnHistoryRetentionMinutesChanged(uint value) => ServerConfig = ServerConfig with { HistoryRetentionMinutes = value };
-
-    [ObservableProperty]
-    private bool protectTaggedRecords;
-    partial void OnProtectTaggedRecordsChanged(bool value) => ServerConfig = ServerConfig with { ProtectTaggedRecords = value };
-
-    [ObservableProperty]
-    private bool protectTitledRecords;
-    partial void OnProtectTitledRecordsChanged(bool value) => ServerConfig = ServerConfig with { ProtectTitledRecords = value };
-
-    [RelayCommand]
-    private static void OpenCustomConfigDescLink()
+    public ServerConfigViewModel(ConfigManager config, ServerService service)
     {
-        Sys.OpenWithDefaultApp(I18n.Strings.CustomConfigFileLink);
+        _config = config;
+        _service = service;
+        var savedPort = Host.Port;
+        Port = savedPort.ToString();
+        _config.ListenConfig<ServerConfig>(value =>
+        {
+            if (value.Port != savedPort)
+            {
+                savedPort = value.Port;
+                Port = savedPort.ToString();
+                PortError = string.Empty;
+            }
+            OnPropertyChanged(string.Empty);
+        });
+        _service.Changed += Refresh;
     }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ServerConfigDescription))]
-    private ServerConfig serverConfig = new();
-    partial void OnServerConfigChanged(ServerConfig value)
+    public bool ServerEnable
     {
-        ServerEnable = value.SwitchOn;
-        EnableHttps = value.EnableHttps;
-        CertificatePemPath = value.CertificatePemPath;
-        CertificatePemKeyPath = value.CertificatePemKeyPath;
-        EnableCustomConfigurationFile = value.EnableCustomConfigurationFile;
-        CustomConfigurationFilePath = value.CustomConfigurationFilePath;
-        MaxHistoryCount = value.MaxHistoryCount;
-        HistoryRetentionMinutes = value.HistoryRetentionMinutes;
-        ProtectTaggedRecords = value.ProtectTaggedRecords;
-        ProtectTitledRecords = value.ProtectTitledRecords;
-        _configManager.SetConfig(value);
-
-        OnPropertyChanged(nameof(ShowHttpsConfig));
-        OnPropertyChanged(nameof(ShowHttpsCertConfig));
+        get => Host.SwitchOn;
+        set => _config.SetConfig(Host with { SwitchOn = value });
     }
 
-    #endregion
+    public bool EnableHttps
+    {
+        get => Host.EnableHttps;
+        set => _config.SetConfig(Host with { EnableHttps = value });
+    }
 
-    #region view properties
+    public string CertificatePemPath
+    {
+        get => Host.CertificatePemPath;
+        set => _config.SetConfig(Host with { CertificatePemPath = value });
+    }
+
+    public string CertificatePemKeyPath
+    {
+        get => Host.CertificatePemKeyPath;
+        set => _config.SetConfig(Host with { CertificatePemKeyPath = value });
+    }
+
+    public bool EnableCustomConfigurationFile
+    {
+        get => Host.EnableCustomConfigurationFile;
+        set => _config.SetConfig(Host with { EnableCustomConfigurationFile = value });
+    }
+
+    public string CustomConfigurationFilePath
+    {
+        get => Host.CustomConfigurationFilePath;
+        set => _config.SetConfig(Host with { CustomConfigurationFilePath = value });
+    }
+
     public bool ShowHttpsConfig => !EnableCustomConfigurationFile;
     public bool ShowHttpsCertConfig => EnableHttps && !EnableCustomConfigurationFile;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ServerConfigDescription))]
-    public bool showServerPassword = false;
+    private string port;
 
-    public string ServerConfigDescription =>
-@$"{I18n.Strings.Port}{new string('\t', int.Parse(I18n.Strings.PortTabRepeat))}: {ServerConfig.Port}
-{I18n.Strings.UserName}{new string('\t', int.Parse(I18n.Strings.UserNameTabRepeat))}: {ServerConfig.UserName}
-{I18n.Strings.Password}{new string('\t', int.Parse(I18n.Strings.PasswordTabRepeat))}: {GetPasswordString(ServerConfig.Password, ShowServerPassword)}";
+    [ObservableProperty]
+    private string portError = string.Empty;
 
-    private static string GetPasswordString(string origin, bool? show)
+    public void SavePort()
     {
-        return show ?? false ? origin : "*********";
-    }
-
-    #endregion
-
-    private readonly ConfigManager _configManager;
-
-    public ServerConfigViewModel(ConfigManager configManager)
-    {
-        _configManager = configManager;
-        _configManager.ListenConfig<ServerConfig>(config => ServerConfig = config);
-        serverConfig = _configManager.GetConfig<ServerConfig>();
-        serverEnable = serverConfig.SwitchOn;
-        enableHttps = serverConfig.EnableHttps;
-        certificatePemPath = serverConfig.CertificatePemPath;
-        certificatePemKeyPath = serverConfig.CertificatePemKeyPath;
-        enableCustomConfigurationFile = serverConfig.EnableCustomConfigurationFile;
-        customConfigurationFilePath = serverConfig.CustomConfigurationFilePath;
-        maxHistoryCount = serverConfig.MaxHistoryCount;
-        historyRetentionMinutes = serverConfig.HistoryRetentionMinutes;
-        protectTaggedRecords = serverConfig.ProtectTaggedRecords;
-        protectTitledRecords = serverConfig.ProtectTitledRecords;
-    }
-
-    public string? SetServerConfig(string portString, string username, string password)
-    {
-        if (!ushort.TryParse(portString, out var port))
+        if (!ushort.TryParse(Port, out var value) || value == 0)
         {
-            return I18n.Strings.PortRangeIs;
-        }
-        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
-        {
-            return I18n.Strings.UsernameOrPasswordBlank;
+            PortError = Strings.PortRangeIs;
+            return;
         }
 
-        ServerConfig = ServerConfig with { Password = password, Port = port, UserName = username };
+        var host = Host;
+        if (value != host.Port)
+            _config.SetConfig(host with { Port = value });
 
-        return null;
+        Port = Host.Port.ToString();
+        PortError = string.Empty;
+    }
+
+    public string StatusText => _service.StatusText;
+    public bool CanRetry => _service.HasError;
+    public bool CanOpenWebUI => _service.WebAddress is not null;
+    public string WebDescription => _service.WebAddress?.AbsoluteUri ??
+        (_service.Running ? Strings.ServerWebUnavailable : Strings.ServerWebRequiresRunning);
+
+    [RelayCommand]
+    private Task Retry() => _service.RestartAsync();
+
+    [RelayCommand]
+    private void OpenWebUI()
+    {
+        if (_service.WebAddress is { } address)
+            Sys.OpenWithDefaultApp(address.AbsoluteUri);
+    }
+
+    [RelayCommand]
+    private static void OpenCustomConfigDescLink() => Sys.OpenWithDefaultApp(Strings.CustomConfigFileLink);
+
+    public bool ShowCredentials => _copy is not null && _service.Credentials.HasValue;
+    public string InitialUserName => ShowCredentials ? _service.Credentials!.Value.UserName : string.Empty;
+    public string InitialPassword => ShowCredentials ? _service.Credentials!.Value.Password : string.Empty;
+
+    [ObservableProperty]
+    private string copyMessage = string.Empty;
+
+    public void PageOpened(Func<string, Task> copy)
+    {
+        _copy = copy;
+        Refresh();
+    }
+
+    public void PageClosed()
+    {
+        if (_copy is null)
+            return;
+
+        _copy = null;
+        Dismiss();
+    }
+
+    [RelayCommand]
+    private void Dismiss() => _service.DismissCredentials();
+
+    [RelayCommand]
+    private Task CopyUserName() => CopyAsync(InitialUserName, Strings.ServerUserNameCopied);
+
+    [RelayCommand]
+    private Task CopyPassword() => CopyAsync(InitialPassword, Strings.ServerPasswordCopied);
+
+    private async Task CopyAsync(string value, string success)
+    {
+        if (_copy is not { } copy || value.Length == 0)
+            return;
+
+        try
+        {
+            await copy(value);
+            if (ShowCredentials)
+                CopyMessage = success;
+        }
+        catch
+        {
+            if (ShowCredentials)
+                CopyMessage = Strings.ServerCopyFailed;
+        }
+    }
+
+    private void Refresh()
+    {
+        if (!ShowCredentials)
+            CopyMessage = string.Empty;
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CanRetry));
+        OnPropertyChanged(nameof(CanOpenWebUI));
+        OnPropertyChanged(nameof(WebDescription));
+        OnPropertyChanged(nameof(InitialUserName));
+        OnPropertyChanged(nameof(InitialPassword));
+        OnPropertyChanged(nameof(ShowCredentials));
     }
 }

@@ -31,14 +31,43 @@ internal sealed class EmbeddedServerAccount
         }
     }
 
-    public static EmbeddedServerAccount Initialize(ServerDbContext db, ConfigBase config)
+    private sealed record LegacySettings
+    {
+        public string UserName { get; init; } = "admin";
+        public string? Password { get; init; }
+        public bool ProtectTaggedRecords { get; init; } = true;
+        public bool ProtectTitledRecords { get; init; } = true;
+        public uint MaxHistoryCount { get; init; } = 1000;
+        public uint HistoryRetentionMinutes { get; init; }
+    }
+
+    public static void ClearLegacySettings(ConfigBase config)
+    {
+        // Re-read after migration to preserve any host edits made while the database was opening.
+        var current = config.GetConfig<ServerConfig>();
+        if (current.Legacy is null)
+            return;
+
+        var removed = false;
+        foreach (var key in new[] { "UserName", "Password", "MaxHistoryCount", "HistoryRetentionMinutes",
+            "ProtectTaggedRecords", "ProtectTitledRecords" })
+            removed |= current.Legacy.Remove(key);
+
+        if (!removed)
+            return;
+
+        config.SetConfig(current);
+        if (config.GetConfig<ServerConfig>().Legacy?.ContainsKey("Password") == true)
+            throw new IOException("Failed to remove the old server password.");
+    }
+
+    public static EmbeddedServerAccount Initialize(ServerDbContext db, ServerConfig config)
     {
         (string UserName, string Password)? generated = null;
         var created = ServerAccountInitializer.InitializeIfMissing(db, () =>
         {
-            // ServerConfig supplies admin/admin even when no credentials have ever been saved.
-            var section = config.GetNode(ServerConfig.ConfigKey)?.AsObject();
-            var legacy = section?.Deserialize<ServerConfig>() ?? new ServerConfig();
+            var section = config.Legacy;
+            var legacy = JsonSerializer.SerializeToElement(section).Deserialize<LegacySettings>() ?? new LegacySettings();
             var settings = new AppSettings
             {
                 MaxSavedHistoryCount = legacy.MaxHistoryCount,
@@ -47,8 +76,8 @@ internal sealed class EmbeddedServerAccount
                 ProtectTitledRecords = legacy.ProtectTitledRecords
             };
 
-            var hasName = section?.ContainsKey(nameof(ServerConfig.UserName)) == true;
-            var hasPassword = section?.ContainsKey(nameof(ServerConfig.Password)) == true;
+            var hasName = section?.ContainsKey(nameof(LegacySettings.UserName)) == true;
+            var hasPassword = section?.ContainsKey(nameof(LegacySettings.Password)) == true;
             if (!hasName && !hasPassword)
             {
                 generated = ServerAccountInitializer.GenerateCredentials();
