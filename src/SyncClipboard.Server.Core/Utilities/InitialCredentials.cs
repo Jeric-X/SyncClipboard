@@ -43,6 +43,10 @@ internal sealed class InitialCredentials
 
     private (string UserName, string Password, bool AllowSync) NewInstallation(string? name, string? password)
     {
+        // Match the WebUI's single-line inputs without trimming spaces from credentials.
+        name = name?.Replace("\r", "").Replace("\n", "");
+        password = password?.Replace("\r", "").Replace("\n", "");
+
         // A name that consumes the entire Basic credential budget would prevent the mandatory password change.
         if (name is not null && !DatabaseCredentialChecker.HasRoomForPassword(name))
         {

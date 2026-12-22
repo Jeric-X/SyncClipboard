@@ -172,7 +172,9 @@ public class DatabaseCredentialCheckerTests
     [DataRow("", null)]
     [DataRow(" ", null)]
     [DataRow("bad:name", null)]
-    [DataRow("bad\nname", null)]
+    [DataRow("bad\tname", null)]
+    [DataRow("\r\n", "secret")]
+    [DataRow("user", "\n")]
     [DataRow(null, "")]
     [DataRow(null, " ")]
     public void InvalidExplicitValue_FailsWithoutPrintingCredentials(string? name, string? password)
@@ -192,6 +194,26 @@ public class DatabaseCredentialCheckerTests
         using var output = new StringWriter();
         Assert.ThrowsExactly<InvalidDataException>(() => _host.Open("specified", null, output));
         Assert.AreEqual(0, output.GetStringBuilder().Length);
+    }
+
+    [TestMethod]
+    public async Task NewInstallation_WebLoginAcceptsSingleLineCredentialsAfterRestart()
+    {
+        using var output = new StringWriter();
+        _host.Open("us\rer\n", " pa\nss word \r\n", output);
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
+
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var app = _host.Configure();
+        await app.StartAsync(token);
+        using var browser = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        browser.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+        var credentials = new { userName = "user", password = " pass word " };
+        using var login = await browser.PostAsJsonAsync("/api/session", credentials, token);
+        Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
+        var change = new { currentPassword = credentials.password, newPassword = "replacement" };
+        using var changed = await browser.PutAsJsonAsync("/api/account/password", change, token);
+        Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
     }
 
     [TestMethod]
