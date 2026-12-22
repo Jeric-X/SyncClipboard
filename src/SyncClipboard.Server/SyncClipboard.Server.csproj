@@ -16,4 +16,46 @@
     <ProjectReference Include="..\SyncClipboard.Server.Core\SyncClipboard.Server.Core.csproj" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <WebUIRoot>$(MSBuildProjectDirectory)/../SyncClipboard.WebUI</WebUIRoot>
+    <WebUIDist>$(WebUIRoot)/dist/$(Configuration)</WebUIDist>
+    <WebUIDist Condition="'$(PrebuiltWebUI)' != ''">$(PrebuiltWebUI)</WebUIDist>
+  </PropertyGroup>
+
+  <Target Name="PrepareWebUI" Condition="'$(PrebuiltWebUI)' == ''">
+    <Exec Command="node --version" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="NodeExitCode" />
+    </Exec>
+    <Error Condition="'$(NodeExitCode)' != '0'"
+           Text="Install Node.js and npm to publish the server or build with BuildWebUI=true." />
+    <Exec WorkingDirectory="$(WebUIRoot)" Command="node build.mjs &quot;$(Configuration)&quot;" />
+  </Target>
+
+  <Target Name="BuildWebUIForOutput" BeforeTargets="CopyWebUI" DependsOnTargets="PrepareWebUI"
+          Condition="'$(DesignTimeBuild)' != 'true' and ('$(BuildWebUI)' == 'true' or '$(_IsPublishing)' == 'true')" />
+
+  <!-- Local builds can reuse existing assets from the same configuration. -->
+  <Target Name="CopyWebUI" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <WebUIFile Include="$(WebUIDist)/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WebUIFile)" SkipUnchangedFiles="true"
+          DestinationFiles="@(WebUIFile->'$(TargetDir)wwwroot/%(RecursiveDir)%(Filename)%(Extension)')">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
+
+  <!-- Even publishing without a build requires the WebUI. -->
+  <Target Name="PublishWebUI" AfterTargets="ComputeFilesToPublish" DependsOnTargets="PrepareWebUI">
+    <Error Condition="!Exists('$(WebUIDist)/index.html')" Text="Missing WebUI entry point in $(WebUIDist)." />
+    <ItemGroup>
+      <WebUIFileToPublish Include="$(WebUIDist)/**/*" />
+      <ResolvedFileToPublish Include="@(WebUIFileToPublish)">
+        <RelativePath>wwwroot/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>

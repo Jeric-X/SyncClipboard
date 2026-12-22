@@ -37,6 +37,9 @@ jobs:
       checkout-repo: ${{ github.repository }}
       checkout-ref: ${{ github.ref }}
 
+  webui-test:
+    uses: ./.github/workflows/webui-test.yml
+
   windows-test:
     uses: ./.github/workflows/windows-test.yml
 

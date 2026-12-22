@@ -1,3 +1,8 @@
 **/server-settings.json
 **/server-settings.json.*.tmp
 **/server/
+**/bin/
+**/obj/
+**/node_modules/
+SyncClipboard.WebUI/dist/
+SyncClipboard.WebUI/*.local
