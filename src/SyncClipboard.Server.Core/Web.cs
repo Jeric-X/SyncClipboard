@@ -27,6 +27,7 @@ public class Web
         {
             feature.Controllers.Remove(typeof(CredentialsController).GetTypeInfo());
             feature.Controllers.Remove(typeof(AccountController).GetTypeInfo());
+            feature.Controllers.Remove(typeof(HistorySettingsController).GetTypeInfo());
         }
     }
 
@@ -48,6 +49,7 @@ public class Web
             foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
                 options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
         });
+        builder.Services.AddScoped<UserHistorySettingsService>();
         return Configure(builder, useSwagger: false, standalone: true);
     }
 
