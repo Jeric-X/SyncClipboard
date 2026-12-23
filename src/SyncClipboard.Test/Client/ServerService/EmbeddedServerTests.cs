@@ -263,6 +263,31 @@ public class EmbeddedServerTests
     }
 
     [TestMethod]
+    [DataRow("empty")]
+    [DataRow("invalid")]
+    [DataRow("truncated")]
+    [DataRow("altered")]
+    public async Task DamagedHash_RejectsLoginsUntilOnlineReset(string damage)
+    {
+        var scenario = new PasswordRecoveryScenario(_host, Token);
+        var hash = await scenario.PrepareAsync(damage);
+        _config.SetNode(ServerConfig.ConfigKey, JsonNode.Parse("""{"UserName":"backup","Password":"different"}"""));
+        ConfigureEndpoint();
+        _server.Start();
+        await _transition;
+        _page.PageOpened(_ => Task.CompletedTask);
+        Assert.IsTrue(_page.CanOpenWebUI);
+        Assert.IsFalse(_page.ShowCredentials);
+        var address = new Uri(_page.WebDescription);
+        await scenario.AssertLockedOutAsync(address, hash);
+
+        await _page.ResetCredentialsCommand.ExecuteAsync(null);
+        Assert.IsTrue(_page.ShowCredentials);
+        await scenario.AssertRecoveredAsync(address, _page.InitialUserName, _page.InitialPassword);
+        Assert.IsFalse(_page.ShowCredentials);
+    }
+
+    [TestMethod]
     public async Task Reset_UpgradeLosesSyncUntilWebPasswordChangeAndRetainsFileHistoryAfterRestart()
     {
         _config.SetNode(ServerConfig.ConfigKey, JsonNode.Parse("""{"UserName":"user","Password":"legacy","MaxHistoryCount":17}"""));

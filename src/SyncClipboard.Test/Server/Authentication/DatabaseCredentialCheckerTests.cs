@@ -98,15 +98,29 @@ public class DatabaseCredentialCheckerTests
     }
 
     [TestMethod]
-    public void InvalidStoredHash_BlocksStartupEvenWithInitialCredentials()
+    [DataRow("empty")]
+    [DataRow("invalid")]
+    [DataRow("truncated")]
+    [DataRow("altered")]
+    public async Task DamagedHash_RejectsLoginsUntilExplicitFileReset(string damage)
     {
-        _host.Open("user", "secret");
-        using var db = _host.OpenDatabase();
-        db.Users.Single().PasswordHash = "bad hash";
-        db.SaveChanges();
+        var token = TestContext.CancellationTokenSource.Token;
+        var scenario = new PasswordRecoveryScenario(_host, token);
+        var hash = await scenario.PrepareAsync(damage);
+        using var output = new StringWriter();
+        await using (var app = _host.Configure("backup", "different", output))
+        {
+            await app.StartAsync(token);
+            Assert.AreEqual(0, output.GetStringBuilder().Length);
+            await scenario.AssertLockedOutAsync(new Uri(app.Urls.Single()), hash);
+            await app.StopAsync(token);
+        }
 
-        Assert.ThrowsExactly<InvalidDataException>(() => _host.Open("replacement", "different"));
-        Assert.AreEqual("bad hash", _host.Owner().PasswordHash);
+        File.WriteAllText(Path.Combine(_host.Root, "reset-password"), "");
+        await using var reset = _host.Configure(output: output);
+        await reset.StartAsync(token);
+        var (name, password) = StandaloneAccountResetTests.ReadCredentials(output.ToString());
+        await scenario.AssertRecoveredAsync(new Uri(reset.Urls.Single()), name, password);
     }
 
     [TestMethod]
