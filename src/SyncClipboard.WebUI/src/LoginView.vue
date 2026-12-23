@@ -27,7 +27,9 @@ const password = ref('')
           <p
             v-if="notice"
             class="status"
-            :class="{ success: notice === 'changed' || notice === 'renamed' }"
+            :class="{
+              success: notice === 'changed' || notice === 'renamed' || notice === 'credentialsChanged',
+            }"
             role="status"
           >
             {{ t(notice) }}

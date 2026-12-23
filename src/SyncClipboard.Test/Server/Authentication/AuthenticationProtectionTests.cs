@@ -94,7 +94,10 @@ public class AuthenticationProtectionTests
     private Task<HttpResponseMessage> Login(HttpClient client, string userName = "owner", string password = "original") =>
         client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
 
-    private Task<HttpResponseMessage> Change(HttpClient client, string currentPassword = "original", string newPassword = "new") =>
+    private Task<HttpResponseMessage> Setup(HttpClient client, string newPassword = "new") =>
+        client.PutAsJsonAsync("/api/account/initial-credentials", new { userName = "updated", newPassword }, Token);
+
+    private Task<HttpResponseMessage> Change(HttpClient client, string currentPassword, string newPassword) =>
         client.PutAsJsonAsync("/api/account/password", new { currentPassword, newPassword }, Token);
 
     private static void Blocked(HttpResponseMessage response, int? seconds = 60)
@@ -134,22 +137,22 @@ public class AuthenticationProtectionTests
         await app.StartAsync(Token);
         using var browser = Client(app);
         Expect(HttpStatusCode.NoContent, await Login(browser));
-        Expect(HttpStatusCode.NoContent, await Change(browser, newPassword: password));
+        Expect(HttpStatusCode.NoContent, await Setup(browser, password));
         var before = _hasher.Calls;
         using var sync = Client(app);
-        sync.DefaultRequestHeaders.Authorization = Basic(password);
+        sync.DefaultRequestHeaders.Authorization = Basic(password, "updated");
         Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
         Assert.AreEqual(before + 1, _hasher.Calls);
 
         sync.DefaultRequestHeaders.Authorization = Basic(password, "other");
         Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
-        sync.DefaultRequestHeaders.Authorization = Basic(password.TrimEnd());
+        sync.DefaultRequestHeaders.Authorization = Basic(password.TrimEnd(), "updated");
         Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
         Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
         Assert.AreEqual(before + 3, _hasher.Calls);
 
         _clock.Advance(299);
-        sync.DefaultRequestHeaders.Authorization = Basic(password);
+        sync.DefaultRequestHeaders.Authorization = Basic(password, "updated");
         Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
         Assert.AreEqual(before + 3, _hasher.Calls);
         _clock.Advance(1);
@@ -169,12 +172,12 @@ public class AuthenticationProtectionTests
         using var browser = Client(app);
         var before = _hasher.Calls;
         Expect(HttpStatusCode.NoContent, await Login(browser));
-        Expect(HttpStatusCode.NoContent, await Change(browser));
+        Expect(HttpStatusCode.NoContent, await Setup(browser));
         Assert.AreEqual(before + 2, _hasher.Calls);
         Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
-        sync.DefaultRequestHeaders.Authorization = Basic("new");
+        sync.DefaultRequestHeaders.Authorization = Basic("new", "updated");
         Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
-        Expect(HttpStatusCode.NoContent, await Login(browser, password: "new"));
+        Expect(HttpStatusCode.NoContent, await Login(browser, "updated", "new"));
         Expect(HttpStatusCode.NoContent, await browser.PutAsJsonAsync("/api/account/username", new { userName = "renamed" }, Token));
         Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
 
@@ -212,7 +215,7 @@ public class AuthenticationProtectionTests
 
         sync.DefaultRequestHeaders.Authorization = Basic();
         Blocked(await Login(browser));
-        Blocked(await Change(browser));
+        Blocked(await Setup(browser));
         Blocked(await sync.SendAsync(new HttpRequestMessage(new HttpMethod("PROPFIND"), "/"), Token));
         Blocked(await sync.GetAsync("/api/history/statistics", Token));
         Blocked(await sync.GetAsync("/file/test.txt", Token));
@@ -226,7 +229,7 @@ public class AuthenticationProtectionTests
         using var other = Client(app, Forwarded);
         Expect(HttpStatusCode.NoContent, await Login(other));
         _clock.Advance(47.75);
-        Expect(HttpStatusCode.NoContent, await Change(browser));
+        Expect(HttpStatusCode.NoContent, await Setup(browser));
         Assert.AreEqual(5, _hasher.Calls);
     }
 
@@ -238,10 +241,10 @@ public class AuthenticationProtectionTests
         using var browser = Client(app, Forwarded);
         using var other = Client(app);
         Expect(HttpStatusCode.NoContent, await Login(browser));
-        Expect(HttpStatusCode.NoContent, await Change(browser));
+        Expect(HttpStatusCode.NoContent, await Setup(browser));
         Seed(app, IPAddress.Loopback, 98, OwnerId);
-        Expect(HttpStatusCode.Unauthorized, await Login(other, password: "wrong"));
-        Expect(HttpStatusCode.NoContent, await Login(browser, password: "new"));
+        Expect(HttpStatusCode.Unauthorized, await Login(other, "updated", "wrong"));
+        Expect(HttpStatusCode.NoContent, await Login(browser, "updated", "new"));
         Expect(HttpStatusCode.NoContent, await browser.PutAsJsonAsync("/api/account/username", new { userName = "renamed" }, Token));
         Expect(HttpStatusCode.NoContent, await Login(browser, "renamed", "new"));
         Expect(HttpStatusCode.BadRequest, await Change(browser, "new", "new"));

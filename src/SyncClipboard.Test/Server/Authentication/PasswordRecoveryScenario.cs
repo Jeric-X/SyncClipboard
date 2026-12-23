@@ -88,10 +88,10 @@ internal sealed class PasswordRecoveryScenario(AuthenticationTestHost host, Canc
         Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
         client.DefaultRequestHeaders.Authorization = null;
 
-        var change = new { currentPassword = password, newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/password", change, token);
+        var change = new { userName = "recovered", newPassword = "changed" };
+        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
-        using var again = await client.PostAsJsonAsync("/api/session", new { userName, password = change.newPassword }, token);
+        using var again = await client.PostAsJsonAsync("/api/session", new { change.userName, password = change.newPassword }, token);
         Assert.AreEqual(HttpStatusCode.NoContent, again.StatusCode);
         var settings = await client.GetFromJsonAsync<UserHistorySettings>(Settings, token);
         Assert.IsNotNull(settings);
@@ -100,7 +100,7 @@ internal sealed class PasswordRecoveryScenario(AuthenticationTestHost host, Canc
         Assert.IsFalse(settings.ProtectTaggedRecords);
         Assert.IsTrue(settings.ProtectTitledRecords);
 
-        client.DefaultRequestHeaders.Authorization = Basic(userName, change.newPassword);
+        client.DefaultRequestHeaders.Authorization = Basic(change.userName, change.newPassword);
         Assert.AreEqual("attachment", await client.GetStringAsync(Attachment, token));
         var profile = await client.GetFromJsonAsync<ProfileDto>(Clipboard, token);
         using var db = host.OpenDatabase();

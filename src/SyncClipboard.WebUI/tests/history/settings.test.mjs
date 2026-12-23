@@ -9,6 +9,11 @@ const defaults = {
   protectTitledRecords: true,
 }
 
+async function selectUnit(page, label) {
+  await page.getByRole('combobox', { name: 'Time unit' }).click()
+  await page.getByRole('option', { name: label, exact: true }).click()
+}
+
 async function historyPage(t, respond) {
   const page = await openPage(t, (method, path, data) => {
     if (path === '/api/account') return signedIn
@@ -20,7 +25,7 @@ async function historyPage(t, respond) {
     page,
     count: page.getByLabel('Record limit'),
     duration: page.getByLabel('Keep records for'),
-    unit: page.getByLabel('Time unit'),
+    unit: page.getByRole('combobox', { name: 'Time unit' }),
     tagged: page.getByRole('switch', { name: 'Keep tagged records' }),
     titled: page.getByRole('switch', { name: 'Keep titled records' }),
     save: page.getByRole('button', { name: 'Save settings' }),
@@ -46,7 +51,7 @@ test('Limits, time units and independent protection switches round-trip', async 
   assert.equal(await count.inputValue(), '1000')
   assert.equal(page.url(), origin + 'settings/history')
   assert.equal(await duration.inputValue(), '0')
-  assert.equal(await unit.inputValue(), '1440')
+  assert.equal(await unit.innerText(), 'Days')
   assert(await save.isDisabled())
   await count.fill('0')
   await tagged.click()
@@ -61,11 +66,11 @@ test('Limits, time units and independent protection switches round-trip', async 
   })
   await titled.click()
   await count.fill('123')
-  await unit.selectOption({ label: 'Hours' })
+  await selectUnit(page, 'Hours')
   await undo.click()
   assert.equal(await count.inputValue(), '0')
   assert.equal(await duration.inputValue(), '7')
-  assert.equal(await unit.inputValue(), '1440')
+  assert.equal(await unit.innerText(), 'Days')
   assert.equal(await titled.getAttribute('aria-checked'), 'true')
   assert.equal(await tagged.getAttribute('aria-checked'), 'false')
   await tagged.click()
@@ -76,20 +81,20 @@ test('Limits, time units and independent protection switches round-trip', async 
     ['Hours', 60],
     ['Days', 1440],
   ]) {
-    await unit.selectOption({ label })
+    await selectUnit(page, label)
     await commit(13 * factor)
     await page.reload()
     assert.equal(await duration.inputValue(), '13')
-    assert.equal(await unit.inputValue(), String(factor))
+    assert.equal(await unit.innerText(), label)
   }
   assert.equal(stored.protectTaggedRecords, true)
   assert.equal(stored.protectTitledRecords, false)
-  await unit.selectOption({ label: 'Minutes' })
+  await selectUnit(page, 'Minutes')
   await duration.fill('4294967295')
   await commit(4294967295)
   await page.reload()
   assert.equal(await duration.inputValue(), '4294967295')
-  assert.equal(await unit.inputValue(), '1')
+  assert.equal(await unit.innerText(), 'Minutes')
   await duration.fill('0')
   await commit(0)
 })
@@ -97,7 +102,7 @@ test('Limits, time units and independent protection switches round-trip', async 
 test('Invalid numbers never save and retry preserves edits across server failures', async t => {
   let failed = true
   const writes = []
-  const { page, count, duration, unit, save } = await historyPage(t, (method, data) => {
+  const { page, count, duration, save } = await historyPage(t, (method, data) => {
     if (method === 'GET') return failed ? { status: 500 } : { json: defaults }
     writes.push(data)
     return { status: [400, 500, 204][writes.length - 1] }
@@ -110,7 +115,7 @@ test('Invalid numbers never save and retry preserves edits across server failure
     assert(await save.isDisabled())
   }
   await count.fill('4294967295')
-  await unit.selectOption({ label: 'Hours' })
+  await selectUnit(page, 'Hours')
   for (const text of ['', '-1', '1.2', '1e3', '71582789']) {
     await duration.fill(text)
     assert(await save.isDisabled())
@@ -285,4 +290,30 @@ test('Revocation during save returns to sign-in even with unsaved changes', asyn
   await page.getByLabel('Record limit').fill('7')
   await page.getByRole('button', { name: 'Save settings' }).click()
   await page.getByText(/session has expired/).waitFor()
+})
+
+test('Settings navigation keeps the shared controls while rechecking the session', async t => {
+  const { page, count } = await historyPage(t, () => ({ json: defaults }))
+  await count.click()
+  assert.equal(await count.evaluate(el => getComputedStyle(el).outlineStyle), 'none')
+  await page.keyboard.press('Tab')
+  assert.equal(
+    await page.getByLabel('Keep records for').evaluate(el => getComputedStyle(el).outlineStyle),
+    'solid',
+  )
+  const navigation = await page.getByRole('navigation').elementHandle()
+  const signOut = await page.getByRole('button', { name: 'Sign out' }).elementHandle()
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account', route => pending.resolve(route), { times: 1 })
+  await page.getByRole('link', { name: 'Account and security' }).click()
+  const check = await pending.promise
+  assert(await navigation.isVisible())
+  assert(await signOut.isVisible())
+  assert.equal(await count.count(), 0)
+  await check.fulfill(signedIn)
+  await page.getByLabel('Current password', { exact: true }).waitFor()
+  await page.goBack()
+  await count.waitFor()
+  assert(await navigation.isVisible())
+  assert(await signOut.isVisible())
 })

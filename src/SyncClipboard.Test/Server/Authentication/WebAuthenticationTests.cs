@@ -52,6 +52,13 @@ public class WebAuthenticationTests
         return response.StatusCode;
     }
 
+    private async Task<HttpStatusCode> Setup(HttpClient client, string newPassword = Replacement, string userName = "user")
+    {
+        var change = new { userName, newPassword };
+        using var response = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+        return response.StatusCode;
+    }
+
     private async Task<HttpStatusCode> Rename(HttpClient client, string userName)
     {
         using var response = await client.PutAsJsonAsync("/api/account/username", new { userName }, Token);
@@ -61,7 +68,7 @@ public class WebAuthenticationTests
     private async Task CompleteInitialChange(HttpClient browser)
     {
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
     }
 
@@ -127,12 +134,12 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(client, pendingUpgrade ? Original : Replacement));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, temporary, name));
         await CheckAccount(client, true, name);
-        Assert.AreEqual(HttpStatusCode.BadRequest, await ChangePassword(client, temporary, temporary));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Setup(client, temporary, name));
         client.DefaultRequestHeaders.Authorization = LoginHeader(name, temporary);
         await CheckPendingPermissions(client, canSync: false);
 
         client.DefaultRequestHeaders.Authorization = null;
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(client, temporary, Replacement));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(client, Replacement, name));
         await CheckAccount(client, null);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(client, temporary, name));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Replacement, name));
@@ -285,7 +292,7 @@ public class WebAuthenticationTests
         first.DefaultRequestHeaders.Add(Header, "0");
         using var forbidden = await first.DeleteAsync("/api/session", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, forbidden.StatusCode);
-        Assert.AreEqual(HttpStatusCode.Forbidden, await ChangePassword(first));
+        Assert.AreEqual(HttpStatusCode.Forbidden, await Setup(first));
         await CheckAccount(first, true);
         first.DefaultRequestHeaders.Remove(Header);
         first.DefaultRequestHeaders.Add(Header, "1");
@@ -363,19 +370,22 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.Forbidden, mixed.StatusCode);
         browser.DefaultRequestHeaders.Authorization = null;
 
-        var change = new { currentPassword = "wrong", newPassword = Replacement };
-        using var rejected = await browser.PutAsJsonAsync("/api/account/password", change, Token);
-        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
-        var error = await rejected.Content.ReadFromJsonAsync<JsonElement>(Token);
-        Assert.AreEqual("incorrect_current_password", error.GetProperty("code").GetString());
+        Assert.AreEqual(HttpStatusCode.Forbidden, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Setup(browser, Original));
         await CheckAccount(browser, true);
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser));
         await CheckAccount(browser, null);
         await CheckAccount(other, null);
         using var expired = await basic.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, expired.StatusCode);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
         await CheckAccount(browser, false);
+        Assert.AreEqual(HttpStatusCode.Forbidden, await Setup(browser, "third", "third"));
+        using var rejected = await browser.PutAsJsonAsync("/api/account/password",
+            new { currentPassword = "wrong", newPassword = "next" }, Token);
+        Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var error = await rejected.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.AreEqual("incorrect_current_password", error.GetProperty("code").GetString());
         using var settings = await browser.GetAsync("/settings", Token);
         Assert.AreEqual(HttpStatusCode.OK, settings.StatusCode);
         using var saved = await browser.PostAsync("/shared", null, Token);
@@ -396,7 +406,7 @@ public class WebAuthenticationTests
         using var browser = Browser(app);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
         Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(browser, "new"));
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
         browser.DefaultRequestHeaders.Remove(Header);
         Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(browser, "new"));
@@ -432,7 +442,8 @@ public class WebAuthenticationTests
         await app.StartAsync(Token);
         using var browser = Browser(app);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Original, legacy));
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Setup(browser, userName: legacy + "a"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser, userName: legacy));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, legacy));
 
         var limit = new string('名', 63) + "😀";
@@ -450,7 +461,7 @@ public class WebAuthenticationTests
         using var browser = Browser(app);
         var password = new string('a', 16 * 1024 - 4);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser, Original, password));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser, password));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, password));
         Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, "名字"));
         Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, "名A"));
@@ -611,6 +622,7 @@ public class WebAuthenticationTests
         client.DefaultRequestHeaders.Authorization = Basic;
         await CheckAccount(client, null);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangePassword(client));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await Setup(client));
         Assert.AreEqual(HttpStatusCode.Unauthorized, await Rename(client, "new"));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", "invalid");
@@ -640,13 +652,13 @@ public class WebAuthenticationTests
                 CREATE TRIGGER reject_change BEFORE UPDATE ON Users
                 BEGIN SELECT RAISE(ABORT, 'blocked'); END
                 """);
-            Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangePassword(client));
+            Assert.AreEqual(HttpStatusCode.InternalServerError, await Setup(client));
             await CheckAccount(client, true);
             client.DefaultRequestHeaders.Authorization = Basic;
             using var blocked = await client.GetAsync("/api/time", Token);
             Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
             db.Database.ExecuteSqlRaw("DROP TRIGGER reject_change");
-            Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(client));
+            Assert.AreEqual(HttpStatusCode.NoContent, await Setup(client));
             Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Replacement));
         }
 
@@ -688,6 +700,20 @@ public class WebAuthenticationTests
     {
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [TestMethod]
+    public async Task PendingSetup_UsesSessionCookieAndRegularLoginPersists()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        var cookies = new CookieContainer();
+        using var browser = Browser(app, cookies);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
+        Assert.AreEqual(DateTime.MinValue, cookies.GetAllCookies().Single().Expires);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser, userName: "updated"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, "updated"));
+        Assert.IsGreaterThan(DateTime.Now.AddDays(6), cookies.GetAllCookies().Single().Expires);
     }
 
     [TestMethod]

@@ -29,8 +29,8 @@ public class PasswordChangeTests
         return app;
     }
 
-    private static AuthenticationHeaderValue Basic(string password) =>
-        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"user:{password}")));
+    private static AuthenticationHeaderValue Basic(string password, string userName = "user") =>
+        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:{password}")));
 
     private static HttpClient BasicClient(WebApplication app, string password)
     {
@@ -53,18 +53,18 @@ public class PasswordChangeTests
         Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
     }
 
-    private static HubConnection Hub(WebApplication app, string password) =>
+    private static HubConnection Hub(WebApplication app, string password, string userName = "user") =>
         new HubConnectionBuilder().WithUrl(app.Urls.Single() + SignalRConstants.HubPath,
-            options => options.Headers["Authorization"] = Basic(password).ToString()).Build();
+            options => options.Headers["Authorization"] = Basic(password, userName).ToString()).Build();
 
-    private async Task<HttpStatusCode> ChangeAsync(HttpClient client, string currentPassword, string newPassword)
+    private async Task<HttpStatusCode> SetupAsync(HttpClient client, string userName, string newPassword)
     {
-        using var response = await client.PutAsJsonAsync("/api/account/password", new { currentPassword, newPassword }, Token);
+        using var response = await client.PutAsJsonAsync("/api/account/initial-credentials", new { userName, newPassword }, Token);
         return response.StatusCode;
     }
 
     [TestMethod]
-    public async Task Change_RevokesOldConnectionsAndPersistsNewPassword()
+    public async Task Setup_RevokesOldConnectionsAndPersistsNewCredentials()
     {
         await using var app = await StartAsync();
         var checker = AuthenticationTestHost.Credentials(app);
@@ -80,11 +80,11 @@ public class PasswordChangeTests
 
         using var browser = Browser(app);
         await LoginAsync(browser);
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(browser, Original, Replacement));
+        Assert.AreEqual(HttpStatusCode.NoContent, await SetupAsync(browser, "updated", Replacement));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
         using var denied = await oldClient.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
-        await using var replacement = Hub(app, Replacement);
+        await using var replacement = Hub(app, Replacement, "updated");
         await replacement.StartAsync(Token);
         Assert.AreEqual(HubConnectionState.Connected, replacement.State);
         Assert.IsFalse(checker.PasswordChangeRequired);
@@ -92,7 +92,7 @@ public class PasswordChangeTests
 
         var restarted = _host.Open("user", Original);
         Assert.IsFalse(restarted.PasswordChangeRequired);
-        Assert.IsTrue(restarted.Check("user", Replacement));
+        Assert.IsTrue(restarted.Check("updated", Replacement));
         Assert.IsFalse(restarted.Check("user", Original));
     }
 
@@ -103,13 +103,16 @@ public class PasswordChangeTests
         var checker = AuthenticationTestHost.Credentials(app);
         var saved = _host.Owner().PasswordHash;
         using var client = Browser(app);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, await ChangeAsync(client, Original, Replacement));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await SetupAsync(client, "updated", Replacement));
         await LoginAsync(client);
-        Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, "wrong", Replacement));
-        Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, Original));
-        Assert.AreEqual(HttpStatusCode.BadRequest, await ChangeAsync(client, Original, " "));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await SetupAsync(client, "updated", Original));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await SetupAsync(client, "updated", " "));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await SetupAsync(client, "bad:name", Replacement));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await SetupAsync(client, new string('a', 65), Replacement));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await SetupAsync(client, "updated", new string('p', 16 * 1024)));
         Assert.IsTrue(checker.Check("user", Original));
         Assert.IsTrue(checker.PasswordChangeRequired);
+        Assert.AreEqual("user", _host.Owner().UserName);
         Assert.AreEqual(saved, _host.Owner().PasswordHash);
     }
 
@@ -129,17 +132,18 @@ public class PasswordChangeTests
             CREATE TRIGGER reject_change BEFORE UPDATE ON Users
             BEGIN SELECT RAISE(ABORT, 'blocked'); END
             """);
-        Assert.AreEqual(HttpStatusCode.InternalServerError, await ChangeAsync(client, Original, Replacement));
+        Assert.AreEqual(HttpStatusCode.InternalServerError, await SetupAsync(client, "updated", Replacement));
         db.Database.ExecuteSqlRaw("DROP TRIGGER reject_change");
 
         Assert.IsTrue(_host.Owner().PasswordChangeRequired);
+        Assert.AreEqual("user", _host.Owner().UserName);
         Assert.AreEqual(saved, _host.Owner().PasswordHash);
         Assert.IsTrue(checker.PasswordChangeRequired);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
         using var sync = BasicClient(app, Original);
         using var time = await sync.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.OK, time.StatusCode);
-        Assert.AreEqual(HttpStatusCode.NoContent, await ChangeAsync(client, Original, Replacement));
+        Assert.AreEqual(HttpStatusCode.NoContent, await SetupAsync(client, "updated", Replacement));
     }
 
     [TestMethod]
@@ -150,11 +154,11 @@ public class PasswordChangeTests
         using var client = Browser(app);
         await LoginAsync(client);
         string[] passwords = [Replacement, "other:password"];
-        var results = await Task.WhenAll(passwords.Select(password => ChangeAsync(client, Original, password)));
+        var results = await Task.WhenAll(passwords.Select(password => SetupAsync(client, "updated", password)));
         CollectionAssert.AreEquivalent(new[] { HttpStatusCode.NoContent, HttpStatusCode.Unauthorized }, results);
         var restarted = _host.Open();
         var winner = passwords[Array.IndexOf(results, HttpStatusCode.NoContent)];
-        Assert.IsTrue(checker.Check("user", winner));
-        Assert.IsTrue(restarted.Check("user", winner));
+        Assert.IsTrue(checker.Check("updated", winner));
+        Assert.IsTrue(restarted.Check("updated", winner));
     }
 }
