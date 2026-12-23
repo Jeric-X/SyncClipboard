@@ -109,7 +109,6 @@ public class StandaloneAccountResetTests
 
     [TestMethod]
     [DataRow("owner")]
-    [DataRow("hash")]
     [DataRow("settings")]
     public void DamagedAccount_CannotBeReplacedByReset(string missing)
     {
@@ -117,8 +116,6 @@ public class StandaloneAccountResetTests
         using var db = _host.OpenDatabase();
         if (missing == "owner")
             db.Users.ExecuteDelete();
-        else if (missing == "hash")
-            db.Users.ExecuteUpdate(update => update.SetProperty(user => user.PasswordHash, "invalid"));
         else
             db.UserHistorySettings.ExecuteDelete();
 

@@ -1,11 +1,9 @@
-using Microsoft.AspNetCore.Cryptography.KeyDerivation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
-using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text;
@@ -42,10 +40,9 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         public CancellationTokenSource Revoked { get; } = new();
     }
 
-    private const int Iterations = 100_000;
     private static readonly PasswordHasher<string> Hasher = new(Options.Create(new PasswordHasherOptions
     {
-        IterationCount = Iterations
+        IterationCount = 100_000
     }));
     private readonly string _userId;
     private readonly AuthenticationFailureLimiter _limiter;
@@ -56,7 +53,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
         IPasswordHasher<string>? passwordHasher = null)
     {
-        if (!ValidName(owner.UserName) || !ValidHash(owner.PasswordHash))
+        if (!ValidName(owner.UserName))
             throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
         _userId = owner.UserId;
@@ -75,8 +72,22 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return name == version.UserName && VerifyPassword(version, password) && version == _current;
     }
 
-    private bool VerifyPassword(CredentialVersion version, string password) =>
-        _passwordHasher.VerifyHashedPassword(version.UserName, version.PasswordHash, password) != PasswordVerificationResult.Failed;
+    private bool VerifyPassword(CredentialVersion version, string password)
+    {
+        if (string.IsNullOrEmpty(version.PasswordHash))
+            return false;
+
+        try
+        {
+            var result = _passwordHasher.VerifyHashedPassword(version.UserName, version.PasswordHash, password);
+            return result != PasswordVerificationResult.Failed;
+        }
+        catch (FormatException)
+        {
+            // Identity throws for malformed Base64 instead of returning Failed.
+            return false;
+        }
+    }
 
     internal (string? VersionId, TimeSpan RetryAfter) Authenticate(IPAddress? source, string name, string password)
     {
@@ -274,15 +285,4 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
     private static bool ValidName([NotNullWhen(true)] string? name) =>
         !string.IsNullOrWhiteSpace(name) && !name.Contains(':');
-
-    private static bool ValidHash(string? hash)
-    {
-        // Identity V3 stores a 13-byte header followed by a 16-byte salt and 32-byte subkey.
-        Span<byte> bytes = stackalloc byte[13 + 16 + 32];
-        return Convert.TryFromBase64String(hash ?? "", bytes, out var length) && length == bytes.Length
-            && bytes[0] == 1
-            && BinaryPrimitives.ReadUInt32BigEndian(bytes[1..]) == (uint)KeyDerivationPrf.HMACSHA512
-            && BinaryPrimitives.ReadUInt32BigEndian(bytes[5..]) == Iterations
-            && BinaryPrimitives.ReadUInt32BigEndian(bytes[9..]) == 16;
-    }
 }
