@@ -177,7 +177,8 @@ export function useSession() {
       const response = await request(signal, 'session', 'POST', { userName, password })
       if (signal.aborted) return
       if (response.status !== 204) {
-        notice.value = response.status === 401 ? 'invalidLogin' : 'unavailable'
+        if (response.status === 429) notice.value = 'tooManyAttempts'
+        else notice.value = response.status === 401 ? 'invalidLogin' : 'unavailable'
         return
       }
       const current = await readAccount(signal)
@@ -273,6 +274,8 @@ export function useSession() {
       } else if (response.status === 400) {
         notice.value =
           response.data?.code === 'incorrect_current_password' ? 'wrongPassword' : 'invalidPassword'
+      } else if (response.status === 429) {
+        notice.value = 'tooManyAttempts'
       } else {
         notice.value = 'saveFailed'
       }

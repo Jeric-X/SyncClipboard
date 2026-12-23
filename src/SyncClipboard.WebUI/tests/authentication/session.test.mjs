@@ -12,6 +12,20 @@ const historySettings = {
   },
 }
 
+const rateLimited = { status: 429, headers: { 'Retry-After': '60' } }
+
+async function checkRateLimit(page, endpoint, submit) {
+  const url = page.url()
+  await page.route(endpoint, route => route.fulfill(rateLimited), { times: 1 })
+  await submit.click()
+  const notice = page.getByText('Too many attempts. Please try again later.', { exact: true })
+  await notice.waitFor()
+  await page.clock.fastForward(61_000)
+  assert.equal(page.url(), url)
+  assert(await notice.isVisible())
+  assert(await submit.isEnabled())
+}
+
 test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
   let active = false
   const page = await openPage(t, (method, path, data) => {
@@ -26,6 +40,7 @@ test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
     return active ? success : unauthorized
   })
 
+  await page.clock.install()
   await page.goto(origin)
   await page.getByRole('link', { name: 'Settings' }).click()
   const signIn = page.getByRole('button', { name: 'Sign in' })
@@ -37,6 +52,7 @@ test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
   await signIn.click()
   await page.getByText('Incorrect username or password.').waitFor()
   await password.fill('correct')
+  await checkRateLimit(page, '**/api/session', signIn)
   await signIn.click()
   await page.getByRole('heading', { name: 'History' }).waitFor()
   await page.reload()
@@ -96,6 +112,7 @@ test('First sign-in requires a different password and a new sign-in before setti
     await page.getByRole('button', { name: 'Sign in' }).click()
   }
 
+  await page.clock.install()
   await page.goto(origin + 'change-password')
   await signIn('initial')
   await page.getByRole('heading', { name: 'Change your initial password' }).waitFor()
@@ -106,6 +123,7 @@ test('First sign-in requires a different password and a new sign-in before setti
   for (const value of ['initial', 'replacement']) {
     await page.getByLabel('New password', { exact: true }).fill(value)
     await page.getByLabel('Confirm new password', { exact: true }).fill(value)
+    if (value === 'replacement') await checkRateLimit(page, '**/api/account/password', save)
     await save.click()
     if (value === 'initial') await page.getByText(/Enter a different/).waitFor()
   }
@@ -206,6 +224,29 @@ test('Leaving sign-in cancels login and stays on the home page', { timeout: 1500
   assert.equal(await page.getByRole('status').count(), 0)
 })
 
+test('A late 429 from a previous login cannot update the new form', async t => {
+  const page = await openPage(t, () => unauthorized)
+  await page.goto(origin + 'login')
+  await page.evaluate(() => {
+    const fetch = window.fetch
+    window.fetch = (url, options) => {
+      if (options.method !== 'POST') return fetch(url, options)
+      return new Promise(resolve => {
+        window.finishLogin = () => resolve(new Response(null, { status: 429 }))
+      })
+    }
+  })
+  await page.getByLabel('Username').fill('owner')
+  await page.getByLabel('Password', { exact: true }).fill('correct')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Signing in…' }).waitFor()
+  await page.getByRole('link', { name: 'SyncClipboard' }).click()
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Sign in' }).waitFor()
+  await page.evaluate(() => window.finishLogin())
+  assert.equal(await page.getByRole('status').count(), 0)
+})
+
 test('Restoring a cached page replaces the old session check', { timeout: 15000 }, async t => {
   const page = await openPage(t, () => signedIn)
   const pending = Promise.withResolvers()
@@ -236,6 +277,7 @@ test('A wrong password and a failed save allow retry, a successful change requir
     return success
   })
 
+  await page.clock.install()
   await page.goto(origin + 'settings/account')
   const current = page.getByLabel('Current password', { exact: true })
   await current.fill('wrong')
@@ -254,6 +296,7 @@ test('A wrong password and a failed save allow retry, a successful change requir
   await save.click()
   await page.getByText(/Could not save/).waitFor()
   failSave = false
+  await checkRateLimit(page, '**/api/account/password', save)
   await save.click()
   await page.getByText(/Password changed/).waitFor()
   assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '')
