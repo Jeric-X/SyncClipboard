@@ -35,7 +35,7 @@ public sealed partial class ServerConfigPage : Page
     private void WindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) =>
         UpdateVisibility(args.Visible);
 
-    private async void EditPort(object sender, RoutedEventArgs e)
+    private async void EditPort(object _0, RoutedEventArgs _1)
     {
         var input = new NumberBox
         {
