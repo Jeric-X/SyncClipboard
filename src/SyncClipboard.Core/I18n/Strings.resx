@@ -1868,8 +1868,26 @@ Choose whether to use the default location or select another folder.</value>
   <data name="OpenWebUI" xml:space="preserve">
     <value>Open WebUI</value>
   </data>
+  <data name="ServerAccountRecovery" xml:space="preserve">
+    <value>Account recovery</value>
+  </data>
+  <data name="ServerResetCredentials" xml:space="preserve">
+    <value>Reset administrator username and password</value>
+  </data>
+  <data name="ServerResetConfirm" xml:space="preserve">
+    <value>Are you sure you want to reset?</value>
+  </data>
+  <data name="ServerResetChanged" xml:space="preserve">
+    <value>The server or account changed. Reset canceled. Please try again.</value>
+  </data>
+  <data name="ServerResetFailed" xml:space="preserve">
+    <value>Reset failed. Please try again.</value>
+  </data>
+  <data name="ServerResetDisplayFailed" xml:space="preserve">
+    <value>The administrator username and password were updated but could not be displayed. Reset them again.</value>
+  </data>
   <data name="ServerInitialCredentials" xml:space="preserve">
-    <value>These credentials are shown once. Sign in to WebUI and change the password before syncing.</value>
+    <value>Your login credentials are shown only once. Sign in to WebUI and change your password before syncing.</value>
   </data>
   <data name="ServerCopyUserName" xml:space="preserve">
     <value>Copy username</value>

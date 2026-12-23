@@ -76,6 +76,11 @@
                         <Button Content="{x:Static i18n:Strings.OpenWebUI}" Command="{Binding OpenWebUICommand, Mode=OneWay}" IsEnabled="{Binding CanOpenWebUI, Mode=OneWay}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.ServerAccountRecovery}" Description="{Binding ResetMessage, Mode=OneWay}">
+                    <ui:FASettingsExpanderItem.Footer>
+                        <Button Content="{x:Static i18n:Strings.ServerResetCredentials}" Command="{Binding ResetCredentialsCommand, Mode=OneWay}" />
+                    </ui:FASettingsExpanderItem.Footer>
+                </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Port}" Description="{Binding PortError, Mode=OneWay}" IsVisible="{Binding ShowHttpsConfig, Mode=OneWay}">
                     <ui:FASettingsExpanderItem.Footer>
                         <TextBox Width="96"

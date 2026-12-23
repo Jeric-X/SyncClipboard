@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.CredentialChecker;
 
 namespace SyncClipboard.Server.Core.Utilities;
 
@@ -34,16 +34,20 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
 
     internal void Reset(ServerDbContext db, StandaloneAccountReset reset)
     {
-        var credentials = ResetOwner(db);
-        reset.Complete(credentials, output ?? Console.Out);
+        var (name, password, _) = ResetOwner(db);
+        reset.Complete((name, password), output ?? Console.Out);
     }
 
-    internal static (string UserName, string Password) ResetOwner(ServerDbContext db)
+    internal static (string UserName, string Password, string Hash) ResetOwner(ServerDbContext db,
+        (string UserName, string Hash)? expected = null)
     {
         using var transaction = db.Database.BeginTransaction();
         var owner = db.Users.AsNoTracking().SingleOrDefault(user => user.UserId == OwnerId);
         if (owner is null || !db.UserHistorySettings.Any(row => row.UserId == OwnerId))
             throw new InvalidDataException("Missing server owner or history settings. Restore server.db before resetting.");
+
+        if (expected is { } previous && previous != (owner.UserName, owner.PasswordHash))
+            throw new InvalidOperationException("The server owner credentials have changed.");
 
         var checker = new DatabaseCredentialChecker(owner);
         for (var attempt = 0; attempt < 3; attempt++)
@@ -64,7 +68,7 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
                 throw new InvalidOperationException("Could not reset the server owner.");
 
             transaction.Commit();
-            return (name, password);
+            return (name, password, hash);
         }
 
         throw new InvalidOperationException("Could not generate unique server credentials.");
