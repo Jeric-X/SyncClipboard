@@ -285,8 +285,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     {
         lock (_gate)
         {
-            var now = _clock.GetUtcNow();
-            if (_current != version || !version.WebSessions.Exists(s => s.Id == webSessionId && s.ExpiresUtc > now))
+            if (_current != version || !version.WebSessions.Exists(s => s.Id == webSessionId))
                 return CredentialChangeResult.Unauthorized;
 
             // Commit only the requested fields before switching credentials and revoking old connections.
