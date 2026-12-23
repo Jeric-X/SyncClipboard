@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,7 @@ using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
@@ -21,13 +23,31 @@ public class Web
         Func<string, string?> getEnvironment, TextWriter? output = null, string? webRoot = null)
     {
         builder.Services.AddSingleton(new ServerAccountInitializer(getEnvironment, output));
-        builder.Services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
-            foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
-                options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
-        });
         return Configure(builder, useSwagger: false, webRoot);
+    }
+
+    private static void UseProxyHeaders(WebApplication app)
+    {
+        var externalUrl = new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix
+        };
+        var source = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor };
+        foreach (var proxy in app.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
+        {
+            var address = IPAddress.Parse(proxy.Value!);
+            externalUrl.KnownProxies.Add(address);
+            source.KnownProxies.Add(address);
+        }
+
+        // Unix sockets rely on filesystem permissions. For IP connections the middleware checks the proxy address.
+        app.UseWhen(context => context.Connection.RemoteIpAddress is not null ||
+            context.Features.Get<IConnectionSocketFeature>()?.Socket.AddressFamily == AddressFamily.Unix, branch =>
+        {
+            // An invalid forwarded address must not prevent applying the external scheme and path base.
+            branch.UseForwardedHeaders(externalUrl);
+            branch.UseForwardedHeaders(source);
+        });
     }
 
     private static void AddManagementServices(IServiceCollection services)
@@ -52,6 +72,8 @@ public class Web
 
         services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = int.MaxValue);
 
+        // Prevent automatic hosting middleware from consuming headers before our trusted proxy checks.
+        services.Configure<ForwardedHeadersOptions>(options => options.ForwardedHeaders = ForwardedHeaders.None);
         WebAuthentication.Configure(services);
 
         services.AddControllers()
@@ -88,6 +110,7 @@ public class Web
 
         try
         {
+            UseProxyHeaders(app);
             MigrationHelper.EnsureServerMigrations(app.Services, app.Lifetime, standalone);
             if (initializeEmbedded is not null)
             {
@@ -107,9 +130,6 @@ public class Web
             app.UseSwagger();
             app.UseSwaggerUI();
         }
-
-        if (standalone)
-            app.UseForwardedHeaders();
 
         if (!WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
