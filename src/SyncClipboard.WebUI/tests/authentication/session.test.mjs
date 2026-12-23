@@ -42,7 +42,6 @@ test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
 
   await page.clock.install()
   await page.goto(origin)
-  await page.getByRole('link', { name: 'Settings' }).click()
   const signIn = page.getByRole('button', { name: 'Sign in' })
   await signIn.waitFor()
   assert.equal(await page.getByText(/session has expired/).count(), 0)
@@ -58,9 +57,9 @@ test('Anonymous settings entry, sign-in, reload and sign-out', async t => {
   await page.reload()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await signIn.waitFor()
-  await page.goBack()
-  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.goto(origin)
   await signIn.waitFor()
+  assert.equal(page.url(), origin + 'login')
 })
 
 test('Sign-in verifies the session before leaving the login form', { timeout: 15000 }, async t => {
@@ -88,47 +87,59 @@ test('Sign-in verifies the session before leaving the login form', { timeout: 15
   assert.equal(page.url(), origin + 'settings/history')
 })
 
-test('First sign-in requires a different password and a new sign-in before settings', async t => {
+test('First sign-in replaces both credentials without resending the initial password', async t => {
   let active = false
-  let password = 'initial'
+  let changed = false
+  const writes = []
   const page = await openPage(t, (method, path, data) => {
     if (path === '/api/session' && method === 'POST') {
-      active = data.userName === 'owner' && data.password === password
+      active = changed
+        ? data.userName === 'updated' && data.password === 'replacement'
+        : data.userName === 'owner' && data.password === 'initial'
       return active ? success : unauthorized
     }
     if (!active) return unauthorized
     if (path === '/api/account/history-settings') return historySettings
-    if (path === '/api/account') return password === 'initial' ? firstLogin : signedIn
-    if (path !== '/api/account/password' || method !== 'PUT') return { status: 404 }
-    if (data.currentPassword !== password) return { status: 400 }
-    password = data.newPassword
+    if (path === '/api/account')
+      return changed ? { json: { userName: 'updated', passwordChangeRequired: false } } : firstLogin
+    if (path !== '/api/account/initial-credentials' || method !== 'PUT') return { status: 404 }
+    writes.push(data)
+    if (data.newPassword === 'initial') return { status: 400 }
+    changed = true
     active = false
     return success
   })
 
-  async function signIn(value) {
-    await page.getByLabel('Username').fill('owner')
+  async function signIn(name, value) {
+    await page.getByLabel('Username', { exact: true }).fill(name)
     await page.getByLabel('Password', { exact: true }).fill(value)
     await page.getByRole('button', { name: 'Sign in' }).click()
   }
 
   await page.clock.install()
-  await page.goto(origin + 'change-password')
-  await signIn('initial')
-  await page.getByRole('heading', { name: 'Change your initial password' }).waitFor()
+  await page.goto(origin)
+  await signIn('owner', 'initial')
+  await page.getByRole('heading', { name: 'Set up your account' }).waitFor()
   assert.equal(page.url(), origin + 'change-password')
-  await page.getByText(/To access settings/).waitFor()
-  await page.getByLabel('Current password', { exact: true }).fill('initial')
-  const save = page.getByRole('button', { name: 'Save new password' })
-  for (const value of ['initial', 'replacement']) {
-    await page.getByLabel('New password', { exact: true }).fill(value)
-    await page.getByLabel('Confirm new password', { exact: true }).fill(value)
-    if (value === 'replacement') await checkRateLimit(page, '**/api/account/password', save)
-    await save.click()
-    if (value === 'initial') await page.getByText(/Enter a different/).waitFor()
-  }
-  await page.getByText(/Sign in again with your new password/).waitFor()
-  await signIn('replacement')
+  assert.equal(await page.getByLabel('Current password', { exact: true }).count(), 0)
+  const name = page.getByLabel('Username', { exact: true })
+  const save = page.getByRole('button', { name: 'Save username and password' })
+  assert.equal(await name.inputValue(), 'owner')
+  await page.getByLabel('New password', { exact: true }).fill('initial')
+  await page.getByLabel('Confirm new password', { exact: true }).fill('initial')
+  await save.click()
+  await page.getByText(/Choose a different password/).waitFor()
+  await name.fill('updated')
+  await page.getByLabel('New password', { exact: true }).fill('replacement')
+  await page.getByLabel('Confirm new password', { exact: true }).fill('replacement')
+  await checkRateLimit(page, '**/api/account/initial-credentials', save)
+  await save.click()
+  await page.getByText(/Account updated/).waitFor()
+  assert.deepEqual(writes, [
+    { userName: 'owner', newPassword: 'initial' },
+    { userName: 'updated', newPassword: 'replacement' },
+  ])
+  await signIn('updated', 'replacement')
   const settings = page.getByRole('heading', { name: 'History' })
   await settings.waitFor()
   await page.goto(origin + 'change-password')
@@ -151,11 +162,11 @@ test('Pending accounts stay on password change across navigation and can sign ou
   await settings.waitFor()
   session = firstLogin
   await restoreCachedPage(page)
-  const heading = page.getByRole('heading', { name: 'Change your initial password' })
+  const heading = page.getByRole('heading', { name: 'Set up your account' })
   await heading.waitFor()
   await page.reload()
   await heading.waitFor()
-  for (const path of ['login', 'settings', 'settings/account', 'settings/history']) {
+  for (const path of ['', 'login', 'settings', 'settings/account', 'settings/history']) {
     await page.goto(origin + path)
     await heading.waitFor()
     assert.equal(page.url(), origin + 'change-password')
@@ -203,26 +214,29 @@ test('Session timeout allows retry without AbortSignal.any', { timeout: 15000 },
   await page.getByRole('button', { name: 'Sign in' }).waitFor()
 })
 
-test('Leaving sign-in cancels login and stays on the home page', { timeout: 15000 }, async t => {
-  const page = await openPage(t, () => unauthorized)
-  await page.goto(origin + 'login')
-  await page.getByLabel('Username').fill('owner')
-  await page.getByLabel('Password', { exact: true }).fill('correct')
-  const pending = Promise.withResolvers()
-  await page.route('**/api/session', route => pending.resolve(route), { times: 1 })
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  const login = await pending.promise
-  const cancelled = page.waitForEvent('requestfailed', request => request === login.request())
-  await page.getByRole('link', { name: 'SyncClipboard' }).click()
-  await login.fulfill(success)
-  await cancelled
-  assert.equal(page.url(), origin)
-  await page.getByRole('link', { name: 'Settings' }).click()
-  const signIn = page.getByRole('button', { name: 'Sign in' })
-  await signIn.waitFor()
-  assert(await signIn.isEnabled())
-  assert.equal(await page.getByRole('status').count(), 0)
-})
+test(
+  'Anonymous home navigation cancels a pending login and returns to sign-in',
+  { timeout: 15000 },
+  async t => {
+    const page = await openPage(t, () => unauthorized)
+    await page.goto(origin + 'login')
+    await page.getByLabel('Username').fill('owner')
+    await page.getByLabel('Password', { exact: true }).fill('correct')
+    const pending = Promise.withResolvers()
+    await page.route('**/api/session', route => pending.resolve(route), { times: 1 })
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    const login = await pending.promise
+    const cancelled = page.waitForEvent('requestfailed', request => request === login.request())
+    await page.getByRole('link', { name: 'SyncClipboard' }).click()
+    await login.fulfill(success)
+    await cancelled
+    await page.waitForURL(origin + 'login')
+    const signIn = page.getByRole('button', { name: 'Sign in' })
+    await signIn.waitFor()
+    assert(await signIn.isEnabled())
+    assert.equal(await page.getByRole('status').count(), 0)
+  },
+)
 
 test('A late 429 from a previous login cannot update the new form', async t => {
   const page = await openPage(t, () => unauthorized)
@@ -241,7 +255,6 @@ test('A late 429 from a previous login cannot update the new form', async t => {
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.getByRole('button', { name: 'Signing in…' }).waitFor()
   await page.getByRole('link', { name: 'SyncClipboard' }).click()
-  await page.getByRole('link', { name: 'Settings' }).click()
   await page.getByRole('button', { name: 'Sign in' }).waitFor()
   await page.evaluate(() => window.finishLogin())
   assert.equal(await page.getByRole('status').count(), 0)
@@ -456,3 +469,90 @@ test(
     assert.equal(page.url(), origin + 'settings/account')
   },
 )
+
+test('Signed-in home and the brand link open history settings', async t => {
+  const page = await openPage(t, (_, path) => (path === '/api/account' ? signedIn : historySettings))
+  await page.goto(origin)
+  const history = page.getByRole('heading', { name: 'History' })
+  await history.waitFor()
+  assert.equal(page.url(), origin + 'settings/history')
+  await page.getByRole('link', { name: 'Account and security' }).click()
+  await page.getByLabel('Current password', { exact: true }).waitFor()
+  await page.getByRole('link', { name: 'SyncClipboard' }).click()
+  await history.waitFor()
+  assert.equal(page.url(), origin + 'settings/history')
+})
+
+test('Custom appearance and language menus', async t => {
+  const page = await openPage(t, (_, path) => (path === '/api/account' ? signedIn : historySettings))
+  await page.goto(origin)
+  const picker = name => page.getByRole('combobox', { name, exact: true })
+  await picker('Appearance, System').click()
+  const menu = page.getByRole('listbox')
+  await menu.waitFor()
+  assert.notEqual(await menu.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)')
+  await page.getByRole('option', { name: 'Dark' }).click()
+  await picker('Appearance, Dark').waitFor()
+  await picker('Language, System').click()
+  await page.getByRole('option', { name: '简体中文' }).click()
+  await page.reload()
+  await page.getByRole('heading', { name: '历史记录' }).waitFor()
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  await picker('语言，简体中文').waitFor()
+  await picker('外观，深色').press('Enter')
+  await page.getByRole('option', { name: '深色' }).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getByRole('listbox').count(), 0)
+})
+
+test('Tab visits credential inputs, submit and password controls without trapping focus', async t => {
+  let account = unauthorized
+  const page = await openPage(t, () => account)
+  const cases = [
+    [unauthorized, 'login', ['Username', 'Password'], 'Sign in'],
+    [
+      firstLogin,
+      'change-password',
+      ['Username', 'New password', 'Confirm new password'],
+      'Save username and password',
+    ],
+    [
+      signedIn,
+      'settings/account',
+      ['Current password', 'New password', 'Confirm new password'],
+      'Save new password',
+    ],
+  ]
+
+  for (const [session, path, labels, submit] of cases) {
+    account = session
+    await page.goto(origin + path)
+    const fields = labels.map(label => page.getByLabel(label, { exact: true }))
+    const toggleLabels = labels.filter(label => label !== 'Username')
+    const toggles = toggleLabels.map(label =>
+      page.getByRole('button', { name: 'Show ' + label, exact: true }),
+    )
+    const controls = [...fields, page.getByRole('button', { name: submit, exact: true }), ...toggles]
+    await fields[0].focus()
+    for (const next of controls.slice(1)) {
+      await page.keyboard.press('Tab')
+      assert(await next.evaluate(el => el === document.activeElement), String(next))
+    }
+    for (const previous of controls.slice(0, -1).reverse()) {
+      await page.keyboard.press('Shift+Tab')
+      assert(await previous.evaluate(el => el === document.activeElement), String(previous))
+    }
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await page.locator('form :focus').count(), 0)
+    await toggles.at(-1).focus()
+    await page.keyboard.press('Tab')
+    assert.equal(await page.locator('form :focus').count(), 0)
+    for (const label of toggleLabels) {
+      const field = page.getByLabel(label, { exact: true })
+      await page.getByRole('button', { name: 'Show ' + label, exact: true }).press('Space')
+      assert.equal(await field.getAttribute('type'), 'text')
+      await page.getByRole('button', { name: 'Hide ' + label, exact: true }).click()
+      assert.equal(await field.getAttribute('type'), 'password')
+    }
+  }
+})

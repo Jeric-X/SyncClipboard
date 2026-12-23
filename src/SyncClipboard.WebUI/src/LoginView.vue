@@ -21,13 +21,20 @@ const password = ref('')
         {{ server }}
       </p>
       <form method="post" @submit.prevent="login(userName, password)">
-        <fieldset :disabled="busy">
+        <fieldset class="credentials" :disabled="busy">
           <CredentialField v-model="userName" :label="t('userName')" autocomplete="username" />
-          <CredentialField v-model="password" :label="t('password')" autocomplete="current-password" />
+          <CredentialField
+            v-model="password"
+            :row="2"
+            :label="t('password')"
+            autocomplete="current-password"
+          />
           <p
             v-if="notice"
             class="status"
-            :class="{ success: notice === 'changed' || notice === 'renamed' }"
+            :class="{
+              success: notice === 'changed' || notice === 'renamed' || notice === 'credentialsChanged',
+            }"
             role="status"
           >
             {{ t(notice) }}
@@ -36,6 +43,7 @@ const password = ref('')
             {{ t(busy ? 'signingIn' : 'login') }}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
           </button>
+          <div id="password-toggles"></div>
         </fieldset>
       </form>
     </section>

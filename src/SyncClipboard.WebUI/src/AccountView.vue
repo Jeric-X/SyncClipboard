@@ -7,17 +7,28 @@ import { useSession } from './session'
 
 const { t } = useI18n()
 const { account, busy, notice, changePassword } = useSession()
+const userName = ref(account.value?.userName ?? '')
 const current = ref('')
 const replacement = ref('')
 const confirmation = ref('')
 
 function save() {
-  if (!replacement.value.trim() || replacement.value === current.value) {
+  if (!account.value) return
+  const initial = account.value.passwordChangeRequired
+  const renaming = initial && userName.value !== account.value.userName
+  if (renaming && (!userName.value.trim() || /[:\p{Cc}]/u.test(userName.value))) {
+    notice.value = 'invalidUserName'
+  } else if (renaming && Array.from(userName.value).length > 64) {
+    notice.value = 'nameLimit'
+  } else if (!replacement.value.trim() || replacement.value === current.value) {
     notice.value = 'different'
   } else if (replacement.value !== confirmation.value) {
     notice.value = 'mismatch'
   } else {
-    void changePassword(current.value, replacement.value)
+    const newPassword = replacement.value
+    void changePassword(
+      initial ? { userName: userName.value, newPassword } : { currentPassword: current.value, newPassword },
+    )
   }
 }
 </script>
@@ -41,15 +52,29 @@ function save() {
       </div>
     </template>
     <form method="post" @submit.prevent="save">
-      <fieldset :disabled="busy">
-        <legend>{{ t('change') }}</legend>
-        <input type="hidden" autocomplete="username" :value="account.userName" />
-        <CredentialField v-model="current" :label="t('current')" autocomplete="current-password" />
-        <CredentialField v-model="replacement" :label="t('newPassword')" autocomplete="new-password" />
-        <CredentialField v-model="confirmation" :label="t('confirm')" autocomplete="new-password" />
-        <p>{{ t('updateClients') }}</p>
-        <p v-if="notice" class="status" role="alert">{{ t(notice) }}</p>
-        <button class="action">{{ t('save') }}</button>
+      <fieldset class="credentials" :disabled="busy">
+        <CredentialField
+          v-if="account.passwordChangeRequired"
+          v-model="userName"
+          :label="t('userName')"
+          autocomplete="username"
+        />
+        <template v-else>
+          <legend>{{ t('change') }}</legend>
+          <input type="hidden" autocomplete="username" :value="account.userName" />
+          <CredentialField v-model="current" :row="1" :label="t('current')" autocomplete="current-password" />
+        </template>
+        <CredentialField
+          v-model="replacement"
+          :row="2"
+          :label="t('newPassword')"
+          autocomplete="new-password"
+        />
+        <CredentialField v-model="confirmation" :row="3" :label="t('confirm')" autocomplete="new-password" />
+        <p v-if="!account.passwordChangeRequired">{{ t('updateClients') }}</p>
+        <p v-if="notice" class="status" role="alert">{{ t(notice, { limit: 64 }) }}</p>
+        <button class="action">{{ t(account.passwordChangeRequired ? 'saveCredentials' : 'save') }}</button>
+        <div id="password-toggles"></div>
       </fieldset>
     </form>
   </section>

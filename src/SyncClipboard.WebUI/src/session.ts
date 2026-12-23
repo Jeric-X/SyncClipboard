@@ -33,7 +33,7 @@ const activeAction = ref<SessionAction>()
 const busy = computed(() => activeAction.value !== undefined)
 const savingHistory = computed(() => activeAction.value === 'saveHistory')
 let verifiedLogin: Account | undefined
-type LoginNotice = 'changed' | 'renamed' | 'expired'
+type LoginNotice = 'changed' | 'renamed' | 'credentialsChanged' | 'expired'
 let pendingLoginNotice: LoginNotice | undefined
 const notice = ref<Message>()
 const checking = ref(false)
@@ -263,17 +263,24 @@ export function useSession() {
     )
   }
 
-  function changePassword(currentPassword: string, newPassword: string) {
+  function changePassword(
+    change: { userName: string; newPassword: string } | { currentPassword: string; newPassword: string },
+  ) {
     return submit('changePassword', async signal => {
-      const response = await request(signal, 'account/password', 'PUT', { currentPassword, newPassword })
+      const initial = 'userName' in change
+      const path = initial ? 'account/initial-credentials' : 'account/password'
+      const response = await request(signal, path, 'PUT', change)
       if (signal.aborted) return
       if (response.status === 204) {
-        await endSession('changed')
+        await endSession(initial ? 'credentialsChanged' : 'changed')
       } else if (response.status === 401) {
         await endSession('expired')
       } else if (response.status === 400) {
-        notice.value =
-          response.data?.code === 'incorrect_current_password' ? 'wrongPassword' : 'invalidPassword'
+        notice.value = initial
+          ? 'invalidCredentials'
+          : response.data?.code === 'incorrect_current_password'
+            ? 'wrongPassword'
+            : 'invalidPassword'
       } else if (response.status === 429) {
         notice.value = 'tooManyAttempts'
       } else {

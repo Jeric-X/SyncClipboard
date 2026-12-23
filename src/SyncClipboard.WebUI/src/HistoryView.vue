@@ -2,6 +2,7 @@
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import Picker from './Picker.vue'
 import { useSession, type HistorySettings } from './session'
 
 const { t } = useI18n()
@@ -17,7 +18,11 @@ const {
   saveHistory,
 } = useSession()
 const day = 1440
-const units = { minutes: 1, hours: 60, days: day }
+const units = computed(() => [
+  { value: 1, label: t('minutes') },
+  { value: 60, label: t('hours') },
+  { value: day, label: t('days') },
+])
 
 function edit(settings: HistorySettings) {
   const minutes = settings.historyRetentionMinutes
@@ -137,9 +142,7 @@ void loadHistory()
                 aria-describedby="duration-hint"
                 :aria-invalid="invalidDuration"
               />
-              <select v-model="draft.unit" :aria-label="t('unit')">
-                <option v-for="(value, name) in units" :key="name" :value="value">{{ t(name) }}</option>
-              </select>
+              <Picker v-model="draft.unit" :label="t('unit')" :options="units" :disabled="busy" />
             </div>
           </div>
           <p v-if="invalidDuration" role="alert" class="status">{{ t('invalidDuration') }}</p>
@@ -229,8 +232,7 @@ small {
   margin-top: 3px;
   font-size: 13px;
 }
-input,
-select {
+input {
   flex: none;
   width: 134px;
   height: 40px;
@@ -256,9 +258,6 @@ input[aria-invalid='true'] {
   display: flex;
   flex: none;
   gap: 8px;
-}
-.quantity select {
-  width: auto;
 }
 .switch {
   flex: none;
@@ -317,8 +316,7 @@ input[aria-invalid='true'] {
     font-size: 15px;
     gap: 9px;
   }
-  input,
-  select {
+  input {
     width: 116px;
     font-size: 16px;
     padding: 0 6px;
@@ -346,9 +344,6 @@ input[aria-invalid='true'] {
   }
   .quantity input {
     flex: 1;
-  }
-  .quantity select {
-    width: 116px;
   }
 }
 @media (max-width: 365px) {

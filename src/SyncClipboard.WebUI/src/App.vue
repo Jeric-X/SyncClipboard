@@ -2,6 +2,7 @@
 import { computed, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
+import Picker from './Picker.vue'
 import Artwork from './Artwork.vue'
 import { usePreferences } from './preferences'
 import { server, useSession } from './session'
@@ -13,7 +14,23 @@ const { account, busy, savingHistory, checking, checkError, restore, leavePage, 
 const router = useRouter()
 const page = router.currentRoute
 const firstChange = computed(() => page.value.name === 'changePassword')
-const signedIn = computed(() => account.value && !checking.value && !checkError.value)
+const settings = computed(() => page.value.name === 'history' || page.value.name === 'account')
+const signedIn = computed(
+  () =>
+    account.value &&
+    !checkError.value &&
+    (!checking.value || (settings.value && !account.value.passwordChangeRequired)),
+)
+const languages = computed(() => [
+  { value: 'system', label: t('system') },
+  { value: 'zh', label: '简体中文', lang: 'zh-CN' },
+  { value: 'en', label: 'English', lang: 'en' },
+])
+const themes = computed(() => [
+  { value: 'system', label: t('system') },
+  { value: 'light', label: t('light') },
+  { value: 'dark', label: t('dark') },
+])
 
 function confirmLeave() {
   return !historyDirty.value || window.confirm(t(savingHistory.value ? 'leaveSaving' : 'discardHistory'))
@@ -59,29 +76,19 @@ onUnmounted(() => {
       </component>
       <span v-if="signedIn && !firstChange" class="site-title">{{ t('settings') }}</span>
       <div class="tools">
-        <label class="picker">
+        <Picker v-model="language" :label="t('language')" :options="languages">
           <svg aria-hidden="true"><use href="#language" /></svg>
-          <select v-model="language" :aria-label="t('language')" :title="t('language')">
-            <option value="system">{{ t('system') }}</option>
-            <option value="zh" lang="zh-CN">简体中文</option>
-            <option value="en" lang="en">English</option>
-          </select>
-        </label>
-        <label class="picker">
+        </Picker>
+        <Picker v-model="theme" :label="t('theme')" :options="themes">
           <svg aria-hidden="true">
             <use href="#sun" stroke="light-dark(currentColor, transparent)" />
             <use href="#moon" stroke="light-dark(transparent, currentColor)" />
           </svg>
-          <select v-model="theme" :aria-label="t('theme')" :title="t('theme')">
-            <option value="system">{{ t('system') }}</option>
-            <option value="light">{{ t('light') }}</option>
-            <option value="dark">{{ t('dark') }}</option>
-          </select>
-        </label>
+        </Picker>
         <button
           v-if="signedIn"
           class="logout"
-          :disabled="busy"
+          :disabled="busy || checking"
           :aria-label="t('logout')"
           @click="confirmLeave() && logout()"
         >
@@ -90,7 +97,7 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
-    <main v-if="checking" class="center" role="status">
+    <main v-if="checking && !signedIn" class="center" role="status">
       {{ t(page.name === 'login' ? 'loading' : 'loadingSettings') }}
     </main>
     <main v-else-if="checkError" class="center">
@@ -118,7 +125,8 @@ onUnmounted(() => {
           </RouterLink>
         </nav>
       </aside>
-      <RouterView />
+      <section v-if="checking" role="status">{{ t('loadingSettings') }}</section>
+      <RouterView v-else />
     </main>
     <RouterView v-else-if="page.name === 'login'" />
   </template>

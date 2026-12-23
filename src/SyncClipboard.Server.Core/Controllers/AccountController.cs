@@ -43,6 +43,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
         var cookie = options.Get(WebAuthentication.Cookie);
         var now = (cookie.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var expires = now + cookie.ExpireTimeSpan;
+        var initial = credentials.PasswordChangeRequired;
         var previousId = previous.Principal?.FindFirstValue(ClaimTypes.Sid);
         var passwordBytes = Encoding.UTF8.GetByteCount(request.Password);
         if (credentials.StartWebSession(versionId, previousId, now, expires, passwordBytes) is not { } sessionId)
@@ -53,11 +54,11 @@ public class AccountController(DatabaseCredentialChecker credentials,
         identity.AddClaim(new Claim(ClaimTypes.Name, request.UserName));
         identity.AddClaim(new Claim(WebAuthentication.CredentialVersionClaim, versionId));
         identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
-        if (!credentials.PasswordChangeRequired)
+        if (!initial)
             identity.AddClaim(new Claim(WebAuthentication.PasswordChanged, "true"));
 
         await HttpContext.SignInAsync(WebAuthentication.Cookie, new ClaimsPrincipal(identity),
-            new AuthenticationProperties { IsPersistent = true, IssuedUtc = now, ExpiresUtc = expires });
+            new AuthenticationProperties { IsPersistent = !initial, IssuedUtc = now, ExpiresUtc = expires });
         return NoContent();
     }
 

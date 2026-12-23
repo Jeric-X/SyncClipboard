@@ -33,7 +33,21 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
     public Task<IActionResult> ChangeUserName(UserNameChangeRequest request) =>
         SaveChange((version, session) => (credentials.ChangeUserName(db, version, session, request.UserName), TimeSpan.Zero));
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed class InitialCredentialsRequest
+    {
+        public required string UserName { get; init; }
+        public required string NewPassword { get; init; }
+    }
+
     [Authorize(Policy = WebAuthentication.Session)]
+    [ChangesCredentials]
+    [HttpPut("api/account/initial-credentials")]
+    public Task<IActionResult> SetInitialCredentials(InitialCredentialsRequest request, CancellationToken token) =>
+        SaveChange((version, session) => credentials.SetInitialCredentials(db, version, session,
+            AuthenticationSource.GetIpAddress(HttpContext), request.UserName, request.NewPassword, token));
+
+    [Authorize(Policy = WebAuthentication.Cookie)]
     [ChangesCredentials]
     [HttpPut("api/account/password")]
     public Task<IActionResult> ChangePassword(PasswordChangeRequest request, CancellationToken token) =>
@@ -53,6 +67,8 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
                 Web.RejectThrottledAuthentication(Response, retryAfter);
                 return new EmptyResult();
             }
+            if (result == CredentialChangeResult.Forbidden)
+                return Forbid(WebAuthentication.Cookie);
             if (result == CredentialChangeResult.IncorrectCurrentPassword)
                 return BadRequest(new { code = "incorrect_current_password" });
             if (result != CredentialChangeResult.Success)

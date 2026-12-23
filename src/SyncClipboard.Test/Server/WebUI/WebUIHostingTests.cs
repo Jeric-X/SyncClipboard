@@ -134,11 +134,11 @@ public class WebUIHostingTests
         return new ServerPara(0, _host.Root, false, "", "", true, path, false);
     }
 
-    private async Task<HttpClient> LoginAsync(WebApplication app, string password)
+    private async Task<HttpClient> LoginAsync(WebApplication app, string password, string userName = "owner")
     {
         var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
-        using var login = await client.PostAsJsonAsync("/api/session", new { userName = "owner", password }, Token);
+        using var login = await client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
         return client;
     }
@@ -166,10 +166,10 @@ public class WebUIHostingTests
             using var blocked = await client.GetAsync(settingsPath, Token);
             Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
 
-            var change = new { currentPassword = "initial", newPassword = "replacement" };
-            using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+            var change = new { userName = "updated", newPassword = "replacement" };
+            using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
-            using var browser = await LoginAsync(app, "replacement");
+            using var browser = await LoginAsync(app, "replacement", "updated");
             var settings = new UserHistorySettings
             {
                 MaxSavedHistoryCount = 23,
@@ -184,7 +184,7 @@ public class WebUIHostingTests
 
         await using var restarted = Web.ConfigureEmbedded(config, db => EmbeddedServerAccount.Initialize(db, desktop), webRoot);
         await restarted.StartAsync(Token);
-        using var session = await LoginAsync(restarted, "replacement");
+        using var session = await LoginAsync(restarted, "replacement", "updated");
         var stored = await session.GetFromJsonAsync<UserHistorySettings>(settingsPath, Token);
         Assert.IsNotNull(stored);
         Assert.AreEqual(23u, stored.MaxSavedHistoryCount);
@@ -215,10 +215,10 @@ public class WebUIHostingTests
         client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:{password}")));
         using var blocked = await client.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
-        var change = new { currentPassword = password, newPassword = "replacement" };
-        using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+        var change = new { userName = "updated", newPassword = "replacement" };
+        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
-        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:replacement")));
+        client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{change.userName}:replacement")));
         using var sync = await client.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.OK, sync.StatusCode);
     }

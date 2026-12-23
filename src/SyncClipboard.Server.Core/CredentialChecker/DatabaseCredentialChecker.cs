@@ -13,6 +13,7 @@ namespace SyncClipboard.Server.Core.CredentialChecker;
 internal enum CredentialChangeResult
 {
     Unauthorized,
+    Forbidden,
     IncorrectCurrentPassword,
     Success
 }
@@ -177,6 +178,38 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             _current.WebSessions.RemoveAll(s => s.Id == sessionId);
     }
 
+    internal (CredentialChangeResult Result, TimeSpan RetryAfter) SetInitialCredentials(ServerDbContext db,
+        string? versionId, string? webSessionId, IPAddress? source, string userName, string newPassword,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var version = _current;
+        if (version.Id != versionId || webSessionId is null)
+            return (CredentialChangeResult.Unauthorized, TimeSpan.Zero);
+        if (!version.PasswordChangeRequired)
+            return (CredentialChangeResult.Forbidden, TimeSpan.Zero);
+
+        var retryAfter = _limiter.GetRetryAfter(source, _userId);
+        if (retryAfter > TimeSpan.Zero)
+            return (CredentialChangeResult.Unauthorized, retryAfter);
+
+        if (userName != version.UserName)
+            ValidateNewName(version, userName, MaxCredentialBytes);
+        if (string.IsNullOrWhiteSpace(newPassword) ||
+            Encoding.UTF8.GetByteCount(userName) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes ||
+            VerifyPassword(version, newPassword))
+            throw new ArgumentException("Choose a different, non-blank password.", nameof(newPassword));
+
+        token.ThrowIfCancellationRequested();
+        var updated = new CredentialVersion(userName, Hasher.HashPassword(userName, newPassword), passwordChangeRequired: false);
+        var result = CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
+            .SetProperty(user => user.UserName, userName)
+            .SetProperty(user => user.PasswordHash, updated.PasswordHash)
+            .SetProperty(user => user.PasswordChangeRequired, false)
+            .SetProperty(user => user.AllowSyncBeforePasswordChange, false)), token);
+        return (result, TimeSpan.Zero);
+    }
+
     internal (CredentialChangeResult Result, TimeSpan RetryAfter) ChangePassword(ServerDbContext db,
         string? versionId, string? webSessionId, IPAddress? source, string currentPassword, string newPassword,
         CancellationToken token)
@@ -216,20 +249,17 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (versionId != version.Id || version.PasswordChangeRequired)
             return CredentialChangeResult.Unauthorized;
 
-        if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
-            IsUserNameTooLong(userName) || Encoding.UTF8.GetByteCount(userName) > version.MaxUserNameBytes)
-            throw new ArgumentException("Choose a different, valid username that fits in the Basic header.");
-
+        ValidateNewName(version, userName, version.MaxUserNameBytes);
         var updated = new CredentialVersion(userName, version.PasswordHash, version.PasswordChangeRequired);
-        try
-        {
-            return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
-                .SetProperty(user => user.UserName, userName)));
-        }
-        catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == SQLitePCL.raw.SQLITE_CONSTRAINT_UNIQUE)
-        {
-            throw new ArgumentException("The username is already in use.", nameof(userName), ex);
-        }
+        return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
+            .SetProperty(user => user.UserName, userName)));
+    }
+
+    private static void ValidateNewName(CredentialVersion version, string userName, int maxBytes)
+    {
+        if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
+            IsUserNameTooLong(userName) || Encoding.UTF8.GetByteCount(userName) > maxBytes)
+            throw new ArgumentException("Choose a different, valid username that fits in the Basic header.", nameof(userName));
     }
 
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
@@ -262,8 +292,15 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             var owner = db.Users.Where(user => user.UserId == _userId &&
                 user.UserName == version.UserName && user.PasswordHash == version.PasswordHash);
             token.ThrowIfCancellationRequested();
-            if (save(owner) != 1)
-                return CredentialChangeResult.Unauthorized;
+            try
+            {
+                if (save(owner) != 1)
+                    return CredentialChangeResult.Unauthorized;
+            }
+            catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == SQLitePCL.raw.SQLITE_CONSTRAINT_UNIQUE)
+            {
+                throw new ArgumentException("The username is already in use.", nameof(updated), ex);
+            }
 
             if (updated.PasswordHash != version.PasswordHash)
                 _limiter.ClearAfterPasswordChange(_userId);

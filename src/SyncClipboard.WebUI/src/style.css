@@ -29,6 +29,7 @@
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 body,
 h1,
@@ -45,8 +46,7 @@ legend {
 fieldset,
 legend,
 button,
-input,
-select {
+input {
   font: inherit;
   color: inherit;
   background: none;
@@ -54,8 +54,7 @@ select {
   min-width: 0;
   border: 0;
 }
-button,
-select {
+button {
   cursor: pointer;
 }
 button,
@@ -73,6 +72,10 @@ button:disabled {
 a {
   color: var(--muted);
 }
+:root[data-pointer] :focus-visible {
+  outline: none;
+}
+:root:not([data-pointer]) .field:has(input:focus-visible),
 :focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
@@ -130,7 +133,7 @@ header {
   color: var(--secondary);
 }
 .picker,
-.field button,
+.password-toggle,
 .logout {
   display: grid;
   place-items: center;
@@ -138,26 +141,9 @@ header {
   height: 42px;
   border-radius: 24px;
 }
-.picker {
-  position: relative;
-}
-.picker select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-}
-.picker option {
-  color: var(--text);
-  background: var(--surface);
-}
-.picker:focus-within {
-  outline: 2px solid var(--blue);
-}
 .picker:hover,
 .logout:hover,
-.field button:hover {
+.password-toggle:hover {
   color: var(--blue);
   background: var(--panel);
 }
@@ -216,6 +202,18 @@ small {
 form {
   margin-top: 28px;
 }
+.credentials {
+  display: grid;
+  isolation: isolate;
+  grid-template-columns: minmax(0, 1fr);
+}
+#password-toggles {
+  display: contents;
+}
+.credentials .field,
+.password-toggle {
+  grid-column: 1;
+}
 .field {
   position: relative;
   height: 56px;
@@ -229,7 +227,6 @@ form {
   margin-top: 12px;
 }
 .field:focus-within {
-  box-shadow: 0 0 0 2px var(--blue);
   color: var(--blue);
 }
 .field label {
@@ -254,8 +251,14 @@ form {
 .field input:not(:placeholder-shown) {
   padding-top: 15px;
 }
-.field button {
-  flex: none;
+.field:has(input[autocomplete$='-password']) {
+  padding-right: 62px;
+}
+.password-toggle {
+  place-self: end;
+  margin: 0 8px 7px 0;
+  z-index: 1;
+  color: var(--secondary);
 }
 .action {
   padding: 0 22px;

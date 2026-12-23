@@ -51,8 +51,9 @@ public class HistorySettingsApiTests
     private async Task CompleteInitialChange(HttpClient client)
     {
         await Login(client, "initial");
-        await ChangePassword(client, "initial", "changed");
-        await Login(client, "changed");
+        var setup = new { userName = "updated", newPassword = "changed" };
+        Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, setup, "/api/account/initial-credentials"));
+        await Login(client, "changed", "updated");
     }
 
     private async Task CheckSettings(HttpClient client, Settings expected, string route = Route)
@@ -91,9 +92,10 @@ public class HistorySettingsApiTests
         await Login(client, "initial");
         await CheckDenied(client, HttpStatusCode.Forbidden);
         client.DefaultRequestHeaders.Authorization = null;
-        await ChangePassword(client, "initial", "changed");
+        var setup = new { userName = "updated", newPassword = "changed" };
+        Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, setup, "/api/account/initial-credentials"));
         await CheckDenied(client, HttpStatusCode.Unauthorized);
-        await Login(client, "changed");
+        await Login(client, "changed", "updated");
         client.DefaultRequestHeaders.Remove(Header);
         Assert.AreEqual(HttpStatusCode.Forbidden, await Put(client, Custom));
         client.DefaultRequestHeaders.Add(Header, "0");
@@ -184,9 +186,9 @@ public class HistorySettingsApiTests
         using var client = Browser(app);
         using var other = Browser(app);
         await CompleteInitialChange(client);
-        await Login(other, "changed");
+        await Login(other, "changed", "updated");
         await using var hub = new HubConnectionBuilder().WithUrl(app.Urls.Single() + SignalRConstants.HubPath,
-            options => options.Headers["Authorization"] = "Basic " + Convert.ToBase64String("user:changed"u8)).Build();
+            options => options.Headers["Authorization"] = "Basic " + Convert.ToBase64String("updated:changed"u8)).Build();
         await hub.StartAsync(Token);
 
         using var db = _host.OpenDatabase();

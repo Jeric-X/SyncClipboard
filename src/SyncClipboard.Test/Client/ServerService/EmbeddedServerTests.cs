@@ -113,8 +113,8 @@ public class EmbeddedServerTests
         var login = new { userName = copied[0], password = copied[1] };
         using var response = await client.PostAsJsonAsync("/api/session", login, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
-        var change = new { currentPassword = copied[1], newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+        var change = new { userName = "updated", newPassword = "changed" };
+        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
         Assert.IsFalse(_page.ShowCredentials);
         Assert.IsEmpty(_page.InitialPassword);
@@ -255,8 +255,8 @@ public class EmbeddedServerTests
         var login = new { userName = _page.InitialUserName, password = _page.InitialPassword };
         using var response = await client.PostAsJsonAsync("/api/session", login, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
-        var change = new { currentPassword = login.password, newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+        var change = new { userName = "updated", newPassword = "changed" };
+        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
         Assert.IsFalse(_page.ShowCredentials);
         Assert.IsEmpty(_page.InitialPassword);
@@ -315,18 +315,18 @@ public class EmbeddedServerTests
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         using var login = await client.PostAsJsonAsync("/api/session", new { userName = name, password }, Token);
         login.EnsureSuccessStatusCode();
-        var invalid = new { currentPassword = password, newPassword = password };
-        using var failed = await client.PutAsJsonAsync("/api/account/password", invalid, Token);
+        var invalid = new { userName = "updated", newPassword = password };
+        using var failed = await client.PutAsJsonAsync("/api/account/initial-credentials", invalid, Token);
         Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
-        client.DefaultRequestHeaders.Authorization = Basic(password);
+        client.DefaultRequestHeaders.Authorization = Basic(name, password);
         using var blocked = await client.GetAsync("/file/saved.txt", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
 
         client.DefaultRequestHeaders.Authorization = null;
-        var change = new { currentPassword = password, newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/password", change, Token);
+        var change = new { userName = "updated", newPassword = "changed" };
+        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
         changed.EnsureSuccessStatusCode();
-        client.DefaultRequestHeaders.Authorization = Basic(change.newPassword);
+        client.DefaultRequestHeaders.Authorization = Basic(change.userName, change.newPassword);
         Assert.AreEqual("attachment", await client.GetStringAsync("/file/saved.txt", Token));
         var current = await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json", Token);
         Assert.AreEqual(profile.Hash, current?.Hash);
@@ -334,8 +334,8 @@ public class EmbeddedServerTests
         Assert.AreEqual(17u, db.UserHistorySettings.Single().MaxSavedHistoryCount);
         Assert.AreEqual(profile.Hash, db.HistoryRecords.Single(row => row.UserId == "default_user").Hash);
 
-        AuthenticationHeaderValue Basic(string secret) =>
-            new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{name}:{secret}")));
+        static AuthenticationHeaderValue Basic(string userName, string secret) =>
+            new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{userName}:{secret}")));
     }
 
     [TestMethod]

@@ -225,8 +225,8 @@ public class DatabaseCredentialCheckerTests
         var credentials = new { userName = "user", password = " pass word " };
         using var login = await browser.PostAsJsonAsync("/api/session", credentials, token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
-        var change = new { currentPassword = credentials.password, newPassword = "replacement" };
-        using var changed = await browser.PutAsJsonAsync("/api/account/password", change, token);
+        var change = new { userName = "updated", newPassword = "replacement" };
+        using var changed = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
     }
 
@@ -262,8 +262,8 @@ public class DatabaseCredentialCheckerTests
         browser.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         using var login = await browser.PostAsJsonAsync("/api/session", new { userName, password }, token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
-        var change = new { currentPassword = password, newPassword = "replacement" };
-        using var changed = await browser.PutAsJsonAsync("/api/account/password", change, token);
+        var change = new { userName = "updated", newPassword = "replacement" };
+        using var changed = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
     }
 
@@ -383,11 +383,11 @@ public class DatabaseCredentialCheckerTests
         browser.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         using var login = await browser.PostAsJsonAsync("/api/session", new { userName = name, password }, token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
-        var change = new { currentPassword = password, newPassword = "new:password" };
-        using var changed = await browser.PutAsJsonAsync("/api/account/password", change, token);
+        var change = new { userName = "updated", newPassword = "new:password" };
+        using var changed = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
 
-        account = account with { Password = change.newPassword };
+        account = account with { UserName = change.userName, Password = change.newPassword };
         adapter.SetConfig(account, new());
         await adapter.TestConfigurationAsync(token);
         await adapter.SetProfileAsync(new ProfileDto { Text = "sync after restart" }, token);
