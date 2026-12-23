@@ -166,7 +166,7 @@ test('Pending accounts stay on password change across navigation and can sign ou
   await heading.waitFor()
   await page.reload()
   await heading.waitFor()
-  for (const path of ['login', 'settings', 'settings/account', 'settings/history']) {
+  for (const path of ['', 'login', 'settings', 'settings/account', 'settings/history']) {
     await page.goto(origin + path)
     await heading.waitFor()
     assert.equal(page.url(), origin + 'change-password')
@@ -470,10 +470,22 @@ test(
   },
 )
 
-test('Signed-in home and custom appearance and language menus', async t => {
+test('Signed-in home and the brand link open history settings', async t => {
   const page = await openPage(t, (_, path) => (path === '/api/account' ? signedIn : historySettings))
   await page.goto(origin)
-  await page.getByRole('link', { name: 'Settings' }).click()
+  const history = page.getByRole('heading', { name: 'History' })
+  await history.waitFor()
+  assert.equal(page.url(), origin + 'settings/history')
+  await page.getByRole('link', { name: 'Account and security' }).click()
+  await page.getByLabel('Current password', { exact: true }).waitFor()
+  await page.getByRole('link', { name: 'SyncClipboard' }).click()
+  await history.waitFor()
+  assert.equal(page.url(), origin + 'settings/history')
+})
+
+test('Custom appearance and language menus', async t => {
+  const page = await openPage(t, (_, path) => (path === '/api/account' ? signedIn : historySettings))
+  await page.goto(origin)
   const picker = name => page.getByRole('combobox', { name, exact: true })
   await picker('Appearance, System').click()
   const menu = page.getByRole('listbox')
@@ -491,4 +503,56 @@ test('Signed-in home and custom appearance and language menus', async t => {
   await page.getByRole('option', { name: '深色' }).waitFor()
   await page.keyboard.press('Escape')
   assert.equal(await page.getByRole('listbox').count(), 0)
+})
+
+test('Tab visits credential inputs, submit and password controls without trapping focus', async t => {
+  let account = unauthorized
+  const page = await openPage(t, () => account)
+  const cases = [
+    [unauthorized, 'login', ['Username', 'Password'], 'Sign in'],
+    [
+      firstLogin,
+      'change-password',
+      ['Username', 'New password', 'Confirm new password'],
+      'Save username and password',
+    ],
+    [
+      signedIn,
+      'settings/account',
+      ['Current password', 'New password', 'Confirm new password'],
+      'Save new password',
+    ],
+  ]
+
+  for (const [session, path, labels, submit] of cases) {
+    account = session
+    await page.goto(origin + path)
+    const fields = labels.map(label => page.getByLabel(label, { exact: true }))
+    const toggleLabels = labels.filter(label => label !== 'Username')
+    const toggles = toggleLabels.map(label =>
+      page.getByRole('button', { name: 'Show ' + label, exact: true }),
+    )
+    const controls = [...fields, page.getByRole('button', { name: submit, exact: true }), ...toggles]
+    await fields[0].focus()
+    for (const next of controls.slice(1)) {
+      await page.keyboard.press('Tab')
+      assert(await next.evaluate(el => el === document.activeElement), String(next))
+    }
+    for (const previous of controls.slice(0, -1).reverse()) {
+      await page.keyboard.press('Shift+Tab')
+      assert(await previous.evaluate(el => el === document.activeElement), String(previous))
+    }
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await page.locator('form :focus').count(), 0)
+    await toggles.at(-1).focus()
+    await page.keyboard.press('Tab')
+    assert.equal(await page.locator('form :focus').count(), 0)
+    for (const label of toggleLabels) {
+      const field = page.getByLabel(label, { exact: true })
+      await page.getByRole('button', { name: 'Show ' + label, exact: true }).press('Space')
+      assert.equal(await field.getAttribute('type'), 'text')
+      await page.getByRole('button', { name: 'Hide ' + label, exact: true }).click()
+      assert.equal(await field.getAttribute('type'), 'password')
+    }
+  }
 })

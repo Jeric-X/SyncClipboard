@@ -57,7 +57,7 @@ internal sealed class StandaloneAccountReset
         {
             output.WriteLine($"Reset username: {credentials.UserName}");
             output.WriteLine($"Temporary password: {credentials.Password}");
-            output.WriteLine("Sign in to WebUI and confirm your username and change the temporary password before using the server.");
+            output.WriteLine("Sign in to WebUI and change the temporary password before using the server.");
             output.Flush();
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)

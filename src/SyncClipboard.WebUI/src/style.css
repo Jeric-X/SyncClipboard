@@ -133,7 +133,7 @@ header {
   color: var(--secondary);
 }
 .picker,
-.field button,
+.password-toggle,
 .logout {
   display: grid;
   place-items: center;
@@ -143,7 +143,7 @@ header {
 }
 .picker:hover,
 .logout:hover,
-.field button:hover {
+.password-toggle:hover {
   color: var(--blue);
   background: var(--panel);
 }
@@ -202,6 +202,18 @@ small {
 form {
   margin-top: 28px;
 }
+.credentials {
+  display: grid;
+  isolation: isolate;
+  grid-template-columns: minmax(0, 1fr);
+}
+#password-toggles {
+  display: contents;
+}
+.credentials .field,
+.password-toggle {
+  grid-column: 1;
+}
 .field {
   position: relative;
   height: 56px;
@@ -239,8 +251,14 @@ form {
 .field input:not(:placeholder-shown) {
   padding-top: 15px;
 }
-.field button {
-  flex: none;
+.field:has(input[autocomplete$='-password']) {
+  padding-right: 62px;
+}
+.password-toggle {
+  place-self: end;
+  margin: 0 8px 7px 0;
+  z-index: 1;
+  color: var(--secondary);
 }
 .action {
   padding: 0 22px;

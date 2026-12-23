@@ -66,7 +66,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <RouterView v-if="page.meta.public || (page.name === 'home' && signedIn)" />
+  <RouterView v-if="page.meta.public" />
   <template v-else-if="page.matched.length">
     <Artwork name="symbols" />
     <header>

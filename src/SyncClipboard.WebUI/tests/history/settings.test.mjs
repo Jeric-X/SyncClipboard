@@ -208,15 +208,17 @@ test('Leaving or signing out prompts before discarding unsaved changes', async t
   let dialogs = 0
   page.on('dialog', async dialog => {
     assert.match(dialog.message(), /Discard unsaved changes/)
-    if (++dialogs === 4) await dialog.accept()
+    if (++dialogs === 3) await dialog.accept()
     else await dialog.dismiss()
   })
   await count.fill('27')
-  await account.click()
   await page.getByRole('link', { name: 'SyncClipboard' }).click()
+  assert.equal(await count.inputValue(), '27')
+  assert.equal(dialogs, 0)
+  await account.click()
   await page.getByRole('button', { name: 'Sign out' }).click()
   assert.equal(await count.inputValue(), '27')
-  assert.equal(dialogs, 3)
+  assert.equal(dialogs, 2)
   await account.click()
   await page.getByRole('heading', { name: 'Account and security' }).waitFor()
   await page.goBack()
@@ -225,7 +227,7 @@ test('Leaving or signing out prompts before discarding unsaved changes', async t
   await undo.click()
   await account.click()
   await page.getByRole('heading', { name: 'Account and security' }).waitFor()
-  assert.equal(dialogs, 4)
+  assert.equal(dialogs, 3)
 })
 
 test(

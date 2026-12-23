@@ -22,8 +22,7 @@ const en = {
   credentialsChanged: 'Account updated. Sign in again with your new credentials.',
   invalidCredentials:
     'Choose a different password and check that the username is available and the credentials are not too long.',
-  firstChangeHint:
-    'Keep or edit your username and choose a new password. Sign in again and update your sync clients.',
+  firstChangeHint: 'To access settings, change your password and sign in again with your new password.',
   history: 'History',
   historyHint: 'These rules apply to server history. Each device has its own local settings.',
   retention: 'Retention rules',
@@ -114,7 +113,7 @@ const zh: typeof en = {
   saveCredentials: '保存用户名和密码',
   credentialsChanged: '账号已更新，请使用新凭据重新登录。',
   invalidCredentials: '请使用不同的新密码，并检查用户名是否已被使用或凭据过长。',
-  firstChangeHint: '可以保留当前用户名或修改它。请设置新密码，保存后重新登录，并更新同步客户端的账号信息。',
+  firstChangeHint: '首次登录时，请先修改密码，再用新密码重新登录以进入设置。',
   history: '历史记录',
   historyHint: '设置服务器的清理规则。各设备的本地保留设置独立生效。',
   retention: '保留规则',

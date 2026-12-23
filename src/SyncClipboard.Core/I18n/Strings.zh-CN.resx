@@ -1887,7 +1887,7 @@ Shift + 左键：选中连续范围</value>
     <value>管理员用户名和密码已更新，但无法显示。请再次重置。</value>
   </data>
   <data name="ServerInitialCredentials" xml:space="preserve">
-    <value>登录凭据仅显示一次。请登录 WebUI 确认用户名并修改密码后再同步。</value>
+    <value>登录凭据仅显示一次。请登录 WebUI 修改密码后再同步。</value>
   </data>
   <data name="ServerCopyUserName" xml:space="preserve">
     <value>复制用户名</value>
