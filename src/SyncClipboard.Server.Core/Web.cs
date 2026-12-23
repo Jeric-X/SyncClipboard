@@ -60,6 +60,8 @@ public class Web
             return new DatabaseCredentialChecker(owner);
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
+        services.AddSingleton(provider =>
+            new AuthenticationFailureLimiter(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<UserHistorySettingsService>();
     }
 
