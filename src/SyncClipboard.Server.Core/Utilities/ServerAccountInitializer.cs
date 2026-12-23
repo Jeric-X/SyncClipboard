@@ -32,6 +32,44 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
     public static (string UserName, string Password) GenerateCredentials() =>
         (InitialCredentials.GenerateUserName(), InitialCredentials.GeneratePassword());
 
+    internal void Reset(ServerDbContext db, StandaloneAccountReset reset)
+    {
+        var credentials = ResetOwner(db);
+        reset.Complete(credentials, output ?? Console.Out);
+    }
+
+    internal static (string UserName, string Password) ResetOwner(ServerDbContext db)
+    {
+        using var transaction = db.Database.BeginTransaction();
+        var owner = db.Users.AsNoTracking().SingleOrDefault(user => user.UserId == OwnerId);
+        if (owner is null || !db.UserHistorySettings.Any(row => row.UserId == OwnerId))
+            throw new InvalidDataException("Missing server owner or history settings. Restore server.db before resetting.");
+
+        var checker = new DatabaseCredentialChecker(owner);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var (name, password) = GenerateCredentials();
+            if (db.Users.Any(user => user.UserName == name) || checker.Check(owner.UserName, password))
+                continue;
+
+            var hash = DatabaseCredentialChecker.HashInitialPassword(name, password);
+            var count = db.Users.Where(user => user.UserId == OwnerId &&
+                user.UserName == owner.UserName && user.PasswordHash == owner.PasswordHash)
+                .ExecuteUpdate(setters => setters
+                    .SetProperty(user => user.UserName, name)
+                    .SetProperty(user => user.PasswordHash, hash)
+                    .SetProperty(user => user.PasswordChangeRequired, true)
+                    .SetProperty(user => user.AllowSyncBeforePasswordChange, false));
+            if (count != 1)
+                throw new InvalidOperationException("Could not reset the server owner.");
+
+            transaction.Commit();
+            return (name, password);
+        }
+
+        throw new InvalidOperationException("Could not generate unique server credentials.");
+    }
+
     public static bool InitializeIfMissing(ServerDbContext db,
         Func<(string UserName, string Password, AppSettings Settings, bool AllowSync)> readInitial)
     {

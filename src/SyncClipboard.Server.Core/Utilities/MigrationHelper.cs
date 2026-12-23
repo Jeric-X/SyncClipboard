@@ -10,15 +10,19 @@ public static class MigrationHelper
         using var scope = services.CreateScope();
         var provider = scope.ServiceProvider;
         var env = provider.GetRequiredService<ServerEnvProvider>();
+        var root = provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath;
+        var reset = standalone ? StandaloneAccountReset.Claim(root, env.GetDbDir()) : null;
         ServerDatabaseFile.Prepare(env, logger, standalone);
         var db = provider.GetRequiredService<ServerDbContext>();
         MigrateSchema(db, logger);
         MigrateHistoryDirectory(env, logger);
         if (standalone)
         {
-            var root = provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath;
             var initializer = provider.GetRequiredService<ServerAccountInitializer>();
-            initializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>());
+            if (reset is null)
+                initializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>());
+            else
+                initializer.Reset(db, reset);
         }
     }
 
