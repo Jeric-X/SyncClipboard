@@ -29,7 +29,14 @@ public class AccountController(DatabaseCredentialChecker credentials,
         if (!WebAuthentication.HasRequestHeader(Request))
             return StatusCode(StatusCodes.Status403Forbidden);
 
-        if (credentials.Authenticate(request.UserName, request.Password) is not { } versionId)
+        var source = AuthenticationSource.GetIpAddress(HttpContext);
+        var (versionId, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
+        if (retryAfter > TimeSpan.Zero)
+        {
+            Web.RejectThrottledAuthentication(Response, retryAfter);
+            return new EmptyResult();
+        }
+        if (versionId is null)
             return Unauthorized();
 
         var previous = await HttpContext.AuthenticateAsync(WebAuthentication.Cookie);

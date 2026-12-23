@@ -31,22 +31,28 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
     [ChangesCredentials]
     [HttpPut("api/account/username")]
     public Task<IActionResult> ChangeUserName(UserNameChangeRequest request) =>
-        SaveChange((version, session) => credentials.ChangeUserName(db, version, session, request.UserName));
+        SaveChange((version, session) => (credentials.ChangeUserName(db, version, session, request.UserName), TimeSpan.Zero));
 
     [Authorize(Policy = WebAuthentication.Session)]
     [ChangesCredentials]
     [HttpPut("api/account/password")]
     public Task<IActionResult> ChangePassword(PasswordChangeRequest request, CancellationToken token) =>
-        SaveChange((version, session) =>
-            credentials.ChangePassword(db, version, session, request.CurrentPassword, request.NewPassword, token));
+        SaveChange((version, session) => credentials.ChangePassword(db, version, session,
+            AuthenticationSource.GetIpAddress(HttpContext), request.CurrentPassword, request.NewPassword, token));
 
-    private async Task<IActionResult> SaveChange(Func<string?, string?, CredentialChangeResult> change)
+    private async Task<IActionResult> SaveChange(
+        Func<string?, string?, (CredentialChangeResult Result, TimeSpan RetryAfter)> change)
     {
         try
         {
             var versionId = User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
             var webSessionId = User.FindFirstValue(ClaimTypes.Sid);
-            var result = change(versionId, webSessionId);
+            var (result, retryAfter) = change(versionId, webSessionId);
+            if (retryAfter > TimeSpan.Zero)
+            {
+                Web.RejectThrottledAuthentication(Response, retryAfter);
+                return new EmptyResult();
+            }
             if (result == CredentialChangeResult.IncorrectCurrentPassword)
                 return BadRequest(new { code = "incorrect_current_password" });
             if (result != CredentialChangeResult.Success)
