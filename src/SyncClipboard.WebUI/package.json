@@ -7,10 +7,12 @@
   },
   "scripts": {
     "dev": "vite",
+    "lint": "eslint .",
+    "lint:fix": "npm run lint -- --fix",
     "type-check": "vue-tsc --noEmit",
     "build": "npm run type-check && vite build",
     "test": "node --test",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check . \"!**/*.{js,mjs,cjs,ts,vue}\""
   },
   "dependencies": {
     "reka-ui": "^2.12.0",
@@ -20,12 +22,18 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
     "@vitejs/plugin-vue": "^6.1.2",
     "@vue/tsconfig": "^0.9.1",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-prettier": "^5.5.7",
     "playwright-core": "^1.66.1",
     "prettier": "3.10.3",
     "typescript": "~6.0.3",
     "vite": "^8.4.5",
+    "vue-eslint-parser": "^10.5.1",
     "vue-tsc": "^3.4.4"
   },
   "prettier": {
