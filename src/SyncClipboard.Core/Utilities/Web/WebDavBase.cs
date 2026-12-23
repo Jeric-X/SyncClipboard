@@ -1,7 +1,6 @@
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -109,14 +108,7 @@ namespace SyncClipboard.Core.Utilities.Web
 
         private void SetAuthHeader()
         {
-            if (User is null && Token is null)
-            {
-                HttpClient.DefaultRequestHeaders.Authorization = null;
-            }
-            byte[] bytes = System.Text.Encoding.Default.GetBytes(User + ":" + Token);
-
-            HttpClient.DefaultRequestHeaders.Authorization
-                = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(bytes));
+            HttpClient.DefaultRequestHeaders.Authorization = BasicAuthentication.CreateHeader(User, Token);
         }
 
         public async Task GetFile(string url, string localFilePath, CancellationToken? cancelToken = null)

@@ -9,7 +9,6 @@ using SyncClipboard.Core.RemoteServer.Adapter.WebDavServer;
 using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Hubs;
-using System.Text;
 using System.Text.Json;
 using System.Web;
 using SyncClipboard.Core.Utilities.Web;
@@ -111,8 +110,8 @@ public sealed class OfficialAdapter(
             _hubConnection = new HubConnectionBuilder()
                 .WithUrl(new Uri(signalRUrl), config =>
                 {
-                    var base64 = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{_officialConfig.UserName}:{_officialConfig.Password}"));
-                    config.Headers.Add("Authorization", "Basic " + base64);
+                    var authorization = BasicAuthentication.CreateHeader(_officialConfig.UserName, _officialConfig.Password);
+                    config.Headers.Add("Authorization", authorization.ToString());
                     config.Proxy = _proxy;
                 })
                 .Build();
@@ -787,9 +786,8 @@ public sealed class OfficialAdapter(
                 Timeout = _requestTimeout
             };
 
-            var base64 = Convert.ToBase64String(
-                Encoding.ASCII.GetBytes($"{_officialConfig.UserName}:{_officialConfig.Password}"));
-            _httpClient.DefaultRequestHeaders.Add("Authorization", "Basic " + base64);
+            _httpClient.DefaultRequestHeaders.Authorization =
+                BasicAuthentication.CreateHeader(_officialConfig.UserName, _officialConfig.Password);
             _httpClient.DefaultRequestHeaders.Add("User-Agent", "SyncClipboard");
         }
     }
