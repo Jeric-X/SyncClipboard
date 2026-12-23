@@ -67,6 +67,9 @@
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerManage}" Description="{x:Bind _viewModel.WebDescription, Mode=OneWay}">
                     <Button Content="{x:Bind i18n:Strings.OpenWebUI}" Command="{x:Bind _viewModel.OpenWebUICommand, Mode=OneWay}" IsEnabled="{x:Bind _viewModel.CanOpenWebUI, Mode=OneWay}" />
                 </ui:SettingsCard>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerAccountRecovery}" Description="{x:Bind _viewModel.ResetMessage, Mode=OneWay}">
+                    <Button Content="{x:Bind i18n:Strings.ServerResetCredentials}" Command="{x:Bind _viewModel.ResetCredentialsCommand, Mode=OneWay}" />
+                </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.Port}" Description="{x:Bind _viewModel.PortError, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsConfig), Mode=OneWay}">
                     <TextBox Width="96"
                              Text="{x:Bind _viewModel.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

@@ -1868,8 +1868,26 @@ Shift + 左键：选中连续范围</value>
   <data name="OpenWebUI" xml:space="preserve">
     <value>打开 WebUI</value>
   </data>
+  <data name="ServerAccountRecovery" xml:space="preserve">
+    <value>账号恢复</value>
+  </data>
+  <data name="ServerResetCredentials" xml:space="preserve">
+    <value>重置管理员用户名和密码</value>
+  </data>
+  <data name="ServerResetConfirm" xml:space="preserve">
+    <value>所有设备将断开连接。请先登录 WebUI 修改临时密码，再重新连接。历史记录和设置会保留。</value>
+  </data>
+  <data name="ServerResetChanged" xml:space="preserve">
+    <value>服务或账号已更改，重置已取消。请重试。</value>
+  </data>
+  <data name="ServerResetFailed" xml:space="preserve">
+    <value>重置失败，请重试。</value>
+  </data>
+  <data name="ServerResetDisplayFailed" xml:space="preserve">
+    <value>管理员用户名和密码已更新，但无法显示。请再次重置。</value>
+  </data>
   <data name="ServerInitialCredentials" xml:space="preserve">
-    <value>初始凭据仅显示一次。请登录 WebUI 修改密码后再同步。</value>
+    <value>仅显示这一次。请登录 WebUI 修改临时密码后再同步。</value>
   </data>
   <data name="ServerCopyUserName" xml:space="preserve">
     <value>复制用户名</value>

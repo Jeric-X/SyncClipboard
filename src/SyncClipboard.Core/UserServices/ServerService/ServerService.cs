@@ -8,6 +8,7 @@ using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Utilities;
 using System.Net;
 
 namespace SyncClipboard.Core.UserServices.ServerService;
@@ -141,6 +142,7 @@ public class ServerService : Service
         finally
         {
             _credentialRegistration.Dispose();
+            _credentialRegistration = default;
             await app.DisposeAsync();
         }
     }
@@ -173,14 +175,8 @@ public class ServerService : Service
                 await StopHostAsync(app);
         }
 
-        if (Credentials is { } pending)
-        {
-            var checker = app.Services.GetRequiredService<DatabaseCredentialChecker>();
-            _credentialRegistration = checker.CredentialsChanged.Register(() =>
-                _ = _dispatcher.RunOnMainThreadAsync(DismissCredentials));
-            if (!checker.PasswordChangeRequired || !checker.Check(pending.UserName, pending.Password))
-                Credentials = null;
-        }
+        if (Credentials.HasValue)
+            WatchCredentials(app.Services.GetRequiredService<DatabaseCredentialChecker>());
 
         Report(Strings.ServerRunning);
         app.Lifetime.ApplicationStopping.Register(() => _ = _dispatcher.RunOnMainThreadAsync(() =>
@@ -188,6 +184,55 @@ public class ServerService : Service
             if (Application == app)
                 Report(Strings.ServerExited, error: true);
         }));
+    }
+
+    private void WatchCredentials(DatabaseCredentialChecker checker)
+    {
+        _credentialRegistration.Dispose();
+        var version = checker.CredentialsChanged;
+        _credentialRegistration = version.Register(() => _ = _dispatcher.RunOnMainThreadAsync(() =>
+        {
+            if (_credentialRegistration.Token == version)
+                DismissCredentials();
+        }));
+        if (Credentials is { } pending && (!checker.PasswordChangeRequired || !checker.Check(pending.UserName, pending.Password)))
+            Credentials = null;
+    }
+
+    // Each host and each credential version have a distinct revocation token.
+    internal CancellationToken? ResetVersion => Running
+        ? Application!.Services.GetRequiredService<DatabaseCredentialChecker>().CredentialsChanged
+        : null;
+
+    internal async Task<string> ResetCredentialsAsync(CancellationToken expectedVersion)
+    {
+        await _lifecycle.WaitAsync(CancellationToken.None);
+        var committed = false;
+        try
+        {
+            if (Application is not { } app || expectedVersion != ResetVersion)
+                return Strings.ServerResetChanged;
+
+            var checker = app.Services.GetRequiredService<DatabaseCredentialChecker>();
+            Credentials = await Task.Run(() =>
+            {
+                using var scope = app.Services.CreateScope();
+                return checker.ResetOwner(scope.ServiceProvider.GetRequiredService<ServerDbContext>(), expectedVersion);
+            });
+            committed = true;
+            WatchCredentials(checker);
+            Changed?.Invoke();
+            return string.Empty;
+        }
+        catch (Exception ex)
+        {
+            _logger.Write(LOG_TAG, ex.GetType().Name);
+            return committed ? Strings.ServerResetDisplayFailed : Strings.ServerResetFailed;
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
     }
 
     internal void DismissCredentials()

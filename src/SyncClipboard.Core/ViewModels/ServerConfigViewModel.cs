@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
+using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.UserServices.ServerService;
 using SyncClipboard.Core.Utilities;
@@ -16,13 +17,16 @@ public partial class ServerConfigViewModel : ObservableObject
 
     private readonly ConfigManager _config;
     private readonly ServerService _service;
+    private readonly IMainWindowDialog _dialog;
     private Func<string, Task>? _copy;
+    private int _pageRevision;
     private ServerConfig Host => _config.GetConfig<ServerConfig>();
 
-    public ServerConfigViewModel(ConfigManager config, ServerService service)
+    public ServerConfigViewModel(ConfigManager config, ServerService service, IMainWindowDialog dialog)
     {
         _config = config;
         _service = service;
+        _dialog = dialog;
         var savedPort = Host.Port;
         Port = savedPort.ToString();
         _config.ListenConfig<ServerConfig>(value =>
@@ -118,6 +122,31 @@ public partial class ServerConfigViewModel : ObservableObject
     [RelayCommand]
     private static void OpenCustomConfigDescLink() => Sys.OpenWithDefaultApp(Strings.CustomConfigFileLink);
 
+    public string ResetMessage
+    {
+        get => _service.Running ? field : Strings.ServerWebRequiresRunning;
+        private set => SetProperty(ref field, value);
+    } = string.Empty;
+
+    private bool CanResetCredentials() => _service.Running;
+
+    [RelayCommand(CanExecute = nameof(CanResetCredentials))]
+    private async Task ResetCredentials()
+    {
+        if (_copy is null || _service.ResetVersion is not { } version)
+            return;
+
+        var page = _pageRevision;
+        var confirmed = await _dialog.ShowConfirmationAsync(Strings.ServerResetCredentials, Strings.ServerResetConfirm);
+        if (!confirmed || page != _pageRevision)
+            return;
+
+        CopyMessage = string.Empty;
+        var message = await _service.ResetCredentialsAsync(version);
+        if (page == _pageRevision && _service.Running)
+            ResetMessage = message;
+    }
+
     public bool ShowCredentials => _copy is not null && _service.Credentials.HasValue;
     public string InitialUserName => ShowCredentials ? _service.Credentials!.Value.UserName : string.Empty;
     public string InitialPassword => ShowCredentials ? _service.Credentials!.Value.Password : string.Empty;
@@ -136,7 +165,9 @@ public partial class ServerConfigViewModel : ObservableObject
         if (_copy is null)
             return;
 
+        _pageRevision++;
         _copy = null;
+        ResetMessage = string.Empty;
         Dismiss();
     }
 
@@ -154,21 +185,26 @@ public partial class ServerConfigViewModel : ObservableObject
         if (_copy is not { } copy || value.Length == 0)
             return;
 
+        var userName = InitialUserName;
         try
         {
             await copy(value);
-            if (ShowCredentials)
+            if (InitialUserName == userName)
                 CopyMessage = success;
         }
         catch
         {
-            if (ShowCredentials)
+            if (InitialUserName == userName)
                 CopyMessage = Strings.ServerCopyFailed;
         }
     }
 
     private void Refresh()
     {
+        if (!_service.Running)
+            ResetMessage = string.Empty;
+        OnPropertyChanged(nameof(ResetMessage));
+        ResetCredentialsCommand.NotifyCanExecuteChanged();
         if (!ShowCredentials)
             CopyMessage = string.Empty;
         OnPropertyChanged(nameof(StatusText));

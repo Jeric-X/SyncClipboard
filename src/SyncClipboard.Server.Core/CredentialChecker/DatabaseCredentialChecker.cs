@@ -171,6 +171,23 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
+    public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
+    {
+        CredentialVersion version;
+        (string UserName, string Password, string Hash) reset;
+        lock (_gate)
+        {
+            version = _current;
+            if (version.Revoked.Token != expectedVersion)
+                throw new InvalidOperationException("The server owner credentials have changed.");
+
+            reset = ServerAccountInitializer.ResetOwner(db, (version.UserName, version.PasswordHash));
+            _current = new(reset.UserName, reset.Hash, passwordChangeRequired: true);
+        }
+        Revoke(version);
+        return (reset.UserName, reset.Password);
+    }
+
     private CredentialChangeResult CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,
         CredentialVersion updated, Func<IQueryable<UserEntity>, int> save, CancellationToken token = default)
     {
@@ -188,8 +205,20 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
             _current = updated;
         }
-        version.Revoked.Cancel();
+        Revoke(version);
         return CredentialChangeResult.Success;
+    }
+
+    private static void Revoke(CredentialVersion version)
+    {
+        try
+        {
+            version.Revoked.Cancel();
+        }
+        catch (AggregateException)
+        {
+            // All callbacks ran. A failed disconnect cannot roll back the committed credentials.
+        }
     }
 
     internal static bool IsUserNameTooLong(string name) => name.EnumerateRunes().Count() > MaxUserNameRunes;

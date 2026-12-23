@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -505,7 +506,9 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
-    public async Task Rename_RevokesConnectionOnlyAfterSuccessfulWrite()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OwnerChange_RevokesConnectionsOnlyAfterSuccessfulWrite(bool reset)
     {
         await using var app = _host.Configure("user", Original);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -535,15 +538,50 @@ public class WebAuthenticationTests
             CREATE TRIGGER reject_rename BEFORE UPDATE OF UserName ON Users
             BEGIN SELECT RAISE(ABORT, 'blocked'); END
             """);
-        Assert.AreEqual(HttpStatusCode.InternalServerError, await Rename(browser, "new"));
+        var checker = AuthenticationTestHost.Credentials(app);
+        var version = checker.CredentialsChanged;
+        if (reset)
+            Assert.ThrowsExactly<SqliteException>(() => checker.ResetOwner(db, version));
+        else
+            Assert.AreEqual(HttpStatusCode.InternalServerError, await Rename(browser, "new"));
         Assert.AreEqual("user", _host.Owner().UserName);
         await CheckAccount(browser, false);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
         Assert.IsFalse(pending.IsCompleted);
         db.Database.ExecuteSqlRaw("DROP TRIGGER reject_rename");
-        Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, "new"));
+        if (reset)
+        {
+            var (name, password) = checker.ResetOwner(db, version);
+            await CheckAccount(browser, null);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(browser, Replacement));
+            Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(browser, password));
+            Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(browser, Replacement, name));
+            Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, password, name));
+            browser.DefaultRequestHeaders.Authorization = LoginHeader(name, password);
+            await CheckPendingPermissions(browser, canSync: false);
+        }
+        else
+            Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, "new"));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
         await Assert.ThrowsAsync<HttpRequestException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Reset_CannotOverwriteWebChangesMadeDuringConfirmation(bool rename)
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        await CompleteInitialChange(browser);
+        var checker = AuthenticationTestHost.Credentials(app);
+        var version = checker.CredentialsChanged;
+        var change = rename ? Rename(browser, "new") : ChangePassword(browser, Replacement, "changed");
+        Assert.AreEqual(HttpStatusCode.NoContent, await change);
+        using var db = _host.OpenDatabase();
+        Assert.ThrowsExactly<InvalidOperationException>(() => checker.ResetOwner(db, version));
+        Assert.IsTrue(checker.Check(rename ? "new" : "user", rename ? Replacement : "changed"));
     }
 
     [TestMethod]
