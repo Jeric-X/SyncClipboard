@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
@@ -9,6 +10,7 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Encodings.Web;
@@ -50,6 +52,12 @@ public class Web
         });
     }
 
+    internal static void RejectThrottledAuthentication(HttpResponse response, TimeSpan retryAfter)
+    {
+        response.StatusCode = StatusCodes.Status429TooManyRequests;
+        response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+    }
+
     private static void AddManagementServices(IServiceCollection services)
     {
         services.AddSingleton(provider =>
@@ -57,7 +65,8 @@ public class Web
             using var scope = provider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             var owner = db.Users.AsNoTracking().Single(user => user.UserId == HistoryService.HARD_CODED_USER_ID);
-            return new DatabaseCredentialChecker(owner);
+            return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
+                provider.GetService<IPasswordHasher<string>>());
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>

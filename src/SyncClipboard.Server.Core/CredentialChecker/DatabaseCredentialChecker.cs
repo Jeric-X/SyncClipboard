@@ -7,6 +7,7 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
 using System.Text;
 
 namespace SyncClipboard.Server.Core.CredentialChecker;
@@ -47,29 +48,61 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         IterationCount = Iterations
     }));
     private readonly string _userId;
+    private readonly AuthenticationFailureLimiter _limiter;
+    private readonly IPasswordHasher<string> _passwordHasher;
     private readonly Lock _gate = new();
     private volatile CredentialVersion _current;
 
-    internal DatabaseCredentialChecker(UserEntity owner)
+    internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
+        IPasswordHasher<string>? passwordHasher = null)
     {
         if (!ValidName(owner.UserName) || !ValidHash(owner.PasswordHash))
             throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
         _userId = owner.UserId;
+        _limiter = limiter ?? new(TimeProvider.System);
+        _passwordHasher = passwordHasher ?? Hasher;
         _current = new(owner.UserName, owner.PasswordHash, owner.PasswordChangeRequired, owner.AllowSyncBeforePasswordChange);
     }
 
     public CancellationToken CredentialsChanged => _current.Revoked.Token;
     public bool PasswordChangeRequired => _current.PasswordChangeRequired;
 
-    public bool Check(string name, string password) => Authenticate(name, password) is not null;
-
-    internal string? Authenticate(string name, string password)
+    // Local checks (including password generation during a reset) are independent of network attempts.
+    public bool Check(string name, string password)
     {
         var version = _current;
-        return name == version.UserName &&
-            Hasher.VerifyHashedPassword(name, version.PasswordHash, password) != PasswordVerificationResult.Failed &&
-            version == _current ? version.Id : null;
+        return name == version.UserName && VerifyPassword(version, password) && version == _current;
+    }
+
+    private bool VerifyPassword(CredentialVersion version, string password) =>
+        _passwordHasher.VerifyHashedPassword(version.UserName, version.PasswordHash, password) != PasswordVerificationResult.Failed;
+
+    internal (string? VersionId, TimeSpan RetryAfter) Authenticate(IPAddress? source, string name, string password)
+    {
+        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(password))
+            return (null, TimeSpan.Zero);
+
+        var retryAfter = _limiter.GetRetryAfter(source);
+        if (retryAfter > TimeSpan.Zero)
+            return (null, retryAfter);
+
+        var version = _current;
+        var userId = name == version.UserName ? _userId : null;
+        var (verified, delay) = _limiter.Verify(source, userId, () => VerifyCurrent(version, password));
+        return (verified == true ? version.Id : null, delay);
+    }
+
+    private bool? VerifyCurrent(CredentialVersion version, string password, string? sessionId = null)
+    {
+        var verified = VerifyPassword(version, password);
+        lock (_gate)
+        {
+            if (version != _current || (sessionId is not null && !version.WebSessions.Exists(s => s.Id == sessionId)))
+                return null;
+
+            return verified;
+        }
     }
 
     internal bool CanUseBasic(string? versionId, bool allowsLegacySync)
@@ -120,33 +153,37 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             _current.WebSessions.RemoveAll(s => s.Id == sessionId);
     }
 
-    internal CredentialChangeResult ChangePassword(ServerDbContext db, string? versionId, string? webSessionId,
-        string currentPassword, string newPassword, CancellationToken token)
+    internal (CredentialChangeResult Result, TimeSpan RetryAfter) ChangePassword(ServerDbContext db,
+        string? versionId, string? webSessionId, IPAddress? source, string currentPassword, string newPassword,
+        CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var version = _current;
-        var name = version.UserName;
-        if (versionId != version.Id)
-            return CredentialChangeResult.Unauthorized;
-        if (!Check(name, currentPassword))
-        {
-            // A concurrent credential change can also make verification fail.
-            lock (_gate)
-                return _current == version && version.WebSessions.Exists(s => s.Id == webSessionId)
-                    ? CredentialChangeResult.IncorrectCurrentPassword
-                    : CredentialChangeResult.Unauthorized;
-        }
+        if (versionId != version.Id || webSessionId is null)
+            return (CredentialChangeResult.Unauthorized, TimeSpan.Zero);
+        if (string.IsNullOrEmpty(currentPassword))
+            return (CredentialChangeResult.IncorrectCurrentPassword, TimeSpan.Zero);
 
+        // The session already identifies the account. Check both limits before hashing the current password.
+        var (verified, retryAfter) = _limiter.Verify(source, _userId,
+            () => VerifyCurrent(version, currentPassword, webSessionId));
+        if (verified is null)
+            return (CredentialChangeResult.Unauthorized, retryAfter);
+        if (!verified.Value)
+            return (CredentialChangeResult.IncorrectCurrentPassword, TimeSpan.Zero);
+
+        var name = version.UserName;
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword == currentPassword ||
             Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes)
             throw new ArgumentException("Choose a different, non-blank password that fits in the Basic header.");
 
         token.ThrowIfCancellationRequested();
         var updated = new CredentialVersion(name, Hasher.HashPassword(name, newPassword), passwordChangeRequired: false);
-        return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
+        var result = CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
             .SetProperty(user => user.PasswordChangeRequired, false)
             .SetProperty(user => user.AllowSyncBeforePasswordChange, false)), token);
+        return (result, TimeSpan.Zero);
     }
 
     internal CredentialChangeResult ChangeUserName(ServerDbContext db, string? versionId, string? webSessionId, string userName)
@@ -182,6 +219,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
                 throw new InvalidOperationException("The server owner credentials have changed.");
 
             reset = ServerAccountInitializer.ResetOwner(db, (version.UserName, version.PasswordHash));
+            _limiter.ClearAfterPasswordChange(_userId);
             _current = new(reset.UserName, reset.Hash, passwordChangeRequired: true);
         }
         Revoke(version);
@@ -203,6 +241,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             if (save(owner) != 1)
                 return CredentialChangeResult.Unauthorized;
 
+            if (updated.PasswordHash != version.PasswordHash)
+                _limiter.ClearAfterPasswordChange(_userId);
             _current = updated;
         }
         Revoke(version);

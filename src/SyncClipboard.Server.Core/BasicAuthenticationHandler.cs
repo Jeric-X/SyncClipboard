@@ -14,6 +14,8 @@ public class BasicAuthenticationHandler(
     ICredentialChecker checker
         ) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
+    private TimeSpan _retryAfter;
+
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         const string prefix = "Basic ";
@@ -38,6 +40,12 @@ public class BasicAuthenticationHandler(
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        if (_retryAfter > TimeSpan.Zero)
+        {
+            Web.RejectThrottledAuthentication(Response, _retryAfter);
+            return Task.CompletedTask;
+        }
+
         Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
         return base.HandleChallengeAsync(properties);
     }
@@ -47,7 +55,9 @@ public class BasicAuthenticationHandler(
         var identity = new ClaimsIdentity("Basic");
         if (checker is DatabaseCredentialChecker credentials)
         {
-            if (credentials.Authenticate(name, password) is not { } versionId)
+            var (versionId, retryAfter) = credentials.Authenticate(AuthenticationSource.GetIpAddress(Context), name, password);
+            _retryAfter = retryAfter;
+            if (versionId is null)
                 return null;
 
             identity.AddClaim(new Claim(WebAuthentication.CredentialVersionClaim, versionId));
