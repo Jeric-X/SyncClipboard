@@ -66,7 +66,7 @@ public class Web
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             var owner = db.Users.AsNoTracking().Single(user => user.UserId == HistoryService.HARD_CODED_USER_ID);
             return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
-                provider.GetService<IPasswordHasher<string>>());
+                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>());
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>

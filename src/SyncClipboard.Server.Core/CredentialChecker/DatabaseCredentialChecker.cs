@@ -36,6 +36,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         public bool AllowSyncBeforePasswordChange { get; } = allowSyncBeforePasswordChange;
         public int MaxUserNameBytes { get; set; }
         public List<WebSession> WebSessions { get; } = [];
+        public volatile BasicPasswordCache? BasicCache;
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public CancellationTokenSource Revoked { get; } = new();
     }
@@ -47,17 +48,19 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private readonly string _userId;
     private readonly AuthenticationFailureLimiter _limiter;
     private readonly IPasswordHasher<string> _passwordHasher;
+    private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
     private volatile CredentialVersion _current;
 
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
-        IPasswordHasher<string>? passwordHasher = null)
+        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null)
     {
         if (!ValidName(owner.UserName))
             throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
         _userId = owner.UserId;
-        _limiter = limiter ?? new(TimeProvider.System);
+        _clock = clock ?? TimeProvider.System;
+        _limiter = limiter ?? new(_clock);
         _passwordHasher = passwordHasher ?? Hasher;
         _current = new(owner.UserName, owner.PasswordHash, owner.PasswordChangeRequired, owner.AllowSyncBeforePasswordChange);
     }
@@ -89,7 +92,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal (string? VersionId, TimeSpan RetryAfter) Authenticate(IPAddress? source, string name, string password)
+    internal (string? VersionId, TimeSpan RetryAfter) Authenticate(IPAddress? source, string name, string password,
+        bool useBasicCache = false)
     {
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(password))
             return (null, TimeSpan.Zero);
@@ -100,18 +104,27 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
         var version = _current;
         var userId = name == version.UserName ? _userId : null;
-        var (verified, delay) = _limiter.Verify(source, userId, () => VerifyCurrent(version, password));
+        var (verified, delay) = _limiter.Verify(source, userId,
+            () => VerifyCurrent(version, password, useBasicCache: useBasicCache));
         return (verified == true ? version.Id : null, delay);
     }
 
-    private bool? VerifyCurrent(CredentialVersion version, string password, string? sessionId = null)
+    private bool? VerifyCurrent(CredentialVersion version, string password, string? sessionId = null,
+        bool useBasicCache = false)
     {
-        var verified = VerifyPassword(version, password);
+        var cached = useBasicCache && version.BasicCache?.Matches(password) == true;
+        var verified = cached || VerifyPassword(version, password);
         lock (_gate)
         {
             if (version != _current || (sessionId is not null && !version.WebSessions.Exists(s => s.Id == sessionId)))
                 return null;
 
+            // Concurrent cold requests may verify independently. Only the first success starts the lifetime.
+            if (useBasicCache && !cached && verified && version.BasicCache?.IsActive != true)
+            {
+                version.BasicCache?.Dispose();
+                version.BasicCache = new BasicPasswordCache(password, _clock);
+            }
             return verified;
         }
     }
@@ -262,6 +275,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
     private static void Revoke(CredentialVersion version)
     {
+        version.BasicCache?.Dispose();
         try
         {
             version.Revoked.Cancel();

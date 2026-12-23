@@ -55,7 +55,8 @@ public class BasicAuthenticationHandler(
         var identity = new ClaimsIdentity("Basic");
         if (checker is DatabaseCredentialChecker credentials)
         {
-            var (versionId, retryAfter) = credentials.Authenticate(AuthenticationSource.GetIpAddress(Context), name, password);
+            var (versionId, retryAfter) = credentials.Authenticate(
+                AuthenticationSource.GetIpAddress(Context), name, password, useBasicCache: true);
             _retryAfter = retryAfter;
             if (versionId is null)
                 return null;

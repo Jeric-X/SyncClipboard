@@ -88,8 +88,8 @@ public class AuthenticationProtectionTests
         return client;
     }
 
-    private static AuthenticationHeaderValue Basic(string password = "original") =>
-        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"owner:{password}")));
+    private static AuthenticationHeaderValue Basic(string password = "original", string name = "owner") =>
+        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{name}:{password}")));
 
     private Task<HttpResponseMessage> Login(HttpClient client, string userName = "owner", string password = "original") =>
         client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
@@ -124,6 +124,69 @@ public class AuthenticationProtectionTests
         var limiter = app.Services.GetRequiredService<AuthenticationFailureLimiter>();
         for (var i = 0; i < count; i++)
             Assert.IsFalse(limiter.Verify(ip, userId, () => false).Verified);
+    }
+
+    [TestMethod]
+    public async Task Basic_ReusesOnlyMatchingCredentialsForFiveMinutesWithoutRenewal()
+    {
+        const string password = "密码:🔑 ";
+        await using var app = Configure();
+        await app.StartAsync(Token);
+        using var browser = Client(app);
+        Expect(HttpStatusCode.NoContent, await Login(browser));
+        Expect(HttpStatusCode.NoContent, await Change(browser, newPassword: password));
+        var before = _hasher.Calls;
+        using var sync = Client(app);
+        sync.DefaultRequestHeaders.Authorization = Basic(password);
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Assert.AreEqual(before + 1, _hasher.Calls);
+
+        sync.DefaultRequestHeaders.Authorization = Basic(password, "other");
+        Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
+        sync.DefaultRequestHeaders.Authorization = Basic(password.TrimEnd());
+        Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
+        Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
+        Assert.AreEqual(before + 3, _hasher.Calls);
+
+        _clock.Advance(299);
+        sync.DefaultRequestHeaders.Authorization = Basic(password);
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Assert.AreEqual(before + 3, _hasher.Calls);
+        _clock.Advance(1);
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Assert.AreEqual(before + 4, _hasher.Calls);
+    }
+
+    [TestMethod]
+    public async Task Basic_WebLoginAndPasswordChangeAlwaysVerifyAndCredentialChangesInvalidateReuse()
+    {
+        await using var app = Configure(migrated: true);
+        await app.StartAsync(Token);
+        using var sync = Client(app);
+        sync.DefaultRequestHeaders.Authorization = Basic();
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        using var browser = Client(app);
+        var before = _hasher.Calls;
+        Expect(HttpStatusCode.NoContent, await Login(browser));
+        Expect(HttpStatusCode.NoContent, await Change(browser));
+        Assert.AreEqual(before + 2, _hasher.Calls);
+        Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
+        sync.DefaultRequestHeaders.Authorization = Basic("new");
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Expect(HttpStatusCode.NoContent, await Login(browser, password: "new"));
+        Expect(HttpStatusCode.NoContent, await browser.PutAsJsonAsync("/api/account/username", new { userName = "renamed" }, Token));
+        Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
+
+        var afterRename = _hasher.Calls;
+        sync.DefaultRequestHeaders.Authorization = Basic("new", "renamed");
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Expect(HttpStatusCode.OK, await sync.GetAsync("/api/time", Token));
+        Assert.AreEqual(afterRename + 1, _hasher.Calls);
+        using var db = _host.OpenDatabase();
+        var checker = AuthenticationTestHost.Credentials(app);
+        checker.ResetOwner(db, checker.CredentialsChanged);
+        Expect(HttpStatusCode.Unauthorized, await sync.GetAsync("/api/time", Token));
     }
 
     [TestMethod]
