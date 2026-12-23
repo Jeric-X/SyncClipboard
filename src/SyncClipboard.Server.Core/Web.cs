@@ -24,10 +24,15 @@ public class Web
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedPrefix;
-            foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
-                options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
+            AddKnownProxies(options, builder.Configuration);
         });
         return Configure(builder, useSwagger: false, webRoot);
+    }
+
+    private static void AddKnownProxies(ForwardedHeadersOptions options, IConfiguration configuration)
+    {
+        foreach (var proxy in configuration.GetSection("ForwardedHeaders:KnownProxies").GetChildren())
+            options.KnownProxies.Add(IPAddress.Parse(proxy.Value!));
     }
 
     private static void AddManagementServices(IServiceCollection services)
@@ -109,7 +114,14 @@ public class Web
         }
 
         if (standalone)
+        {
+            // An invalid forwarded address must not prevent applying the external scheme and path base.
             app.UseForwardedHeaders();
+            var addressOptions = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor };
+            AddKnownProxies(addressOptions, app.Configuration);
+            app.UseWhen(context => context.Connection.RemoteIpAddress is not null,
+                branch => branch.UseForwardedHeaders(addressOptions));
+        }
 
         if (!WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
@@ -132,6 +144,9 @@ public class Web
                 ContentRootPath = serverConfig.Path,
             }
         );
+
+        // Embedded servers have no trusted proxies, even if the host enables automatic forwarding.
+        builder.Services.Configure<ForwardedHeadersOptions>(options => options.ForwardedHeaders = ForwardedHeaders.None);
 
         if (serverConfig.EnableCustomConfigurationFile)
         {
