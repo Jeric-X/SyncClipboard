@@ -35,6 +35,7 @@ public class ServerService : Service
 
     internal event Action? Changed;
     internal string StatusText { get; private set; } = Strings.ServerStopped;
+    internal bool IsTransitioning { get; private set; }
     internal bool HasError { get; private set; }
     internal bool Running => Application is not null && !Application.Lifetime.ApplicationStopping.IsCancellationRequested;
     internal Uri? WebAddress => Running && File.Exists(Path.Combine(_webRoot, "index.html")) ? LocalAddress(Application!.Urls) : null;
@@ -96,7 +97,7 @@ public class ServerService : Service
             if (Application is { } previous)
             {
                 Application = null;
-                Report(Strings.ServerStopping);
+                Report(Strings.ServerStopping, transitioning: true);
                 await StopHostAsync(previous);
             }
 
@@ -149,7 +150,7 @@ public class ServerService : Service
 
     private async Task StartHostAsync(int revision)
     {
-        Report(Strings.ServerStarting);
+        Report(Strings.ServerStarting, transitioning: true);
         var config = _config.GetConfig<ServerConfig>();
         var options = new ServerPara(config.Port, _directory, config.EnableHttps, config.CertificatePemPath,
             config.CertificatePemKeyPath, config.EnableCustomConfigurationFile, config.CustomConfigurationFilePath, _diagnose);
@@ -241,9 +242,10 @@ public class ServerService : Service
         Changed?.Invoke();
     }
 
-    private void Report(string message, bool error = false)
+    private void Report(string message, bool error = false, bool transitioning = false)
     {
         StatusText = message;
+        IsTransitioning = transitioning;
         HasError = error;
         _tray.SetStatusString(SERVICE_NAME, message, error);
         Changed?.Invoke();

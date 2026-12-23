@@ -106,9 +106,9 @@ public class EmbeddedServerTests
         Assert.IsTrue(_page.CanOpenWebUI);
         Assert.IsFalse(_page.CanRetry);
         Assert.AreEqual(Strings.ServerRunning, _page.StatusText);
-        using var client = new HttpClient { BaseAddress = new Uri(_page.WebDescription) };
+        using var client = new HttpClient { BaseAddress = _server.WebAddress };
         client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
-        Assert.AreEqual("embedded", await client.GetStringAsync(_page.WebDescription, Token));
+        Assert.AreEqual("embedded", await client.GetStringAsync(client.BaseAddress, Token));
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         var login = new { userName = copied[0], password = copied[1] };
         using var response = await client.PostAsJsonAsync("/api/session", login, Token);
@@ -155,8 +155,7 @@ public class EmbeddedServerTests
     {
         _config.SetNode(ServerConfig.ConfigKey, JsonNode.Parse("""{"UserName":"user","Password":"legacy","MaxHistoryCount":17}"""));
         _config.SetNode("Remote", JsonNode.Parse("""{"Password":"remote"}"""));
-        _page.Port = "5678";
-        _page.SavePort();
+        _page.SavePort(5678);
         ConfigureEndpoint();
         var data = Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
         var database = Path.Combine(data.FullName, "server.db");
@@ -250,7 +249,7 @@ public class EmbeddedServerTests
         Assert.IsTrue(File.Exists(marker));
         Assert.IsTrue(_page.ShowCredentials && _page.InitialPassword != previous);
         Assert.IsEmpty(_page.ResetMessage);
-        using var client = new HttpClient { BaseAddress = new Uri(_page.WebDescription) };
+        using var client = new HttpClient { BaseAddress = _server.WebAddress };
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         var login = new { userName = _page.InitialUserName, password = _page.InitialPassword };
         using var response = await client.PostAsJsonAsync("/api/session", login, Token);
@@ -278,7 +277,8 @@ public class EmbeddedServerTests
         _page.PageOpened(_ => Task.CompletedTask);
         Assert.IsTrue(_page.CanOpenWebUI);
         Assert.IsFalse(_page.ShowCredentials);
-        var address = new Uri(_page.WebDescription);
+        var address = _server.WebAddress;
+        Assert.IsNotNull(address);
         await scenario.AssertLockedOutAsync(address, hash);
 
         await _page.ResetCredentialsCommand.ExecuteAsync(null);
@@ -295,7 +295,7 @@ public class EmbeddedServerTests
         _server.Start();
         await _transition;
         _page.PageOpened(_ => Task.CompletedTask);
-        using var oldClient = new HttpClient { BaseAddress = new Uri(_page.WebDescription) };
+        using var oldClient = new HttpClient { BaseAddress = _server.WebAddress };
         oldClient.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String("user:legacy"u8));
         var path = Path.Combine(_host.Root, "saved.txt");
         File.WriteAllText(path, "attachment");
@@ -311,7 +311,7 @@ public class EmbeddedServerTests
         using var denied = await oldClient.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
         await _server.RestartAsync();
-        using var client = new HttpClient { BaseAddress = new Uri(_page.WebDescription) };
+        using var client = new HttpClient { BaseAddress = _server.WebAddress };
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         using var login = await client.PostAsJsonAsync("/api/session", new { userName = name, password }, Token);
         login.EnsureSuccessStatusCode();

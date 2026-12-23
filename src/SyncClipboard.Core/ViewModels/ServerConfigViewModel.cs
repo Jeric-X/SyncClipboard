@@ -27,18 +27,7 @@ public partial class ServerConfigViewModel : ObservableObject
         _config = config;
         _service = service;
         _dialog = dialog;
-        var savedPort = Host.Port;
-        Port = savedPort.ToString();
-        _config.ListenConfig<ServerConfig>(value =>
-        {
-            if (value.Port != savedPort)
-            {
-                savedPort = value.Port;
-                Port = savedPort.ToString();
-                PortError = string.Empty;
-            }
-            OnPropertyChanged(string.Empty);
-        });
+        _config.ListenConfig<ServerConfig>(_ => OnPropertyChanged(string.Empty));
         _service.Changed += Refresh;
     }
 
@@ -81,32 +70,24 @@ public partial class ServerConfigViewModel : ObservableObject
     public bool ShowHttpsConfig => !EnableCustomConfigurationFile;
     public bool ShowHttpsCertConfig => EnableHttps && !EnableCustomConfigurationFile;
 
-    [ObservableProperty]
-    private string port;
+    public ushort Port => Host.Port;
 
-    [ObservableProperty]
-    private string portError = string.Empty;
+    public static bool TryParsePort(string? text, out ushort port) => ushort.TryParse(text, out port) && port > 0;
 
-    public void SavePort()
+    public void SavePort(ushort port)
     {
-        if (!ushort.TryParse(Port, out var value) || value == 0)
-        {
-            PortError = Strings.PortRangeIs;
-            return;
-        }
-
+        ArgumentOutOfRangeException.ThrowIfZero(port);
         var host = Host;
-        if (value != host.Port)
-            _config.SetConfig(host with { Port = value });
-
-        Port = Host.Port.ToString();
-        PortError = string.Empty;
+        if (port != host.Port)
+            _config.SetConfig(host with { Port = port });
     }
 
     public string StatusText => _service.StatusText;
+    public bool CanToggleServer => !_service.IsTransitioning;
     public bool CanRetry => _service.HasError;
+    public string ServerDescription => _service.IsTransitioning || _service.HasError ? StatusText : Strings.ServerDescription;
     public bool CanOpenWebUI => _service.WebAddress is not null;
-    public string WebDescription => _service.WebAddress?.AbsoluteUri ??
+    public string? WebDescription => CanOpenWebUI ? null :
         (_service.Running ? Strings.ServerWebUnavailable : Strings.ServerWebRequiresRunning);
 
     [RelayCommand]
@@ -122,11 +103,12 @@ public partial class ServerConfigViewModel : ObservableObject
     [RelayCommand]
     private static void OpenCustomConfigDescLink() => Sys.OpenWithDefaultApp(Strings.CustomConfigFileLink);
 
-    public string ResetMessage
-    {
-        get => _service.Running ? field : Strings.ServerWebRequiresRunning;
-        private set => SetProperty(ref field, value);
-    } = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RecoveryDescription))]
+    public partial string ResetMessage { get; private set; } = string.Empty;
+
+    public string RecoveryDescription => !_service.Running ? Strings.ServerWebRequiresRunning :
+        string.IsNullOrEmpty(ResetMessage) ? Strings.ServerRecoveryDescription : ResetMessage;
 
     private bool CanResetCredentials() => _service.Running;
 
@@ -203,11 +185,13 @@ public partial class ServerConfigViewModel : ObservableObject
     {
         if (!_service.Running)
             ResetMessage = string.Empty;
-        OnPropertyChanged(nameof(ResetMessage));
+        OnPropertyChanged(nameof(RecoveryDescription));
         ResetCredentialsCommand.NotifyCanExecuteChanged();
         if (!ShowCredentials)
             CopyMessage = string.Empty;
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CanToggleServer));
+        OnPropertyChanged(nameof(ServerDescription));
         OnPropertyChanged(nameof(CanRetry));
         OnPropertyChanged(nameof(CanOpenWebUI));
         OnPropertyChanged(nameof(WebDescription));

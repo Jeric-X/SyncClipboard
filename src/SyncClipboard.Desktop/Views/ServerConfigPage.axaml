@@ -19,77 +19,35 @@
         </Style>
     </UserControl.Styles>
     <StackPanel Spacing="10">
-        <Border Padding="16"
-                CornerRadius="8"
-                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                IsVisible="{Binding ShowCredentials, Mode=OneWay}">
-            <StackPanel Spacing="10">
-                <TextBlock TextWrapping="Wrap" Text="{x:Static i18n:Strings.ServerInitialCredentials}" FontWeight="SemiBold" />
-                <Grid ColumnDefinitions="Auto,*,Auto"
-                      RowDefinitions="Auto,Auto"
-                      ColumnSpacing="12"
-                      RowSpacing="8">
-                    <TextBlock Grid.Row="0" VerticalAlignment="Center" Text="{x:Static i18n:Strings.UserName}" />
-                    <TextBlock Grid.Column="1"
-                               Grid.Row="0"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Text="{Binding InitialUserName, Mode=OneWay}" />
-                    <Button Content="{x:Static i18n:Strings.ServerCopyUserName}"
-                            Command="{Binding CopyUserNameCommand, Mode=OneWay}"
-                            Grid.Column="2"
-                            Grid.Row="0"
-                            HorizontalAlignment="Stretch" />
-                    <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="{x:Static i18n:Strings.Password}" />
-                    <TextBlock Grid.Column="1"
-                               Grid.Row="1"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Text="{Binding InitialPassword, Mode=OneWay}" />
-                    <Button Content="{x:Static i18n:Strings.ServerCopyPassword}"
-                            Command="{Binding CopyPasswordCommand, Mode=OneWay}"
-                            Grid.Column="2"
-                            Grid.Row="1"
-                            HorizontalAlignment="Stretch" />
-                </Grid>
-                <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock VerticalAlignment="Center" Text="{Binding CopyMessage, Mode=OneWay}" />
-                    <Button Content="{x:Static i18n:Strings.ServerDismiss}" Command="{Binding DismissCommand, Mode=OneWay}" Grid.Column="1" />
-                </Grid>
-            </StackPanel>
-        </Border>
-        <ui:FASettingsExpander Header="{x:Static i18n:Strings.Server}" Description="{x:Static i18n:Strings.ServerDescription}" IsExpanded="True">
+        <ui:FASettingsExpander Header="{x:Static i18n:Strings.BuiltInServer}" Description="{Binding ServerDescription, Mode=OneWay}" IsExpanded="True">
             <ui:FASettingsExpander.IconSource>
                 <ui:FAFontIconSource Glyph="&#xE753;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
             </ui:FASettingsExpander.IconSource>
             <ui:FASettingsExpander.Footer>
-                <ToggleSwitch OnContent="{x:Static i18n:Strings.On}" OffContent="{x:Static i18n:Strings.Off}" IsChecked="{Binding ServerEnable, Mode=TwoWay}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="{x:Static i18n:Strings.Retry}" Command="{Binding RetryCommand, Mode=OneWay}" IsVisible="{Binding CanRetry, Mode=OneWay}" />
+                    <ToggleSwitch IsEnabled="{Binding CanToggleServer, Mode=OneWay}"
+                                  AutomationProperties.Name="{x:Static i18n:Strings.BuiltInServer}"
+                                  OnContent="{x:Static i18n:Strings.On}"
+                                  OffContent="{x:Static i18n:Strings.Off}"
+                                  IsChecked="{Binding ServerEnable, Mode=TwoWay}" />
+                </StackPanel>
             </ui:FASettingsExpander.Footer>
             <ui:FASettingsExpander.Items>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Status}" Description="{Binding StatusText, Mode=OneWay}">
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Port}" IsVisible="{Binding ShowHttpsConfig, Mode=OneWay}">
                     <ui:FASettingsExpanderItem.Footer>
-                        <Button Content="{x:Static i18n:Strings.Retry}" Command="{Binding RetryCommand, Mode=OneWay}" IsVisible="{Binding CanRetry, Mode=OneWay}" />
+                        <Button MinWidth="96"
+                                Click="EditPort"
+                                AutomationProperties.Name="{x:Static i18n:Strings.EditPort}"
+                                ToolTip.Tip="{x:Static i18n:Strings.EditPort}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock VerticalAlignment="Center" Text="{Binding Port, Mode=OneWay}" />
+                                <ui:FAFontIcon Glyph="&#xE70F;" FontSize="14" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                            </StackPanel>
+                        </Button>
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.ServerManage}" Description="{Binding WebDescription, Mode=OneWay}">
-                    <ui:FASettingsExpanderItem.Footer>
-                        <Button Content="{x:Static i18n:Strings.OpenWebUI}" Command="{Binding OpenWebUICommand, Mode=OneWay}" IsEnabled="{Binding CanOpenWebUI, Mode=OneWay}" />
-                    </ui:FASettingsExpanderItem.Footer>
-                </ui:FASettingsExpanderItem>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.ServerAccountRecovery}" Description="{Binding ResetMessage, Mode=OneWay}">
-                    <ui:FASettingsExpanderItem.Footer>
-                        <Button Content="{x:Static i18n:Strings.ServerResetCredentials}" Command="{Binding ResetCredentialsCommand, Mode=OneWay}" />
-                    </ui:FASettingsExpanderItem.Footer>
-                </ui:FASettingsExpanderItem>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Port}" Description="{Binding PortError, Mode=OneWay}" IsVisible="{Binding ShowHttpsConfig, Mode=OneWay}">
-                    <ui:FASettingsExpanderItem.Footer>
-                        <TextBox Width="96"
-                                 Text="{Binding Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 LostFocus="PortLostFocus"
-                                 KeyDown="PortKeyDown" />
-                    </ui:FASettingsExpanderItem.Footer>
-                </ui:FASettingsExpanderItem>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.EnableCustomConfigurationFile}" Description="{x:Static i18n:Strings.CustomConfigFileDescription}">
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.EnableCustomConfigurationFile}">
                     <ui:FASettingsExpanderItem.Footer>
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <Button Classes="icon" Command="{Binding OpenCustomConfigDescLinkCommand}">
@@ -123,6 +81,79 @@
                         <Button Classes="icon" Click="SetCertificatePemKeyPath">
                             <ui:FAFontIcon Glyph="&#xE838;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                         </Button>
+                    </ui:FASettingsExpanderItem.Footer>
+                </ui:FASettingsExpanderItem>
+            </ui:FASettingsExpander.Items>
+        </ui:FASettingsExpander>
+        <ui:FASettingsExpander Header="{x:Static i18n:Strings.ServerCredentialsTitle}"
+                               Description="{x:Static i18n:Strings.ServerInitialCredentials}"
+                               IsExpanded="True"
+                               IsVisible="{Binding ShowCredentials, Mode=OneWay}">
+            <ui:FASettingsExpander.IconSource>
+                <ui:FAFontIconSource Glyph="&#xE8D7;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock VerticalAlignment="Center" Text="{Binding CopyMessage, Mode=OneWay}" />
+                    <Button Classes="icon"
+                            ToolTip.Tip="{x:Static i18n:Strings.ServerDismiss}"
+                            AutomationProperties.Name="{x:Static i18n:Strings.ServerDismiss}"
+                            Command="{Binding DismissCommand, Mode=OneWay}">
+                        <ui:FAFontIcon Glyph="&#xE711;" FontSize="16" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                    </Button>
+                </StackPanel>
+            </ui:FASettingsExpander.Footer>
+            <ui:FASettingsExpander.Items>
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.UserName}">
+                    <ui:FASettingsExpanderItem.Footer>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <SelectableTextBlock VerticalAlignment="Center"
+                                                 FontFamily="Menlo,Consolas,DejaVu Sans Mono,$Default"
+                                                 TextWrapping="Wrap"
+                                                 Text="{Binding InitialUserName, Mode=OneWay}" />
+                            <Button Grid.Column="1"
+                                    Classes="icon"
+                                    ToolTip.Tip="{x:Static i18n:Strings.ServerCopyUserName}"
+                                    AutomationProperties.Name="{x:Static i18n:Strings.ServerCopyUserName}"
+                                    Command="{Binding CopyUserNameCommand, Mode=OneWay}">
+                                <ui:FAFontIcon Glyph="&#xE8C8;" FontSize="16" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                            </Button>
+                        </Grid>
+                    </ui:FASettingsExpanderItem.Footer>
+                </ui:FASettingsExpanderItem>
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.Password}">
+                    <ui:FASettingsExpanderItem.Footer>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <SelectableTextBlock VerticalAlignment="Center"
+                                                 FontFamily="Menlo,Consolas,DejaVu Sans Mono,$Default"
+                                                 TextWrapping="Wrap"
+                                                 Text="{Binding InitialPassword, Mode=OneWay}" />
+                            <Button Grid.Column="1"
+                                    Classes="icon"
+                                    ToolTip.Tip="{x:Static i18n:Strings.ServerCopyPassword}"
+                                    AutomationProperties.Name="{x:Static i18n:Strings.ServerCopyPassword}"
+                                    Command="{Binding CopyPasswordCommand, Mode=OneWay}">
+                                <ui:FAFontIcon Glyph="&#xE8C8;" FontSize="16" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                            </Button>
+                        </Grid>
+                    </ui:FASettingsExpanderItem.Footer>
+                </ui:FASettingsExpanderItem>
+            </ui:FASettingsExpander.Items>
+        </ui:FASettingsExpander>
+        <ui:FASettingsExpander Header="{x:Static i18n:Strings.ServerManage}"
+                               Description="{Binding WebDescription, Mode=OneWay}"
+                               IsExpanded="True"
+                               IsVisible="{Binding ServerEnable, Mode=OneWay}">
+            <ui:FASettingsExpander.IconSource>
+                <ui:FAFontIconSource Glyph="&#xE774;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+                <Button Content="{x:Static i18n:Strings.OpenWebUI}" Command="{Binding OpenWebUICommand, Mode=OneWay}" IsEnabled="{Binding CanOpenWebUI, Mode=OneWay}" />
+            </ui:FASettingsExpander.Footer>
+            <ui:FASettingsExpander.Items>
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.ServerAccountRecovery}" Description="{Binding RecoveryDescription, Mode=OneWay}">
+                    <ui:FASettingsExpanderItem.Footer>
+                        <Button Content="{x:Static i18n:Strings.ServerResetAction}" AutomationProperties.Name="{x:Static i18n:Strings.ServerResetCredentials}" Command="{Binding ResetCredentialsCommand, Mode=OneWay}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
             </ui:FASettingsExpander.Items>
