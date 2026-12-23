@@ -102,6 +102,48 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Reset_BlocksAllBusinessUntilWebPasswordChange(bool pendingUpgrade)
+    {
+        File.WriteAllText(_host.LegacyPath, """{"AppSettings":{"UserName":"user","Password":"original"}}""");
+        await using (var original = _host.Configure())
+        {
+            await original.StartAsync(Token);
+            using var browser = Browser(original);
+            if (!pendingUpgrade)
+                await CompleteInitialChange(browser);
+            await original.StopAsync(Token);
+        }
+
+        File.WriteAllText(Path.Combine(_host.Root, "reset-password"), "");
+        using var output = new StringWriter();
+        _host.Open(output: output);
+        var (name, temporary) = StandaloneAccountResetTests.ReadCredentials(output.ToString());
+        await using var app = _host.Configure();
+        await app.StartAsync(Token);
+        using var client = Browser(app);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(client, pendingUpgrade ? Original : Replacement));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, temporary, name));
+        await CheckAccount(client, true, name);
+        Assert.AreEqual(HttpStatusCode.BadRequest, await ChangePassword(client, temporary, temporary));
+        client.DefaultRequestHeaders.Authorization = LoginHeader(name, temporary);
+        await CheckPendingPermissions(client, canSync: false);
+
+        client.DefaultRequestHeaders.Authorization = null;
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(client, temporary, Replacement));
+        await CheckAccount(client, null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(client, temporary, name));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Replacement, name));
+        await CheckAccount(client, false, name);
+        using var settings = await client.GetAsync("/api/account/history-settings", Token);
+        Assert.AreEqual(HttpStatusCode.OK, settings.StatusCode);
+        client.DefaultRequestHeaders.Authorization = LoginHeader(name, Replacement);
+        using var time = await client.GetAsync("/api/time", Token);
+        Assert.AreEqual(HttpStatusCode.OK, time.StatusCode);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task PendingPassword_OnlyMigratedCredentialsCanSync(bool migrated)
@@ -121,6 +163,18 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client));
         client.DefaultRequestHeaders.Authorization = Basic;
         await CheckAccount(client, true);
+        await CheckPendingPermissions(client, migrated);
+
+        using var logout = await client.DeleteAsync("/api/session", Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
+        await CheckAccount(client, null);
+    }
+
+    private static AuthenticationHeaderValue LoginHeader(string name, string password) =>
+        new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{name}:{password}")));
+
+    private async Task CheckPendingPermissions(HttpClient client, bool canSync)
+    {
         Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(client, "other"));
         using var settings = await client.GetAsync("/api/account/history-settings", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, settings.StatusCode);
@@ -131,7 +185,7 @@ public class WebAuthenticationTests
         using var clear = await client.DeleteAsync("/api/history/clear", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, clear.StatusCode);
 
-        var expected = migrated ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
+        var expected = canSync ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
         foreach (var path in new[] { "/api/time", "/api/version", "/api/capabilities", "/SyncClipboard.json" })
         {
             using var response = await client.GetAsync(path, Token);
@@ -143,7 +197,7 @@ public class WebAuthenticationTests
         Assert.AreEqual(expected, query.StatusCode);
         using var negotiate = await client.PostAsync(SignalRConstants.HubPath + "/negotiate", null, Token);
         Assert.AreEqual(expected, negotiate.StatusCode);
-        if (!migrated)
+        if (!canSync)
         {
             using var connect = await client.GetAsync(SignalRConstants.HubPath, Token);
             Assert.AreEqual(HttpStatusCode.Forbidden, connect.StatusCode);
@@ -158,10 +212,6 @@ public class WebAuthenticationTests
             using var db = _host.OpenDatabase();
             Assert.IsEmpty(db.HistoryRecords);
         }
-
-        using var logout = await client.DeleteAsync("/api/session", Token);
-        Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
-        await CheckAccount(client, null);
     }
 
     [TestMethod]
