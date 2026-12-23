@@ -8,7 +8,6 @@ using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
-using System.Net;
 
 namespace SyncClipboard.Test.Server.Authentication;
 
@@ -23,21 +22,12 @@ internal sealed class AuthenticationTestHost : IDisposable
     }.ToString();
 
     public WebApplication Configure(string? name = null, string? password = null, TextWriter? output = null,
-        string? webRoot = null, IPAddress? peer = null)
+        string? webRoot = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = Root });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddJsonFile(LegacyPath, optional: true, reloadOnChange: false);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        if (peer is not null)
-        {
-            builder.WebHost.ConfigureKestrel(server => server.ConfigureEndpointDefaults(endpoint =>
-                endpoint.Use(next => connection =>
-                {
-                    connection.RemoteEndPoint = new IPEndPoint(peer, 12345);
-                    return next(connection);
-                })));
-        }
         return Web.ConfigureStandalone(builder, key => key switch
         {
             "SYNCCLIPBOARD_USERNAME" => name,
