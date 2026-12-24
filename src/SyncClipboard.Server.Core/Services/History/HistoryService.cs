@@ -795,30 +795,47 @@ public class HistoryService
         }
     }
 
+    internal long GetHistoryFileBytes(string userId, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var directory = new DirectoryInfo(_profileEnv.GetUserHistoryDir(userId));
+        if (!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            return 0;
+
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        long bytes = 0;
+        try
+        {
+            foreach (var file in directory.EnumerateFiles("*", options))
+            {
+                token.ThrowIfCancellationRequested();
+                bytes += file.Length;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "Cannot read all history file sizes for {UserId}.", userId);
+        }
+        return bytes;
+    }
+
+    internal async Task<long> GetInstanceHistoryFileBytesAsync(CancellationToken token)
+    {
+        var userIds = await _dbContext.Users.Select(user => user.UserId).ToListAsync(token);
+        return userIds.Sum(id => GetHistoryFileBytes(id, token));
+    }
+
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        var records = await RecordsFor(userId).ToListAsync(token);
-
+        var records = await RecordsFor(userId).Select(r => new { r.Stared, r.IsDeleted }).ToListAsync(token);
         var totalCount = records.Count;
         var starredCount = records.Count(r => r.Stared);
         var deletedCount = records.Count(r => r.IsDeleted);
-        var activeCount = records.Count(r => !r.IsDeleted);
-
-        var directory = _profileEnv.GetUserHistoryDir(userId);
-        long totalFileSizeBytes = 0;
-        if (Directory.Exists(directory))
-        {
-            try
-            {
-                var dirInfo = new DirectoryInfo(directory);
-                totalFileSizeBytes = dirInfo.EnumerateFiles("*", SearchOption.AllDirectories)
-                    .Sum(file => file.Length);
-            }
-            catch { }
-        }
+        var activeCount = totalCount - deletedCount;
+        var totalFileSizeBytes = GetHistoryFileBytes(userId, token);
 
         // 转换为MB，保留两位小数
         double totalFileSizeMB = totalFileSizeBytes / (1024.0 * 1024.0);
