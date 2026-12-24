@@ -30,8 +30,9 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
     [Authorize(Policy = WebAuthentication.Cookie)]
     [ChangesCredentials]
     [HttpPut("api/account/username")]
-    public Task<IActionResult> ChangeUserName(UserNameChangeRequest request) =>
-        SaveChange((version, session) => (credentials.ChangeUserName(db, version, session, request.UserName), TimeSpan.Zero));
+    public Task<IActionResult> ChangeUserName(UserNameChangeRequest request, CancellationToken token) =>
+        SaveChange((version, session) =>
+            (credentials.ChangeUserName(db, User.GetUserId(), version, session, request.UserName, token), TimeSpan.Zero));
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed class InitialCredentialsRequest
@@ -44,14 +45,14 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
     [ChangesCredentials]
     [HttpPut("api/account/initial-credentials")]
     public Task<IActionResult> SetInitialCredentials(InitialCredentialsRequest request, CancellationToken token) =>
-        SaveChange((version, session) => credentials.SetInitialCredentials(db, version, session,
+        SaveChange((version, session) => credentials.SetInitialCredentials(db, User.GetUserId(), version, session,
             AuthenticationSource.GetIpAddress(HttpContext), request.UserName, request.NewPassword, token));
 
     [Authorize(Policy = WebAuthentication.Cookie)]
     [ChangesCredentials]
     [HttpPut("api/account/password")]
     public Task<IActionResult> ChangePassword(PasswordChangeRequest request, CancellationToken token) =>
-        SaveChange((version, session) => credentials.ChangePassword(db, version, session,
+        SaveChange((version, session) => credentials.ChangePassword(db, User.GetUserId(), version, session,
             AuthenticationSource.GetIpAddress(HttpContext), request.CurrentPassword, request.NewPassword, token));
 
     private async Task<IActionResult> SaveChange(

@@ -126,10 +126,10 @@ internal static class WebAuthentication
         var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
         var versionId = context.Principal?.FindFirstValue(CredentialVersionClaim);
         var sessionId = context.Principal?.FindFirstValue(ClaimTypes.Sid);
-        var revoked = credentials.GetCredentialRevocation(versionId);
         var now = (context.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (revoked.IsCancellationRequested || !credentials.IsWebSessionActive(userId, sessionId, now))
+        var revoked = credentials.GetWebSessionRevocation(userId, versionId, sessionId, now);
+        if (revoked.IsCancellationRequested)
         {
             context.RejectPrincipal();
         }
