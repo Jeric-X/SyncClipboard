@@ -14,5 +14,7 @@ public sealed class UserEntity
     public UserRole Role { get; init; } = UserRole.User;
     public string? Group { get; init; }
     public bool AllowSyncBeforePasswordChange { get; set; }
+    public long? QuotaStorageBytes { get; set; }
+    public int? QuotaHistoryCount { get; set; }
     public required bool PasswordChangeRequired { get; set; }
 }

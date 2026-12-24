@@ -11,10 +11,32 @@ namespace SyncClipboard.Server.Core.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
+                name: "StorageQuotas",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "INTEGER", nullable: false),
+                    InstanceBytes = table.Column<long>(type: "INTEGER", nullable: false),
+                    DefaultStorageBytes = table.Column<long>(type: "INTEGER", nullable: false),
+                    DefaultHistoryCount = table.Column<int>(type: "INTEGER", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_StorageQuotas", x => x.Id);
+                    table.CheckConstraint("CK_StorageQuotas_Instance", "Id = 1");
+                });
+
+            migrationBuilder.InsertData(
+                table: "StorageQuotas",
+                columns: ["Id", "InstanceBytes", "DefaultStorageBytes", "DefaultHistoryCount"],
+                values: [1, 21474836480L, 2147483648L, 10000]);
+
+            migrationBuilder.CreateTable(
                 name: "Users",
                 columns: table => new
                 {
                     UserId = table.Column<string>(type: "TEXT", nullable: false),
+                    QuotaStorageBytes = table.Column<long>(type: "INTEGER", nullable: true),
+                    QuotaHistoryCount = table.Column<int>(type: "INTEGER", nullable: true),
                     UserName = table.Column<string>(type: "TEXT", nullable: false),
                     PasswordHash = table.Column<string>(type: "TEXT", nullable: false),
                     Role = table.Column<string>(type: "TEXT", nullable: false, defaultValue: "User"),
@@ -65,6 +87,9 @@ namespace SyncClipboard.Server.Core.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropTable(
+                name: "StorageQuotas");
+
             migrationBuilder.DropTable(
                 name: "UserHistorySettings");
 
