@@ -1,86 +1,34 @@
 namespace SyncClipboard.Server.Core.Services.History;
 
-class HistoryCleaner(IServiceProvider serviceProvider, ILogger<HistoryCleaner> logger) : IHostedService
+internal sealed class HistoryCleaner(IServiceScopeFactory scopes, ILogger<HistoryCleaner> logger) : BackgroundService
 {
-    private readonly CancellationTokenSource _cts = new();
-    public Task StartAsync(CancellationToken _)
-    {
-        CleanDeletedHistoryTask();
-        ApplyRetentionPoliciesTask();
-        CleanOrphanedFoldersTask();
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
+        RunAsync(TimeSpan.FromHours(12), "deleted records",
+            (service, token) => service.RemoveOutOfDateDeletedRecords(token), stoppingToken),
+        RunAsync(TimeSpan.FromMinutes(10), "retention policies",
+            (service, token) => service.ApplyRetentionPoliciesAsync(token), stoppingToken),
+        RunAsync(TimeSpan.FromHours(12), "orphaned folders",
+            (service, token) => service.CleanOrphanedFolders(token), stoppingToken));
 
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken)
+    private async Task RunAsync(TimeSpan interval, string operation,
+        Func<HistoryService, CancellationToken, Task> clean, CancellationToken stoppingToken)
     {
-        _cts.Cancel();
-        return Task.CompletedTask;
-    }
-
-    private void ApplyRetentionPoliciesTask()
-    {
-        Task.Factory.StartNew(async () =>
+        // SQLite can complete synchronously. Let all three loops start independently.
+        await Task.Yield();
+        while (!stoppingToken.IsCancellationRequested)
         {
-            while (!_cts.IsCancellationRequested)
+            try
             {
-                try
-                {
-                    using var scope = serviceProvider.CreateScope();
-                    var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.ApplyRetentionPoliciesAsync(_cts.Token);
-                }
-                catch (Exception ex) when (!_cts.IsCancellationRequested)
-                {
-                    logger.LogError(ex, "Error occurred when cleaning history records.");
-                }
-
-                await Task.Delay(TimeSpan.FromMinutes(10), _cts.Token);
+                await using var scope = scopes.CreateAsyncScope();
+                var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
+                await clean(service, stoppingToken);
             }
-        }, TaskCreationOptions.LongRunning);
-    }
-
-    private void CleanDeletedHistoryTask()
-    {
-        Task.Factory.StartNew(async () =>
-        {
-            while (!_cts.IsCancellationRequested)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                try
-                {
-                    using var scope = serviceProvider.CreateScope();
-                    var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.RemoveOutOfDateDeletedRecords(_cts.Token);
-                }
-                catch (Exception ex) when (!_cts.IsCancellationRequested)
-                {
-                    logger.LogError(ex, "Error occurred when cleaning history records.");
-                }
-
-                await Task.Delay(TimeSpan.FromHours(12), _cts.Token);
+                logger.LogError(ex, "History cleanup failed for {Operation}.", operation);
             }
-        }, TaskCreationOptions.LongRunning);
-    }
 
-    private void CleanOrphanedFoldersTask()
-    {
-        Task.Factory.StartNew(async () =>
-        {
-            while (!_cts.IsCancellationRequested)
-            {
-                try
-                {
-                    using var scope = serviceProvider.CreateScope();
-                    var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.CleanOrphanedFolders(_cts.Token);
-                }
-                catch (Exception ex) when (!_cts.IsCancellationRequested)
-                {
-                    logger.LogError(ex, "Error occurred when cleaning orphaned folders.");
-                }
-
-                await Task.Delay(TimeSpan.FromHours(12), _cts.Token);
-            }
-        }, TaskCreationOptions.LongRunning);
+            await Task.Delay(interval, stoppingToken);
+        }
     }
 }

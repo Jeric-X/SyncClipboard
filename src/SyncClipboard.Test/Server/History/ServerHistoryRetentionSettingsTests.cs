@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
@@ -108,6 +109,52 @@ public class ServerHistoryRetentionSettingsTests
         {
             root.Delete(true);
         }
+    }
+
+    [TestMethod]
+    public async Task StopAsync_WaitsForInFlightRetentionNotification()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationTokenSource.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        using var host = new AuthenticationTestHost();
+        await using var app = host.Configure("owner", "secret");
+        const string owner = HistoryService.HARD_CODED_USER_ID;
+        await using (var db = host.OpenDatabase())
+        {
+            var old = DateTime.UtcNow.AddDays(-1);
+            (await db.UserHistorySettings.SingleAsync(token)).HistoryRetentionMinutes = 60;
+            db.HistoryRecords.Add(new HistoryRecordEntity
+            {
+                UserId = owner,
+                Type = ProfileType.Text,
+                LastAccessed = old,
+                LastModified = old,
+                CreateTime = old
+            });
+            await db.SaveChangesAsync(token);
+        }
+
+        var notifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
+        hub.Setup(x => x.Clients.User(owner).RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.IsDeleted)))
+            .Callback(() => notifying.TrySetResult()).Returns(() => release.Task.WaitAsync(token));
+        var env = app.Services.GetRequiredService<ServerEnvProvider>();
+        await using var services = new ServiceCollection()
+            .AddScoped(_ => host.OpenDatabase())
+            .AddScoped(sp => new HistoryService(sp.GetRequiredService<ServerDbContext>(), env, hub.Object))
+            .BuildServiceProvider();
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        using var cleaner = new HistoryCleaner(scopes, NullLogger<HistoryCleaner>.Instance);
+
+        await cleaner.StartAsync(token);
+        await notifying.Task.WaitAsync(token);
+        var stopping = cleaner.StopAsync(token);
+        var stoppedBeforeNotification = stopping.IsCompleted;
+        release.SetResult();
+        await stopping.WaitAsync(token);
+        Assert.IsFalse(stoppedBeforeNotification);
     }
 
     [TestMethod]
