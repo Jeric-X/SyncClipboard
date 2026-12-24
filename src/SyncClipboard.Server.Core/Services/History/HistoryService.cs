@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.SignalR;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Exceptions;
 using System.Linq.Expressions;
-using System.Text.Json;
 
 namespace SyncClipboard.Server.Core.Services.History;
 
@@ -627,46 +626,22 @@ public class HistoryService
     //     await DeleteProfileData(existing, token);
     // }
 
-    private async Task<IEnumerable<UserHistorySettingsEntity>> GetCleanupPoliciesAsync(CancellationToken token)
-    {
-        var policies = await _dbContext.UserHistorySettings.AsNoTracking().OrderBy(p => p.UserId).ToListAsync(token);
-        // Include users without settings. Their files can share a directory with a configured user.
-        var ids = await _dbContext.Users.Select(u => u.UserId).ToListAsync(token);
-        var aliases = ids.Concat(policies.Select(p => p.UserId))
-            .Where(id => !ServerUserId.IsValid(id))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return policies.Where(policy =>
-        {
-            token.ThrowIfCancellationRequested();
-            if (!aliases.Contains(policy.UserId))
-                return true;
-
-            var id = policy.UserId;
-            _logger?.LogWarning("Skipping history cleanup for invalid or ambiguous user ID {UserId}.",
-                JsonSerializer.Serialize(id.Length > 255 ? id[..255] + "…" : id));
-            return false;
-        });
-    }
-
     public async Task RemoveOutOfDateDeletedRecords(CancellationToken token = default)
     {
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
         var cutoff = DateTime.UtcNow.AddDays(-30);
-        var policies = await GetCleanupPoliciesAsync(token);
-        // Bound the number of SQLite parameters even when many accounts have policies.
-        foreach (var users in policies.Select(p => p.UserId).Chunk(500))
-        {
-            await _dbContext.HistoryRecords
-                .Where(r => r.IsDeleted && r.LastModified < cutoff && users.Contains(r.UserId))
-                .ExecuteDeleteAsync(token);
-        }
+        var expired = _dbContext.HistoryRecords.Where(r => r.IsDeleted && r.LastModified < cutoff);
+        expired = expired.Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId));
+        await expired.ExecuteDeleteAsync(token);
     }
 
     public async Task ApplyRetentionPoliciesAsync(CancellationToken token = default)
     {
-        foreach (var policy in await GetCleanupPoliciesAsync(token))
+        var policies = await _dbContext.UserHistorySettings.AsNoTracking().ToListAsync(token);
+
+        foreach (var policy in policies)
         {
             var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
             // A legacy retention period can extend beyond the earliest representable timestamp.
@@ -794,9 +769,10 @@ public class HistoryService
 
     public async Task CleanOrphanedFolders(CancellationToken token = default)
     {
-        foreach (var policy in await GetCleanupPoliciesAsync(token))
+        var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
+        foreach (var userId in users)
         {
-            var userId = policy.UserId;
+            token.ThrowIfCancellationRequested();
             var root = _profileEnv.GetUserHistoryDir(userId);
             if (!Directory.Exists(root))
                 continue;
