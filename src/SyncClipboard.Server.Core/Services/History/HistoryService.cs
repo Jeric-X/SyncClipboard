@@ -117,13 +117,13 @@ public class HistoryService
 
     private async Task NotifyProfileChangeAsync(HistoryRecordEntity entity)
     {
-        if (_hubContext is null || entity.UserId != HARD_CODED_USER_ID)
+        if (_hubContext is null)
             return;
 
         try
         {
             var historyRecordDto = HistoryRecordDto.FromEntity(entity);
-            await _hubContext.Clients.All.RemoteHistoryChanged(historyRecordDto);
+            await _hubContext.Clients.User(entity.UserId).RemoteHistoryChanged(historyRecordDto);
         }
         catch { }
     }

@@ -255,7 +255,7 @@ public class SyncClipboardController(
         var profileText = JsonSerializer.Serialize(profileDto);
         await System.IO.File.WriteAllTextAsync(profilePath, profileText, token);
 
-        await _hubContext.Clients.All.RemoteProfileChanged(profileDto);
+        await _hubContext.Clients.User(User.GetUserId()).RemoteProfileChanged(profileDto);
     }
 
     private async Task<IActionResult> GetFileInternal(string? path)

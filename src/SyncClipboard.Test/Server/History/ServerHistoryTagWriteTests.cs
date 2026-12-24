@@ -417,7 +417,7 @@ public class ServerHistoryTagWriteTests
             client.Setup(x => x.RemoteHistoryChanged(It.IsAny<HistoryRecordDto>()))
                 .Callback<HistoryRecordDto>(f.Notifications.Add).Returns(Task.CompletedTask);
             var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
-            hub.Setup(x => x.Clients.All).Returns(client.Object);
+            hub.Setup(x => x.Clients.User(HistoryService.HARD_CODED_USER_ID)).Returns(client.Object);
             f.Service = new HistoryService(f.Db, env.Object, hub.Object);
             f.Controller = new HistoryController(f.Service)
             {
