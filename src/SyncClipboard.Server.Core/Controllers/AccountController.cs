@@ -20,14 +20,17 @@ public class AccountController(DatabaseCredentialChecker credentials,
         public required string Password { get; init; }
     }
 
+    // A previous cookie is read only to replace that session. Its revocation must not abort this login.
+    [ChangesCredentials]
     [HttpPost("api/session")]
     [Consumes("application/json")]
     [RequestSizeLimit(256 * 1024)]
-    public async Task<IActionResult> Login(LoginRequest request)
+    public async Task<IActionResult> Login(LoginRequest request, CancellationToken token)
     {
         if (!WebAuthentication.HasRequestHeader(Request))
             return StatusCode(StatusCodes.Status403Forbidden);
 
+        token.ThrowIfCancellationRequested();
         var source = AuthenticationSource.GetIpAddress(HttpContext);
         var (account, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
         if (retryAfter > TimeSpan.Zero)
@@ -43,9 +46,11 @@ public class AccountController(DatabaseCredentialChecker credentials,
         var now = (cookie.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var expires = now + cookie.ExpireTimeSpan;
         var initial = account.PasswordChangeRequired;
+        var previousUserId = previous.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
         var previousId = previous.Principal?.FindFirstValue(ClaimTypes.Sid);
         var passwordBytes = Encoding.UTF8.GetByteCount(request.Password);
-        if (credentials.StartWebSession(account.VersionId, previousId, now, expires, passwordBytes) is not { } sessionId)
+        var sessionId = credentials.StartWebSession(account, previousUserId, previousId, now, expires, passwordBytes, token);
+        if (sessionId is null)
             return Unauthorized();
 
         var identity = WebAuthentication.CreateIdentity(WebAuthentication.Cookie, account);
@@ -62,7 +67,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
     [HttpDelete("api/session")]
     public async Task<IActionResult> Logout()
     {
-        credentials.EndWebSession(User.FindFirstValue(ClaimTypes.Sid)!);
+        credentials.EndWebSession(User.GetUserId(), User.FindFirstValue(ClaimTypes.Sid)!);
         await HttpContext.SignOutAsync(WebAuthentication.Cookie);
         return NoContent();
     }

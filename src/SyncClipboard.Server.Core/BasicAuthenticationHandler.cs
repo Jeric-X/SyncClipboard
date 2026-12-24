@@ -58,7 +58,8 @@ public class BasicAuthenticationHandler(
         if (account is null)
             return null;
 
-        WebAuthentication.RegisterRevocation(Context, credentials.GetCredentialRevocation(account.VersionId));
+        var revoked = credentials.GetCredentialRevocation(account.UserId, account.VersionId);
+        WebAuthentication.RegisterRevocation(Context, revoked);
         return WebAuthentication.CreateIdentity("Basic", account);
     }
 }
