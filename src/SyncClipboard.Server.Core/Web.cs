@@ -129,11 +129,11 @@ public class Web
         {
             UseProxyHeaders(app);
             MigrationHelper.EnsureServerMigrations(app.Services, app.Lifetime, standalone);
-            if (initializeEmbedded is not null)
-            {
-                using var scope = app.Services.CreateScope();
-                initializeEmbedded(scope.ServiceProvider.GetRequiredService<ServerDbContext>());
-            }
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+            initializeEmbedded?.Invoke(db);
+            var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+            quotas.InitializeUsage(scope.ServiceProvider.GetRequiredService<HistoryService>(), app.Lifetime.ApplicationStopping);
             app.Services.GetRequiredService<DatabaseCredentialChecker>();
         }
         catch

@@ -5,8 +5,10 @@ namespace SyncClipboard.Server.Core.Models;
 internal sealed class UserStorageQuotaEntity
 {
     public required string UserId { get; init; }
-    public long? StorageBytes { get; set; }
-    public int? HistoryCount { get; set; }
+    // Null until the first successful measurement. Zero is a measured value.
+    public long? UsedBytes { get; set; }
+    public long? MaxStorageBytes { get; set; }
+    public int? MaxHistoryCount { get; set; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

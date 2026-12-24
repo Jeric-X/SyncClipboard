@@ -20,6 +20,7 @@ public class HistoryService
     private readonly CurrentClipboardStore? _clipboard;
     private readonly ServerDbContext _dbContext;
     private readonly IProfileEnv _profileEnv;
+    private readonly HistoryStorageUsage _usage;
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext;
     private static readonly SemaphoreSlim _processSem = new(1, 1);
     private readonly SemaphoreSlim _sem;
@@ -36,6 +37,7 @@ public class HistoryService
         _logger = logger;
         _dbContext = dbContext;
         _profileEnv = profileEnv;
+        _usage = new HistoryStorageUsage(dbContext, profileEnv, logger);
         _sem = _dbContext.Database.IsSqlite() ? _processSem : new SemaphoreSlim(1, 1);
         _hubContext = hubContext;
     }
@@ -273,19 +275,23 @@ public class HistoryService
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        try
-        {
-            if (transferData is not null)
-                profile.MoveTransferData(historyDir);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            throw new HistoryTransferDataException("Cannot move the uploaded attachment.", ex);
-        }
-
-        var entity = await profile.ToHistoryEntity(historyDir, userId, token);
         var type = profile.Type;
         var hash = await profile.GetHash(token);
+        HistoryRecordEntity entity;
+        using (profile.HasTransferData ? _usage.Track(userId, Profile.QueryGetWorkingDir(historyDir, type, hash), token) : null)
+        {
+            try
+            {
+                if (transferData is not null)
+                    profile.MoveTransferData(historyDir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                throw new HistoryTransferDataException("Cannot move the uploaded attachment.", ex);
+            }
+
+            entity = await profile.ToHistoryEntity(historyDir, userId, token);
+        }
 
         var existing = await Query(userId, type, hash, token);
         if (existing is not null)
@@ -358,7 +364,9 @@ public class HistoryService
     {
         var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
         var profile = entity.ToProfile(historyDir);
-        var transferData = await profile.PrepareTransferData(historyDir, token);
+        var transferData = profile is GroupProfile group
+            ? await group.PrepareTransferData(historyDir, dir => _usage.Track(entity.UserId, dir, token), token)
+            : await profile.PrepareTransferData(historyDir, token);
         if (transferData is null)
         {
             return null;
@@ -582,7 +590,8 @@ public class HistoryService
             await profile.SetTransferData(new FileHashInfo(path, hash), true, token);
             var verifiedHash = profile.TransferDataHash
                 ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
-            token.ThrowIfCancellationRequested();
+            var directory = Profile.QueryGetWorkingDir(historyDir, profile.Type, await profile.GetHash(token));
+            using var change = _usage.Track(entity.UserId, directory, token);
             profile.MoveTransferData(historyDir);
             var persistentInfo = await profile.Persist(historyDir, token);
             UpdateEntityLocalData(entity, persistentInfo, verifiedHash);
@@ -612,6 +621,7 @@ public class HistoryService
         if (!Directory.Exists(workingDir))
             return;
 
+        using var change = _usage.Track(entity.UserId, workingDir, token);
         await Task.Run(() =>
         {
             try
@@ -795,35 +805,9 @@ public class HistoryService
         }
     }
 
-    internal long GetHistoryFileBytes(string userId, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var directory = new DirectoryInfo(_profileEnv.GetUserHistoryDir(userId));
-        if (!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            return 0;
+    internal long GetHistoryFileBytes(string userId, CancellationToken token) => _usage.Scan(userId, token);
 
-        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        long bytes = 0;
-        try
-        {
-            foreach (var file in directory.EnumerateFiles("*", options))
-            {
-                token.ThrowIfCancellationRequested();
-                bytes += file.Length;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger?.LogWarning(ex, "Cannot read all history file sizes for {UserId}.", userId);
-        }
-        return bytes;
-    }
-
-    internal async Task<long> GetInstanceHistoryFileBytesAsync(CancellationToken token)
-    {
-        var userIds = await _dbContext.Users.Select(user => user.UserId).ToListAsync(token);
-        return userIds.Sum(id => GetHistoryFileBytes(id, token));
-    }
+    internal long? MeasureHistoryFileBytes(string userId, CancellationToken token) => _usage.MeasureUser(userId, token);
 
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
@@ -881,7 +865,10 @@ public class HistoryService
                     var name = Path.GetFileName(directory);
                     var parts = name.Split('_', 2);
                     if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
+                    {
+                        using var change = _usage.Track(userId, directory, token);
                         DeleteOrphanedFolder(directory);
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
