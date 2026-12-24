@@ -16,6 +16,8 @@ public class HistoryService
     public const string HARD_CODED_USER_ID = "default_user";
 
     private readonly ILogger<HistoryService>? _logger;
+    private readonly PendingUploadStore _uploads;
+    private readonly CurrentClipboardStore? _clipboard;
     private readonly ServerDbContext _dbContext;
     private readonly IProfileEnv _profileEnv;
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext;
@@ -25,13 +27,39 @@ public class HistoryService
     public HistoryService(ServerDbContext dbContext,
         IProfileEnv profileEnv,
         IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
-        ILogger<HistoryService>? logger = null)
+        ILogger<HistoryService>? logger = null,
+        PendingUploadStore? uploads = null,
+        CurrentClipboardStore? clipboard = null)
     {
+        _clipboard = clipboard;
+        _uploads = uploads ?? new PendingUploadStore(profileEnv);
         _logger = logger;
         _dbContext = dbContext;
         _profileEnv = profileEnv;
         _sem = _dbContext.Database.IsSqlite() ? _processSem : new SemaphoreSlim(1, 1);
         _hubContext = hubContext;
+    }
+
+    // Match the lock order of PUT SyncClipboard.json so a concurrent upload cannot
+    // republish a deleted attachment between the history write and the JSON replacement.
+    private async Task<ScopeGuard> LockHistoryChangeAsync(string userId, bool mayDelete, CancellationToken token)
+    {
+        var update = mayDelete && _clipboard is not null ? await _clipboard.LockUpdateAsync(userId, token) : null;
+        try
+        {
+            await _sem.WaitAsync(token);
+        }
+        catch
+        {
+            update?.Dispose();
+            throw;
+        }
+
+        return new ScopeGuard(() =>
+        {
+            _sem.Release();
+            update?.Dispose();
+        });
     }
 
     public async Task<(bool? Updated, HistoryRecordDto? Server)> Update(
@@ -41,8 +69,7 @@ public class HistoryService
         HistoryRecordUpdateDto dto,
         CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
+        using var guard = await LockHistoryChangeAsync(userId, dto.IsDelete is true, token);
 
         var existing = await Query(userId, type, hash, token);
         if (existing is null)
@@ -60,7 +87,7 @@ public class HistoryService
 
         if (updated.Value || BackfillMissingMetadata(existing, dto.Tags, dto.Title))
         {
-            await _dbContext.SaveChangesAsync(token);
+            await SaveHistoryAsync(existing, token);
             await NotifyProfileChangeAsync(existing);
             if (updated.Value)
                 await DeleteProfileDataIfNeed(existing, token);
@@ -401,12 +428,13 @@ public class HistoryService
         string userId, HistoryRecordDto incoming, string? declaredTransferDataHash,
         Stream? transferFileStream, CancellationToken token = default)
     {
+        if (transferFileStream is not null && !Utility.IsValidSHA256(incoming.Hash))
+            throw new ArgumentException("Invalid history hash.");
         if (incoming.Tags is not null)
             incoming.Tags = HistoryTags.Normalize(incoming.Tags);
         incoming.Title = HistoryTitles.Normalize(incoming.Title);
 
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
+        using var guard = await LockHistoryChangeAsync(userId, incoming.IsDeleted, token);
 
         var existing = await Query(userId, incoming.Type, incoming.Hash, token);
         if (existing is not null)
@@ -424,9 +452,7 @@ public class HistoryService
     {
         var restoring = existing.IsDeleted && !incoming.IsDeleted;
         if (restoring)
-        {
             await EnsureExistingRecordData(existing, declaredTransferDataHash, transferFileStream, token);
-        }
 
         var shouldUpdate = restoring || HistoryHelper.ShouldUpdate(existing.Version, incoming.Version,
             new DateTimeOffset(existing.LastModified), incoming.LastModified);
@@ -443,7 +469,7 @@ public class HistoryService
         var backfilled = !shouldUpdate && BackfillMissingMetadata(existing, incoming.Tags, incoming.Title);
         if (shouldUpdate || backfilled)
         {
-            await _dbContext.SaveChangesAsync(token);
+            await SaveHistoryAsync(existing, token);
             await NotifyProfileChangeAsync(existing);
             if (shouldUpdate)
                 await DeleteProfileDataIfNeed(existing, token);
@@ -504,7 +530,7 @@ public class HistoryService
         }
 
         await _dbContext.HistoryRecords.AddAsync(entity, token);
-        await _dbContext.SaveChangesAsync(token);
+        await SaveHistoryAsync(entity, token);
         await NotifyProfileChangeAsync(entity);
         await DeleteProfileDataIfNeed(entity, token);
         return HistoryRecordDto.FromEntity(entity);
@@ -531,75 +557,44 @@ public class HistoryService
         entity.Size = persistentInfo.Size;
     }
 
-    private async Task<Profile> SaveTransferDataAsync(
+    private async Task SaveTransferDataAsync(
         HistoryRecordEntity entity, string? declaredTransferDataHash,
         Stream transferFileStream, CancellationToken token)
     {
-        entity.TransferDataHash = null;
         var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
         var profile = entity.ToProfile(historyDir);
         if (profile is FileProfile file
             && (file.FileName is "" or "." or ".." || Path.GetFileName(file.FileName) != file.FileName))
             throw new HistoryTransferDataException("Invalid history attachment name.");
 
-        var filePath = profile.GetTransferDataSavePath(historyDir)
+        var name = Path.GetFileName(profile.GetTransferDataSavePath(historyDir))
             ?? throw new HistoryTransferDataException("Profile does not support transfer data.");
 
-        var directory = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
+        // Keep validation and extraction away from existing attachments, including on restore.
+        using var upload = _uploads.BeginUpload(entity.UserId);
+        var path = upload.CreateDataPath(name);
+        await using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+            await transferFileStream.CopyToAsync(fs, token);
 
         try
         {
-            using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                await transferFileStream.CopyToAsync(fs, token);
-            }
-
-            var actualTransferDataHash = await Utility.VerifyFileSHA256(filePath, declaredTransferDataHash, token);
-            await profile.SetTransferData(new FileHashInfo(filePath, actualTransferDataHash), true, token);
-            actualTransferDataHash = profile.TransferDataHash
+            var hash = await Utility.VerifyFileSHA256(path, declaredTransferDataHash, token);
+            await profile.SetTransferData(new FileHashInfo(path, hash), true, token);
+            var verifiedHash = profile.TransferDataHash
                 ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
+            token.ThrowIfCancellationRequested();
+            profile.MoveTransferData(historyDir);
             var persistentInfo = await profile.Persist(historyDir, token);
-            UpdateEntityLocalData(entity, persistentInfo, actualTransferDataHash);
-            return profile;
+            UpdateEntityLocalData(entity, persistentInfo, verifiedHash);
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
         {
-            CleanupRejectedTransferData(filePath);
             throw new HistoryTransferDataException("History transfer data failed validation.", ex);
         }
-        catch
-        {
-            CleanupRejectedTransferData(filePath);
-            throw;
-        }
     }
 
-    private static void CleanupRejectedTransferData(string filePath)
-    {
-        try
-        {
-            File.Delete(filePath);
-        }
-        catch
-        { }
-
-        try
-        {
-            var workingDirectory = Path.GetDirectoryName(filePath);
-            if (!string.IsNullOrEmpty(workingDirectory) &&
-                Directory.Exists(workingDirectory) &&
-                !Directory.EnumerateFileSystemEntries(workingDirectory).Any())
-            {
-                Directory.Delete(workingDirectory);
-            }
-        }
-        catch
-        { }
-    }
+    private Task<int> SaveHistoryAsync(HistoryRecordEntity record, CancellationToken token) =>
+        record.IsDeleted ? SaveDeletionsAsync(record.UserId, [record], token) : _dbContext.SaveChangesAsync(token);
 
     private Task DeleteProfileDataIfNeed(HistoryRecordEntity entity, CancellationToken token)
     {
@@ -671,27 +666,82 @@ public class HistoryService
 
     public async Task<int> ClearAllAsync(string userId, CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
+        using var guard = await LockHistoryChangeAsync(userId, true, token);
         var records = await RecordsFor(userId).ToListAsync(token);
-
         _dbContext.HistoryRecords.RemoveRange(records);
-        var count = records.Count;
-        await _dbContext.SaveChangesAsync(token);
+        await SaveDeletionsAsync(userId, records, token, clearAll: true);
 
         foreach (var rec in records)
-        {
             await DeleteProfileData(rec, true, token);
+
+        return records.Count;
+    }
+
+    private async Task<ProfileDto?> ReadCurrentForCleanupAsync(string userId, CancellationToken token)
+    {
+        if (_clipboard is null)
+            return null;
+
+        try
+        {
+            return await _clipboard.ReadAsync(userId, token);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            token.ThrowIfCancellationRequested();
+            _logger?.LogWarning(ex, "Cannot read the current clipboard. Continuing history cleanup for {UserId}.", userId);
+            return null;
+        }
+    }
+
+    private async Task<int> SaveDeletionsAsync(string userId, IReadOnlyCollection<HistoryRecordEntity> records,
+        CancellationToken token, bool clearAll = false, HashSet<int>? skipped = null)
+    {
+        if (_clipboard is null)
+            return await _dbContext.SaveChangesAsync(token);
+
+        HistoryRecordEntity? attachment = null;
+        if (!clearAll)
+        {
+            var current = await ReadCurrentForCleanupAsync(userId, token);
+            if (current is not { HasData: true })
+                return await _dbContext.SaveChangesAsync(token);
+
+            attachment = records.FirstOrDefault(r => r.Type == current.Type
+                && string.Equals(r.Hash, current.Hash, StringComparison.OrdinalIgnoreCase));
+            if (attachment is null)
+                return await _dbContext.SaveChangesAsync(token);
         }
 
-        return count;
+        var empty = await new TextProfile(string.Empty).ToProfileDto(token);
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync(token);
+        // Keep the other changes pending so retention can retry the batch without the failed record.
+        var saved = await _dbContext.SaveChangesAsync(acceptAllChangesOnSuccess: false, token);
+        try
+        {
+            await _clipboard.SaveAsync(userId, empty, token);
+        }
+        catch (Exception ex) when (skipped is not null && attachment is not null
+            && ex is IOException or UnauthorizedAccessException)
+        {
+            token.ThrowIfCancellationRequested();
+            await transaction.RollbackAsync(token);
+            skipped.Add(attachment.ID);
+            _dbContext.Entry(attachment).State = EntityState.Detached;
+            _logger?.LogWarning(ex, "Skipping history record {RecordId} for {UserId} during cleanup.", attachment.ID, userId);
+            return await _dbContext.SaveChangesAsync(token);
+        }
+        await transaction.CommitAsync(CancellationToken.None);
+        _dbContext.ChangeTracker.AcceptAllChanges();
+        return saved;
     }
 
     private sealed class CleanupRepository(HistoryService service, UserHistorySettingsEntity policy)
         : IHistoryEntityRepository<HistoryRecordEntity, DateTime>
     {
-        private bool _deletedRecords;
+        private readonly List<HistoryRecordEntity> _batch = [];
+        private readonly HashSet<int> _skipped = [];
+        private ScopeGuard? _guard;
 
         public DbSet<HistoryRecordEntity> RecordDbSet => service._dbContext.HistoryRecords;
         public uint HistoryRetentionMinutes => policy.HistoryRetentionMinutes;
@@ -699,6 +749,7 @@ public class HistoryService
             entity => entity.UserId == policy.UserId && !entity.IsDeleted;
         public Expression<Func<HistoryRecordEntity, bool>> AutoDeletePredicate =>
             entity => entity.UserId == policy.UserId && !entity.Stared && !entity.Pinned && !entity.IsDeleted
+                      && !_skipped.Contains(entity.ID)
                       && (!policy.ProtectTaggedRecords || entity.Tags == null || entity.Tags.Length == 0)
                       && (!policy.ProtectTitledRecords || string.IsNullOrEmpty(entity.Title));
         public Expression<Func<HistoryRecordEntity, DateTime>> QueryLastActivityTime => entity =>
@@ -707,30 +758,38 @@ public class HistoryService
 
         public Task MarkForDeletionAsync(HistoryRecordEntity entity, CancellationToken token)
         {
+            _batch.Add(entity);
             entity.IsDeleted = true;
             entity.LastModified = DateTime.UtcNow;
             entity.Version++;
             return Task.CompletedTask;
         }
 
-        public Task<int> SaveChangesAsync(CancellationToken token) => service._dbContext.SaveChangesAsync(token);
+        public Task<int> SaveChangesAsync(CancellationToken token) =>
+            service.SaveDeletionsAsync(policy.UserId, _batch, token, skipped: _skipped);
 
         public async Task OnRecordDeletedAsync(HistoryRecordEntity entity, CancellationToken token)
         {
-            _deletedRecords = true;
+            if (_skipped.Contains(entity.ID))
+                return;
+
             await service.NotifyProfileChangeAsync(entity);
             await service.DeleteProfileDataIfNeed(entity, token);
         }
 
-        public Task OnBatchStartAsync(CancellationToken token) => service._sem.WaitAsync(token);
+        public async Task OnBatchStartAsync(CancellationToken token)
+        {
+            _guard = await service.LockHistoryChangeAsync(policy.UserId, true, token);
+        }
 
         public async Task OnBatchEndAsync(CancellationToken token)
         {
             service._dbContext.ChangeTracker.Clear();
-            service._sem.Release();
-            if (_deletedRecords)
+            _guard?.Dispose();
+            _guard = null;
+            if (_batch.Count > 0)
             {
-                _deletedRecords = false;
+                _batch.Clear();
                 await Task.Delay(TimeSpan.FromSeconds(10), token);
             }
         }

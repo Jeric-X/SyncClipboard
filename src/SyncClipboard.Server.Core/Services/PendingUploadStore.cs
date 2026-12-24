@@ -9,7 +9,7 @@ using System.Text.Json;
 namespace SyncClipboard.Server.Core.Services;
 
 public sealed class PendingUploadStore(
-    ServerEnvProvider env, TimeProvider? clock = null, ILogger<PendingUploadStore>? logger = null)
+    IProfileEnv env, TimeProvider? clock = null, ILogger<PendingUploadStore>? logger = null)
 {
     private sealed record UploadInfo(string FileName, string TransferDataHash, DateTimeOffset CompletedAt);
 
@@ -23,34 +23,31 @@ public sealed class PendingUploadStore(
 
     internal void EnsureFolder(string userId) => Directory.CreateDirectory(Root(userId));
 
-    internal async Task UploadAsync(string userId, string name, Stream body, CancellationToken token)
+    // Both upload routes write into a private directory. Only the two-request route
+    // publishes a manifest and makes the upload discoverable by name.
+    internal sealed class TemporaryUpload(string directory, Action release) : IDisposable
+    {
+        public string DirectoryPath => directory;
+
+        internal string CreateDataPath(string name)
+        {
+            var data = Directory.CreateDirectory(Path.Combine(directory, DataFolder));
+            return Path.Combine(data.FullName, name);
+        }
+
+        public void Dispose() => release();
+    }
+
+    internal TemporaryUpload BeginUpload(string userId)
     {
         var root = Root(userId);
         var active = _active.GetOrAdd(root, static _ => []);
-        var id = Guid.NewGuid().ToString("N");
-        var temporary = Path.Combine(root, $"{id}.tmp");
+        var name = $"{Guid.NewGuid():N}.tmp";
+        var temporary = Path.Combine(root, name);
         lock (active)
             active.Add(temporary);
 
-        try
-        {
-            var data = Directory.CreateDirectory(Path.Combine(temporary, DataFolder));
-            var path = Path.Combine(data.FullName, name);
-            using var hash = SHA256.Create();
-            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-            await using (var writer = new CryptoStream(file, hash, CryptoStreamMode.Write))
-                await body.CopyToAsync(writer, token);
-
-            // Publish the payload and its metadata together, even if the original file is named info.json.
-            var info = new UploadInfo(name, Convert.ToHexString(hash.Hash!), _clock.GetUtcNow());
-            await File.WriteAllBytesAsync(Path.Combine(temporary, InfoFile), JsonSerializer.SerializeToUtf8Bytes(info), token);
-            lock (active)
-            {
-                token.ThrowIfCancellationRequested();
-                Directory.Move(temporary, Path.Combine(root, id));
-            }
-        }
-        finally
+        return new TemporaryUpload(temporary, () =>
         {
             lock (active)
             {
@@ -58,6 +55,27 @@ public sealed class PendingUploadStore(
                 if (Directory.Exists(temporary))
                     DeleteDirectory(temporary);
             }
+        });
+    }
+
+    internal async Task UploadAsync(string userId, string name, Stream body, CancellationToken token)
+    {
+        using var upload = BeginUpload(userId);
+        var path = upload.CreateDataPath(name);
+        using var hash = SHA256.Create();
+        await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+        await using (var writer = new CryptoStream(file, hash, CryptoStreamMode.Write))
+            await body.CopyToAsync(writer, token);
+
+        var info = new UploadInfo(name, Convert.ToHexString(hash.Hash!), _clock.GetUtcNow());
+        var manifest = Path.Combine(upload.DirectoryPath, InfoFile);
+        await File.WriteAllBytesAsync(manifest, JsonSerializer.SerializeToUtf8Bytes(info), token);
+        var root = Root(userId);
+        var id = Path.GetFileNameWithoutExtension(upload.DirectoryPath);
+        lock (_active[root])
+        {
+            token.ThrowIfCancellationRequested();
+            Directory.Move(upload.DirectoryPath, Path.Combine(root, id));
         }
     }
 

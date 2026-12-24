@@ -18,6 +18,10 @@ public sealed class CurrentClipboardStore(ServerEnvProvider env, IMemoryCache ca
         return new ScopeGuard(() => gate.Release());
     }
 
+    // The directory key serializes history + clipboard changes. Reads only take the JSON file lock.
+    internal Task<ScopeGuard> LockUpdateAsync(string userId, CancellationToken token) =>
+        LockAsync(env.GetUserDir(userId), token);
+
     public async Task<ProfileDto> ReadAsync(string userId, CancellationToken token)
     {
         var path = Path.Combine(env.GetUserDir(userId), FileName);
