@@ -176,11 +176,36 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.ToTable("UserHistorySettings");
                 });
 
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserStorageQuotaEntity", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("HistoryCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("StorageBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserStorageQuotas");
+                });
+
             modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", b =>
                 {
                     b.HasOne("SyncClipboard.Server.Core.Models.UserEntity", null)
                         .WithOne()
                         .HasForeignKey("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserStorageQuotaEntity", b =>
+                {
+                    b.HasOne("SyncClipboard.Server.Core.Models.UserEntity", null)
+                        .WithOne()
+                        .HasForeignKey("SyncClipboard.Server.Core.Models.UserStorageQuotaEntity", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -24,6 +24,7 @@ public class ServerDbContext : DbContext
 
     public DbSet<UserEntity> Users { get; set; } = null!;
     public DbSet<UserHistorySettingsEntity> UserHistorySettings { get; set; } = null!;
+    internal DbSet<UserStorageQuotaEntity> UserStorageQuotas => Set<UserStorageQuotaEntity>();
     public DbSet<HistoryRecordEntity> HistoryRecords { get; set; } = null!;
 
     protected override void OnConfiguring(DbContextOptionsBuilder options)
@@ -48,6 +49,12 @@ public class ServerDbContext : DbContext
             .HasOne<UserEntity>()
             .WithOne()
             .HasForeignKey<UserHistorySettingsEntity>(settings => settings.UserId);
+
+        modelBuilder.Entity<UserStorageQuotaEntity>().HasKey(quota => quota.UserId);
+        modelBuilder.Entity<UserStorageQuotaEntity>()
+            .HasOne<UserEntity>()
+            .WithOne()
+            .HasForeignKey<UserStorageQuotaEntity>(quota => quota.UserId);
 
         modelBuilder.Entity<HistoryRecordEntity>()
             .HasIndex(e => new { e.UserId, e.CreateTime, e.ID })

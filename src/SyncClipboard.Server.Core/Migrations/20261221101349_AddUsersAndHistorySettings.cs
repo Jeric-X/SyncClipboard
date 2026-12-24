@@ -49,6 +49,25 @@ namespace SyncClipboard.Server.Core.Migrations
                         onDelete: ReferentialAction.Cascade);
                 });
 
+            migrationBuilder.CreateTable(
+                name: "UserStorageQuotas",
+                columns: table => new
+                {
+                    UserId = table.Column<string>(type: "TEXT", nullable: false),
+                    StorageBytes = table.Column<long>(type: "INTEGER", nullable: true),
+                    HistoryCount = table.Column<int>(type: "INTEGER", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_UserStorageQuotas", x => x.UserId);
+                    table.ForeignKey(
+                        name: "FK_UserStorageQuotas_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "UserId",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
             migrationBuilder.CreateIndex(
                 name: "IX_Users_Role",
                 table: "Users",
@@ -68,6 +87,9 @@ namespace SyncClipboard.Server.Core.Migrations
         {
             migrationBuilder.DropTable(
                 name: "UserHistorySettings");
+
+            migrationBuilder.DropTable(
+                name: "UserStorageQuotas");
 
             migrationBuilder.DropTable(
                 name: "Users");
