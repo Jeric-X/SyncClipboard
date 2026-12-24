@@ -37,7 +37,8 @@ public class StandaloneAccountResetTests
             db.SaveChanges();
         }
 
-        var clipboard = Path.Combine(_host.Root, "server", "SyncClipboard.json");
+        var directory = Directory.CreateDirectory(Path.Combine(_host.Root, "server", "users", "default_user"));
+        var clipboard = Path.Combine(directory.FullName, "SyncClipboard.json");
         File.WriteAllText(clipboard, "current");
         var name = "original";
         var password = "secret";

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.Sqlite;
@@ -11,6 +12,7 @@ using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
@@ -138,6 +140,93 @@ public class WebAuthenticationTests
         if (hub is not null)
             builder.Services.AddSignalR(options => options.AddFilter(hub));
         return Web.ConfigureStandalone(builder, _ => null);
+    }
+
+    [TestMethod]
+    public async Task CurrentClipboard_InterleavedRequestsUseAuthenticatedIdAcrossRestart()
+    {
+        SeedMember();
+        var owner = _host.Owner();
+        owner.PasswordChangeRequired = false;
+        using var db = _host.OpenDatabase();
+        var member = db.Users.Single(user => user.UserId == MemberId);
+        var memberHeader = LoginHeader(MemberName, Original);
+
+        WebApplication Configure()
+        {
+            var ownerChecker = new DatabaseCredentialChecker(owner);
+            var memberChecker = new DatabaseCredentialChecker(member);
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Services.AddHttpContextAccessor();
+            builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
+                services.AddTransient(provider =>
+                {
+                    var request = provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request;
+                    return request?.Headers.Authorization.ToString() == memberHeader.ToString() ? memberChecker : ownerChecker;
+                }));
+            return Web.ConfigureStandalone(builder, _ => null);
+        }
+
+        async Task<string?> Read(HttpClient client) =>
+            (await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json?userId=default_user", Token))?.Text;
+
+        async Task Write(HttpClient client, string text)
+        {
+            var body = new { text, userId = "default_user" };
+            using var response = await client.PutAsJsonAsync("/SyncClipboard.json?userId=default_user", body, Token);
+            response.EnsureSuccessStatusCode();
+        }
+
+        string? lastOwnerText;
+        await using (var app = Configure())
+        {
+            await app.StartAsync(Token);
+            using var first = Browser(app);
+            using var second = Browser(app);
+            first.DefaultRequestHeaders.Authorization = LoginHeader(owner.UserName, Original);
+            second.DefaultRequestHeaders.Authorization = memberHeader;
+            await Write(first, "owner");
+            Assert.AreEqual("", await Read(second));
+            await Write(second, "member");
+            Assert.AreEqual("owner", await Read(first));
+            await Task.WhenAll(Write(first, "owner A"), Write(second, "updated"), Write(first, "owner B"));
+            Assert.AreEqual("updated", await Read(second));
+            lastOwnerText = await Read(first);
+            Assert.IsTrue(lastOwnerText is "owner A" or "owner B");
+        }
+
+        await using var restarted = Configure();
+        await restarted.StartAsync(Token);
+        using var client = Browser(restarted);
+        client.DefaultRequestHeaders.Authorization = memberHeader;
+        Assert.AreEqual("updated", await Read(client));
+        client.DefaultRequestHeaders.Authorization = LoginHeader(owner.UserName, Original);
+        Assert.AreEqual(lastOwnerText, await Read(client));
+    }
+
+    [TestMethod]
+    public async Task CurrentClipboard_FailedReplacementDoesNotPublishUncommittedContent()
+    {
+        await using var app = _host.Configure("owner", Original);
+        var store = app.Services.GetRequiredService<CurrentClipboardStore>();
+        const string user = "default_user";
+        await store.SaveAsync(user, new ProfileDto { Text = "saved" }, Token);
+        var directory = Path.Combine(_host.Root, "server", "users", user);
+        var path = Path.Combine(directory, "SyncClipboard.json");
+        File.Move(path, path + ".bak");
+        Directory.CreateDirectory(path);
+
+        try
+        {
+            await store.SaveAsync(user, new ProfileDto { Text = "uncommitted" }, Token);
+            Assert.Fail("Cannot replace a directory with a clipboard file.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.AreEqual("saved", (await store.ReadAsync(user, Token)).Text);
+            Assert.IsEmpty(Directory.EnumerateFiles(directory, "*.tmp"));
+        }
     }
 
     [TestMethod]
@@ -336,7 +425,8 @@ public class WebAuthenticationTests
             using var clipboard = await client.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "blocked" }, Token);
             Assert.AreEqual(HttpStatusCode.Forbidden, clipboard.StatusCode);
             Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "file", "test.txt")));
-            Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "SyncClipboard.json")));
+            var server = Path.Combine(_host.Root, "server");
+            Assert.IsEmpty(Directory.EnumerateFiles(server, "SyncClipboard.json", SearchOption.AllDirectories));
             using var db = _host.OpenDatabase();
             Assert.IsEmpty(db.HistoryRecords);
         }

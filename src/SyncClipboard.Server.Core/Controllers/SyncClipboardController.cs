@@ -4,9 +4,7 @@ using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using Microsoft.AspNetCore.StaticFiles;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Caching.Memory;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Shared.Utilities;
@@ -20,7 +18,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 [Tags("SyncClipboard")]
 public class SyncClipboardController(
     IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext,
-    IMemoryCache _cache,
+    CurrentClipboardStore _clipboard,
     ServerEnvProvider _serverEnv,
     HistoryService _historyService) : ControllerBase
 {
@@ -126,42 +124,13 @@ public class SyncClipboardController(
         using var fs = new FileStream(path, FileMode.Create);
         await Request.Body.CopyToAsync(fs);
 
-        _cache.Remove("SyncClipboard.json");
         return Ok();
     }
 
     [HttpGet("SyncClipboard.json")]
     public async Task<ActionResult<ProfileDto>> GetSyncProfile(CancellationToken token)
     {
-        var profilePath = Path.Combine(_serverEnv.GetDataRootPath(), "SyncClipboard.json");
-        var cacheKey = profilePath;
-
-        if (_cache.TryGetValue(cacheKey, out ProfileDto? cachedProfile))
-        {
-            return Ok(cachedProfile);
-        }
-
-        if (!System.IO.File.Exists(profilePath))
-        {
-            var dto = await new TextProfile(string.Empty).ToProfileDto(token);
-            _cache.Set(cacheKey, dto);
-            return Ok(dto);
-        }
-
-        try
-        {
-            var text = await System.IO.File.ReadAllTextAsync(profilePath, token);
-            cachedProfile = JsonSerializer.Deserialize<ProfileDto>(text) ?? new ProfileDto();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            var dto = await new TextProfile(string.Empty).ToProfileDto(token);
-            _cache.Set(cacheKey, dto);
-            return Ok(dto);
-        }
-
-        _cache.Set(cacheKey, cachedProfile);
-        return Ok(cachedProfile);
+        return Ok(await _clipboard.ReadAsync(User.GetUserId(), token));
     }
 
     [HttpPut("SyncClipboard.json")]
@@ -247,13 +216,7 @@ public class SyncClipboardController(
     private async Task SaveAndNotifyCurrentProfile(Profile profile, CancellationToken token)
     {
         var profileDto = await profile.ToProfileDto(token);
-        profileDto.SyncedAt = DateTimeOffset.Now;
-        var dataRoot = _serverEnv.GetDataRootPath();
-
-        var profilePath = Path.Combine(dataRoot, "SyncClipboard.json");
-        _cache.Set(profilePath, profileDto);
-        var profileText = JsonSerializer.Serialize(profileDto);
-        await System.IO.File.WriteAllTextAsync(profilePath, profileText, token);
+        await _clipboard.SaveAsync(User.GetUserId(), profileDto, token);
 
         await _hubContext.Clients.User(User.GetUserId()).RemoteProfileChanged(profileDto);
     }
