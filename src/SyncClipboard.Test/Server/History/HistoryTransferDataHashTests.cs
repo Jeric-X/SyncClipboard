@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -545,20 +546,247 @@ public class HistoryTransferDataHashTests
         Assert.IsTrue(syncedAt.Value.EqualsExact(saved.SyncedAt!.Value));
     }
 
+    private sealed class UploadClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class PausedUpload(byte[] bytes) : MemoryStream(bytes)
+    {
+        public TaskCompletionSource Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken token)
+        {
+            await base.CopyToAsync(destination, bufferSize, token);
+            Written.SetResult();
+            await Finish.Task.WaitAsync(token);
+        }
+    }
+
+    private static async Task<ProfileDto> UploadFile(
+        SyncClipboardController controller, string content, CancellationToken token, string name = "same.bin")
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        using var body = new MemoryStream(bytes);
+        controller.Request.Body = body;
+        Assert.IsInstanceOfType<OkResult>(await controller.PutFileToFolder(name, token));
+        return new ProfileDto
+        {
+            Type = ProfileType.File,
+            DataName = name,
+            HasData = true,
+            TransferDataHash = await Utility.CalculateSHA256(bytes, token)
+        };
+    }
+
+    private static async Task CheckDownload(
+        TestFixture fixture, string userId, string content, string name, CancellationToken token)
+    {
+        var hash = await Utility.CalculateSHA256(content, token);
+        var record = await fixture.DbContext.HistoryRecords.SingleAsync(
+            r => r.UserId == userId && r.TransferDataHash == hash, token);
+        Assert.AreEqual(name, record.Text);
+        var history = new HistoryController(fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token, userId)
+        };
+        var result = await history.GetTransferData(Profile.GetProfileId(record.Type, record.Hash), token);
+        Assert.IsInstanceOfType<FileStreamResult>(result);
+        using var reader = new StreamReader(((FileStreamResult)result).FileStream);
+        Assert.AreEqual(content, await reader.ReadToEndAsync(token));
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSameNameUploads_CommitByContentAndDownloadEachRecord()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var first = fixture.CreateController(new TestHubContext(), cache, token);
+        var second = fixture.CreateController(new TestHubContext(), cache, token);
+        using var body = new PausedUpload("first"u8.ToArray());
+        first.Request.Body = body;
+        var writing = first.PutFileToFolder("same.bin", token);
+        await body.Written.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        var other = await UploadFile(second, "second", token);
+        var original = other with { TransferDataHash = (await Utility.CalculateSHA256("first", token)).ToLowerInvariant() };
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await second.PutSyncProfile(original, token));
+        body.Finish.SetResult();
+        Assert.IsInstanceOfType<OkResult>(await writing);
+
+        var legacy = original with { TransferDataHash = null };
+        Assert.IsInstanceOfType<ConflictObjectResult>(await first.PutSyncProfile(legacy, token));
+        Assert.IsInstanceOfType<OkResult>(second.DeleteFileFolder(token));
+        Assert.IsInstanceOfType<OkResult>(await first.PutSyncProfile(original, token));
+        Assert.IsInstanceOfType<OkResult>(await second.PutSyncProfile(other, token));
+        await CheckDownload(fixture, HistoryService.HARD_CODED_USER_ID, "first", "same.bin", token);
+        await CheckDownload(fixture, HistoryService.HARD_CODED_USER_ID, "second", "same.bin", token);
+    }
+
+    [TestMethod]
+    [DataRow("same")]
+    [DataRow("different")]
+    public async Task SameNameUploads_OnlyUseAuthenticatedUsersFiles(string secondContent)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var first = fixture.CreateController(new TestHubContext(), cache, token, "First");
+        var second = fixture.CreateController(new TestHubContext(), cache, token, "Second");
+        var original = await UploadFile(first, "same", token);
+        var legacy = original with { TransferDataHash = null };
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await second.PutSyncProfile(original, token));
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await second.PutSyncProfile(legacy, token));
+        Assert.IsInstanceOfType<OkResult>(second.DeleteFileFolder(token));
+        var other = await UploadFile(second, secondContent, token);
+        if (secondContent != "same")
+            Assert.IsInstanceOfType<NotFoundObjectResult>(await second.PutSyncProfile(original, token));
+
+        Assert.IsInstanceOfType<OkResult>(await first.PutSyncProfile(legacy, token));
+        Assert.IsInstanceOfType<NotFoundResult>(await second.GetFileFromFolder("same.bin", token));
+        var record = await fixture.DbContext.HistoryRecords.SingleAsync(token);
+        var history = new HistoryController(fixture.Service) { ControllerContext = second.ControllerContext };
+        var id = Profile.GetProfileId(record.Type, record.Hash);
+        Assert.IsInstanceOfType<NotFoundResult>(await history.GetTransferData(id, token));
+        Assert.IsInstanceOfType<OkResult>(await second.PutSyncProfile(other, token));
+        await CheckDownload(fixture, "First", "same", "same.bin", token);
+        await CheckDownload(fixture, "Second", secondContent, "same.bin", token);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RestartedStore_RequiresOriginalNameAndUnmodifiedBytes(bool corrupt)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var hub = new TestHubContext();
+        var controller = fixture.CreateController(hub, cache, token);
+        var dto = await UploadFile(controller, "content", token, "附件.bin");
+        var restarted = new SyncClipboardController(hub, new CurrentClipboardStore(fixture.ServerEnv, cache),
+            new PendingUploadStore(fixture.ServerEnv, fixture.Clock), fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
+        var renamed = dto with { DataName = "other.bin" };
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await restarted.PutSyncProfile(renamed, token));
+        var invalid = dto with { DataName = "../附件.bin" };
+        Assert.IsInstanceOfType<BadRequestObjectResult>(await restarted.PutSyncProfile(invalid, token));
+        if (corrupt)
+        {
+            var path = Directory.GetFiles(fixture.RootDirectory, "附件.bin", SearchOption.AllDirectories).Single();
+            await File.WriteAllTextAsync(path, "changed", token);
+            Assert.IsInstanceOfType<BadRequestObjectResult>(await restarted.PutSyncProfile(dto, token));
+            Assert.IsNull(hub.Client.LastProfile);
+            Assert.IsEmpty(fixture.DbContext.HistoryRecords);
+            Assert.IsFalse(File.Exists(path));
+            await UploadFile(restarted, "content", token, "附件.bin");
+        }
+
+        Assert.IsInstanceOfType<OkResult>(await restarted.PutSyncProfile(dto, token));
+        await CheckDownload(fixture, HistoryService.HARD_CODED_USER_ID, "content", "附件.bin", token);
+    }
+
+    [TestMethod]
+    public async Task FailedAndCanceledUploads_LeaveOtherPendingFilesIntact()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var first = fixture.CreateController(new TestHubContext(), cache, token);
+        var second = fixture.CreateController(new TestHubContext(), cache, token);
+        var dto = await UploadFile(first, "original", token);
+        var invalid = dto with { Hash = new string('B', 64) };
+        Assert.IsInstanceOfType<BadRequestObjectResult>(await second.PutSyncProfile(invalid, token));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var body = new PausedUpload("partial"u8.ToArray());
+        second.Request.Body = body;
+        var writing = second.PutFileToFolder("same.bin", cancel.Token);
+        await body.Written.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        cancel.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => writing);
+        Assert.IsInstanceOfType<OkResult>(await first.PutSyncProfile(dto with { TransferDataHash = null }, token));
+        await CheckDownload(fixture, HistoryService.HARD_CODED_USER_ID, "original", "same.bin", token);
+        Assert.AreEqual(1, Directory.GetFiles(fixture.RootDirectory, "same.bin", SearchOption.AllDirectories).Length);
+    }
+
+    [TestMethod]
+    public async Task PendingFiles_ExpireFiveMinutesAfterReceiptEvenAfterFailedValidation()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var controller = fixture.CreateController(new TestHubContext(), cache, token);
+        var old = await UploadFile(controller, "old", token);
+        fixture.Clock.Now = fixture.Clock.Now.AddMinutes(5).AddTicks(-1);
+        var current = await UploadFile(controller, "current", token);
+        var legacy = current with { TransferDataHash = null };
+        Assert.IsInstanceOfType<ConflictObjectResult>(await controller.PutSyncProfile(legacy, token));
+        var wrongProfile = old with { Hash = new string('A', 64) };
+        Assert.IsInstanceOfType<BadRequestObjectResult>(await controller.PutSyncProfile(wrongProfile, token));
+
+        fixture.Clock.Now = fixture.Clock.Now.AddTicks(1);
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.PutSyncProfile(old, token));
+        Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(legacy, token));
+        await CheckDownload(fixture, HistoryService.HARD_CODED_USER_ID, "current", "same.bin", token);
+    }
+
+    [TestMethod]
+    public async Task Cleanup_SkipsBusyUploadsAndOtherUsersAndRemovesExpiredFiles()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        const string userId = HistoryService.HARD_CODED_USER_ID;
+        var first = fixture.CreateController(new TestHubContext(), cache, token);
+        var second = fixture.CreateController(new TestHubContext(), cache, token, "Other");
+        var busy = await UploadFile(first, "busy", token);
+        await UploadFile(second, "other", token);
+        await UploadFile(first, "expired", token, "expired.bin");
+        using var body = new PausedUpload("writing"u8.ToArray());
+        first.Request.Body = body;
+        var writing = first.PutFileToFolder("writing.bin", token);
+        await body.Written.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        var lease = fixture.Uploads.Acquire(userId, "same.bin", busy.TransferDataHash, token);
+        Assert.IsNotNull(lease);
+        using (lease)
+        {
+            var files = Directory.GetFiles(fixture.ServerEnv.GetPersistentDir(), "*.bin", SearchOption.AllDirectories);
+            fixture.Clock.Now = fixture.Clock.Now.AddMinutes(6);
+
+            Assert.IsInstanceOfType<OkResult>(first.DeleteFileFolder(token));
+            Assert.IsFalse(File.Exists(files.Single(path => Path.GetFileName(path) == "expired.bin")));
+            Assert.IsTrue(files.Where(path => Path.GetFileName(path) == "same.bin").All(File.Exists));
+            Assert.IsTrue(File.Exists(lease.File.Path));
+        }
+        body.Finish.SetResult();
+        Assert.IsInstanceOfType<OkResult>(await writing);
+        fixture.Uploads.CleanExpired(userId, token);
+        Assert.IsFalse(File.Exists(lease.File.Path));
+        Assert.IsInstanceOfType<OkResult>(await first.PutSyncProfile(busy with
+        {
+            DataName = "writing.bin",
+            TransferDataHash = null
+        }, token));
+        await CheckDownload(fixture, userId, "writing", "writing.bin", token);
+    }
+
     [TestMethod]
     public async Task PutSyncProfile_GroupWithMatchingArchiveHashStillRequiresSemanticValidation()
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await TestFixture.CreateAsync(token);
-        var fileDirectory = Path.Combine(fixture.ServerEnv.GetDataRootPath(), "file");
-        Directory.CreateDirectory(fileDirectory);
-        var archivePath = Path.Combine(fileDirectory, "ordinary.zip");
+        var archivePath = Path.Combine(fixture.RootDirectory, "ordinary.zip");
         await CreateArchiveAsync(archivePath, "unexpected.txt", "unexpected", token);
         var transferDataHash = await Utility.CalculateFileSHA256(archivePath, token);
-        var controller = new SyncClipboardController(null!, null!, fixture.ServerEnv, fixture.Service)
-        {
-            ControllerContext = HistoryControllerContext.Create(token)
-        };
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var controller = fixture.CreateController(new TestHubContext(), cache, token);
+        await using var body = File.OpenRead(archivePath);
+        controller.Request.Body = body;
+        Assert.IsInstanceOfType<OkResult>(await controller.PutFileToFolder(Path.GetFileName(archivePath), token));
         var dto = new ProfileDto
         {
             Type = ProfileType.Group,
@@ -588,18 +816,25 @@ public class HistoryTransferDataHashTests
             Path.Combine(fixture.RootDirectory, "ordinary-client"), token))?.Path;
         Assert.IsNotNull(clientArchivePath);
         var dto = await sourceProfile.ToProfileDto(token);
-        var fileDirectory = Path.Combine(fixture.ServerEnv.GetDataRootPath(), "file");
-        Directory.CreateDirectory(fileDirectory);
-        File.Copy(clientArchivePath, Path.Combine(fileDirectory, dto.DataName!));
+        await using var body = File.OpenRead(clientArchivePath);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var controller = fixture.CreateController(hubContext, cache, token);
 
+        controller.Request.Body = body;
+        Assert.IsInstanceOfType<OkResult>(await controller.PutFileToFolder(dto.DataName!, token));
         var result = await controller.PutSyncProfile(dto, token);
 
         Assert.IsInstanceOfType<OkResult>(result);
         var entity = await fixture.DbContext.HistoryRecords.SingleAsync(token);
         Assert.AreEqual(dto.TransferDataHash, entity.TransferDataHash);
+        Assert.AreEqual(dto.TransferDataHash, hubContext.Client.LastProfile?.TransferDataHash);
+
+        // A fresh copy of the same group skips ZIP creation when the server already has its history.
+        var copiedAgain = await new GroupProfile([sourceFile]).ToProfileDto(token);
+        hubContext.Client.LastProfile = null;
+        Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(copiedAgain, token));
+        Assert.AreEqual(dto.DataName, hubContext.Client.LastProfile?.DataName);
         Assert.AreEqual(dto.TransferDataHash, hubContext.Client.LastProfile?.TransferDataHash);
     }
 
@@ -724,12 +959,15 @@ public class HistoryTransferDataHashTests
             DbContext = dbContext;
             ServerEnv = serverEnv;
             Service = service;
+            Uploads = new PendingUploadStore(serverEnv, Clock);
         }
 
         public string RootDirectory { get; }
         public ServerDbContext DbContext { get; }
         public ServerEnvProvider ServerEnv { get; }
         public HistoryService Service { get; }
+        public UploadClock Clock { get; } = new();
+        public PendingUploadStore Uploads { get; }
 
         public static async Task<TestFixture> CreateAsync(CancellationToken token)
         {
@@ -748,11 +986,12 @@ public class HistoryTransferDataHashTests
             return new TestFixture(rootDirectory, dbContext, serverEnv, service);
         }
 
-        public SyncClipboardController CreateController(TestHubContext hub, IMemoryCache cache, CancellationToken token)
+        public SyncClipboardController CreateController(
+            TestHubContext hub, IMemoryCache cache, CancellationToken token, string userId = HistoryService.HARD_CODED_USER_ID)
         {
-            return new SyncClipboardController(hub, new CurrentClipboardStore(ServerEnv, cache), ServerEnv, Service)
+            return new SyncClipboardController(hub, new CurrentClipboardStore(ServerEnv, cache), Uploads, Service)
             {
-                ControllerContext = HistoryControllerContext.Create(token)
+                ControllerContext = HistoryControllerContext.Create(token, userId)
             };
         }
 
@@ -811,7 +1050,7 @@ public class HistoryTransferDataHashTests
 
     private sealed class TestSyncClipboardClient : ISyncClipboardClient
     {
-        public ProfileDto? LastProfile { get; private set; }
+        public ProfileDto? LastProfile { get; set; }
 
         public Task RemoteProfileChanged(ProfileDto profile)
         {

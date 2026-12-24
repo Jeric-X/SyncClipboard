@@ -424,8 +424,8 @@ public class WebAuthenticationTests
             Assert.AreEqual(HttpStatusCode.Forbidden, upload.StatusCode);
             using var clipboard = await client.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "blocked" }, Token);
             Assert.AreEqual(HttpStatusCode.Forbidden, clipboard.StatusCode);
-            Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "file", "test.txt")));
             var server = Path.Combine(_host.Root, "server");
+            Assert.IsEmpty(Directory.EnumerateFiles(server, "test.txt", SearchOption.AllDirectories));
             Assert.IsEmpty(Directory.EnumerateFiles(server, "SyncClipboard.json", SearchOption.AllDirectories));
             using var db = _host.OpenDatabase();
             Assert.IsEmpty(db.HistoryRecords);
