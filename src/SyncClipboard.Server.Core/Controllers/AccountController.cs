@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.CredentialChecker;
-using SyncClipboard.Server.Core.Services.History;
 using System.Security.Claims;
 using System.Text;
 
@@ -30,29 +29,26 @@ public class AccountController(DatabaseCredentialChecker credentials,
             return StatusCode(StatusCodes.Status403Forbidden);
 
         var source = AuthenticationSource.GetIpAddress(HttpContext);
-        var (versionId, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
+        var (account, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
         if (retryAfter > TimeSpan.Zero)
         {
             Web.RejectThrottledAuthentication(Response, retryAfter);
             return new EmptyResult();
         }
-        if (versionId is null)
+        if (account is null)
             return Unauthorized();
 
         var previous = await HttpContext.AuthenticateAsync(WebAuthentication.Cookie);
         var cookie = options.Get(WebAuthentication.Cookie);
         var now = (cookie.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var expires = now + cookie.ExpireTimeSpan;
-        var initial = credentials.PasswordChangeRequired;
+        var initial = account.PasswordChangeRequired;
         var previousId = previous.Principal?.FindFirstValue(ClaimTypes.Sid);
         var passwordBytes = Encoding.UTF8.GetByteCount(request.Password);
-        if (credentials.StartWebSession(versionId, previousId, now, expires, passwordBytes) is not { } sessionId)
+        if (credentials.StartWebSession(account.VersionId, previousId, now, expires, passwordBytes) is not { } sessionId)
             return Unauthorized();
 
-        var identity = new ClaimsIdentity(WebAuthentication.Cookie);
-        identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, HistoryService.HARD_CODED_USER_ID));
-        identity.AddClaim(new Claim(ClaimTypes.Name, request.UserName));
-        identity.AddClaim(new Claim(WebAuthentication.CredentialVersionClaim, versionId));
+        var identity = WebAuthentication.CreateIdentity(WebAuthentication.Cookie, account);
         identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
         if (!initial)
             identity.AddClaim(new Claim(WebAuthentication.PasswordChanged, "true"));
@@ -76,6 +72,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
     public IActionResult Account() => Ok(new
     {
         UserName = User.Identity!.Name,
+        IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
         PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
     });
 }

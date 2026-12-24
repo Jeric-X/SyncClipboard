@@ -11,11 +11,26 @@ namespace SyncClipboard.Server.Core;
 internal static class WebAuthentication
 {
     private const string Basic = "BasicAuthentication";
+    public const string OwnerRole = "Owner";
     public const string Cookie = "WebCookie";
     public const string Session = "WebSession";
     public const string Shared = "BasicOrWebCookie";
     public const string CredentialVersionClaim = "credential_version";
     public const string PasswordChanged = "password_changed";
+
+    public static ClaimsIdentity CreateIdentity(string scheme, DatabaseCredentialChecker.AuthenticatedAccount account)
+    {
+        var identity = new ClaimsIdentity(scheme);
+        identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, account.UserId));
+        identity.AddClaim(new Claim(ClaimTypes.Name, account.UserName));
+        identity.AddClaim(new Claim(CredentialVersionClaim, account.VersionId));
+        if (account.IsOwner)
+            identity.AddClaim(new Claim(ClaimTypes.Role, OwnerRole));
+        return identity;
+    }
+
+    public static string GetUserId(this ClaimsPrincipal user) =>
+        user.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new InvalidOperationException("Missing authenticated user ID.");
 
     public static void Configure(IServiceCollection services)
     {
@@ -81,12 +96,12 @@ internal static class WebAuthentication
         if (context.Resource is not HttpContext http)
             return false;
 
-        if (http.RequestServices.GetRequiredService<ICredentialChecker>() is not DatabaseCredentialChecker credentials)
-            return true;
+        var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
+        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-        var allowsLegacySync = http.GetEndpoint()?.Metadata
+        var allowsLegacySync = context.User.IsInRole(OwnerRole) && http.GetEndpoint()?.Metadata
             .GetMetadata<AllowLegacySyncBeforePasswordChangeAttribute>() is not null;
-        return credentials.CanUseBasic(context.User.FindFirstValue(CredentialVersionClaim), allowsLegacySync);
+        return credentials.CanUseBasic(userId, context.User.FindFirstValue(CredentialVersionClaim), allowsLegacySync);
     }
 
     private static void RequireWebUser(AuthorizationPolicyBuilder policy, string scheme, bool allowInitialPassword)
@@ -113,7 +128,8 @@ internal static class WebAuthentication
         var sessionId = context.Principal?.FindFirstValue(ClaimTypes.Sid);
         var revoked = credentials.GetCredentialRevocation(versionId);
         var now = (context.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
-        if (revoked.IsCancellationRequested || !credentials.IsWebSessionActive(sessionId, now))
+        var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (revoked.IsCancellationRequested || !credentials.IsWebSessionActive(userId, sessionId, now))
         {
             context.RejectPrincipal();
         }

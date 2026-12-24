@@ -11,7 +11,7 @@ public class BasicAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    ICredentialChecker checker
+    DatabaseCredentialChecker credentials
         ) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     private TimeSpan _retryAfter;
@@ -52,25 +52,13 @@ public class BasicAuthenticationHandler(
 
     private ClaimsIdentity? Authenticate(string name, string password)
     {
-        var identity = new ClaimsIdentity("Basic");
-        if (checker is DatabaseCredentialChecker credentials)
-        {
-            var (versionId, retryAfter) = credentials.Authenticate(
-                AuthenticationSource.GetIpAddress(Context), name, password, useBasicCache: true);
-            _retryAfter = retryAfter;
-            if (versionId is null)
-                return null;
-
-            identity.AddClaim(new Claim(WebAuthentication.CredentialVersionClaim, versionId));
-            WebAuthentication.RegisterRevocation(Context, credentials.GetCredentialRevocation(versionId));
-        }
-        else if (!checker.Check(name, password))
-        {
+        var (account, retryAfter) = credentials.Authenticate(
+            AuthenticationSource.GetIpAddress(Context), name, password, useBasicCache: true);
+        _retryAfter = retryAfter;
+        if (account is null)
             return null;
-        }
 
-        identity.AddClaim(new Claim("name", name));
-        identity.AddClaim(new Claim(ClaimTypes.Role, "Admin"));
-        return identity;
+        WebAuthentication.RegisterRevocation(Context, credentials.GetCredentialRevocation(account.VersionId));
+        return WebAuthentication.CreateIdentity("Basic", account);
     }
 }

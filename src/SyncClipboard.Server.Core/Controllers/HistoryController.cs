@@ -19,8 +19,6 @@ namespace SyncClipboard.Server.Core.Controllers;
 public class HistoryController(HistoryService historyService) : ControllerBase
 {
     private readonly HistoryService _historyService = historyService;
-    // TODO: replace this hardcoded user id with actual user identification from authentication/claims
-    private const string HARD_CODED_USER_ID = HistoryService.HARD_CODED_USER_ID;
 
     // GET api/history/{profileId}
     // Returns the metadata of a specific history record by profileId (format: "Type-Hash")
@@ -38,7 +36,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             return BadRequest("Invalid profileId format. Expected format: 'Type-Hash'");
         }
 
-        var rec = await _historyService.GetByTypeAndHashAsync(HARD_CODED_USER_ID, type, hash, token);
+        var rec = await _historyService.GetByTypeAndHashAsync(User.GetUserId(), type, hash, token);
         if (rec == null)
         {
             return NotFound();
@@ -61,7 +59,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         string? path;
         try
         {
-            var transferData = await _historyService.GetTransferDataByProfileId(HARD_CODED_USER_ID, profileId, token);
+            var transferData = await _historyService.GetTransferDataByProfileId(User.GetUserId(), profileId, token);
             if (transferData is null)
             {
                 return NotFound();
@@ -87,14 +85,6 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         var fileName = Path.GetFileName(path);
         return File(stream, contentType ?? "application/octet-stream", fileName);
     }
-
-    // GET api/history/{type}
-    // [HttpGet("{type}")]
-    // public async Task<IActionResult> GetList(ProfileType type)
-    // {
-    //     var list = await _historyService.GetListAsync(HARD_CODED_USER_ID, type);
-    //     return Ok(list);
-    // }
 
     // POST api/history/query
     // Query history records with filters
@@ -130,7 +120,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         DateTime? modifiedAfterDt = query.ModifiedAfter?.UtcDateTime;
 
         var list = await _historyService.GetListAsync(
-            HARD_CODED_USER_ID,
+            User.GetUserId(),
             query.Page,
             PAGE_SIZE,
             beforeDt,
@@ -200,7 +190,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             }
 
             var serverDto = await _historyService.AddRecordDto(
-                HARD_CODED_USER_ID, dto, declaredTransferDataHash, fileStream, token);
+                User.GetUserId(), dto, declaredTransferDataHash, fileStream, token);
             return Ok(serverDto);
         }
         catch (ArgumentException ex)
@@ -361,8 +351,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             return BadRequest(ex.Message);
         }
 
-        var (updated, server) = await _historyService.Update(
-            HARD_CODED_USER_ID, type, hash, dto, token);
+        var (updated, server) = await _historyService.Update(User.GetUserId(), type, hash, dto, token);
 
         if (updated is null)
         {
@@ -384,7 +373,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     [HttpGet("statistics")]
     public async Task<ActionResult<HistoryStatisticsDto>> GetStatistics(CancellationToken token)
     {
-        var statistics = await _historyService.GetStatisticsAsync(HARD_CODED_USER_ID, token);
+        var statistics = await _historyService.GetStatisticsAsync(User.GetUserId(), token);
         return Ok(statistics);
     }
 
@@ -393,7 +382,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     [HttpDelete("clear")]
     public async Task<IActionResult> ClearAll(CancellationToken token)
     {
-        var deleted = await _historyService.ClearAllAsync(HARD_CODED_USER_ID, token);
+        var deleted = await _historyService.ClearAllAsync(User.GetUserId(), token);
         return Ok(new { deleted });
     }
 }

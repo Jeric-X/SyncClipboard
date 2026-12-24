@@ -104,7 +104,7 @@ public class SyncClipboardController(
 
         try
         {
-            var path = await _historyService.GetRecentTransferFile(HistoryService.HARD_CODED_USER_ID, fileName, token);
+            var path = await _historyService.GetRecentTransferFile(User.GetUserId(), fileName, token);
             return await GetFileInternal(path);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -191,8 +191,7 @@ public class SyncClipboardController(
 
         if (!string.IsNullOrWhiteSpace(dto.Hash))
         {
-            var profile = await _historyService.GetExistingProfileAsync(
-                HistoryService.HARD_CODED_USER_ID, dto.Type, dto.Hash, token);
+            var profile = await _historyService.GetExistingProfileAsync(User.GetUserId(), dto.Type, dto.Hash, token);
 
             if (profile != null)
             {
@@ -234,7 +233,7 @@ public class SyncClipboardController(
 
         try
         {
-            await _historyService.AddProfile(HistoryService.HARD_CODED_USER_ID, newProfile, token, transferData);
+            await _historyService.AddProfile(User.GetUserId(), newProfile, token, transferData);
         }
         catch (HistoryTransferDataException ex)
         {
