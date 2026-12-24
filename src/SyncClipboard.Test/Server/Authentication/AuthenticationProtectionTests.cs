@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -250,6 +251,53 @@ public class AuthenticationProtectionTests
         var context = app.Services.GetRequiredService<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
         await context.Clients.User(reset ? MemberId : OwnerId).RemoteProfileChanged(new ProfileDto { Text = "still connected" });
         Assert.AreEqual("still connected", await received.Task.WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    [TestMethod]
+    public async Task PausedOwnerReset_DoesNotBlockAnotherAccountsLoginCookieOrBasic()
+    {
+        await using var app = ConfigureAccounts(embedded: true);
+        await app.StartAsync(Token);
+        using var browser = Client(app);
+        using var sync = Client(app);
+        sync.DefaultRequestHeaders.Authorization = Basic("secret", "member");
+        Expect(HttpStatusCode.NoContent, await Login(browser, "member", "secret"));
+
+        // Pause inside the actual write, without relying on timing or locking another database connection.
+        using var db = _host.OpenDatabase();
+        db.Database.OpenConnection();
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        connection.CreateFunction("pause_reset", () =>
+        {
+            writing.SetResult();
+            return release.Wait(TimeSpan.FromSeconds(20), Token);
+        });
+        db.Database.ExecuteSqlRaw("""
+            CREATE TEMP TRIGGER pause_owner BEFORE UPDATE ON Users
+            BEGIN SELECT pause_reset(); END
+            """);
+        var checker = AuthenticationTestHost.Credentials(app);
+        var version = checker.CredentialsChanged;
+        var reset = Task.Run(() => checker.ResetOwner(db, version), Token);
+        try
+        {
+            await writing.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            using var other = Client(app);
+            var requests = Task.WhenAll(browser.GetAsync("/api/account", Token), sync.GetAsync("/api/time", Token),
+                Login(other, "member", "secret"));
+            var responses = await requests.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            Expect(HttpStatusCode.OK, responses[0]);
+            Expect(HttpStatusCode.OK, responses[1]);
+            Expect(HttpStatusCode.NoContent, responses[2]);
+            Assert.IsFalse(reset.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await reset;
+        }
     }
 
     [TestMethod]
