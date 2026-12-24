@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -422,7 +421,7 @@ public class ServerHistoryTagWriteTests
             f.Service = new HistoryService(f.Db, env.Object, hub.Object);
             f.Controller = new HistoryController(f.Service)
             {
-                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+                ControllerContext = HistoryControllerContext.Create(token)
             };
             return f;
         }

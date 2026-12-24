@@ -337,7 +337,7 @@ public class ServerHistoryTagQueryTests
             f.Service = new HistoryService(f.Db, env.Object, hub.Object);
             f.Controller = new HistoryController(f.Service)
             {
-                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestAborted = token } }
+                ControllerContext = HistoryControllerContext.Create(token)
             };
             return f;
         }

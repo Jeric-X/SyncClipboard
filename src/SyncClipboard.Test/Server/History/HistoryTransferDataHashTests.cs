@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -433,10 +432,7 @@ public class HistoryTransferDataHashTests
         await fixture.DbContext.SaveChangesAsync(token);
         var controller = new HistoryController(fixture.Service)
         {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext(),
-            },
+            ControllerContext = HistoryControllerContext.Create(token)
         };
 
         var result = await controller.GetTransferData(Profile.GetProfileId(ProfileType.File, profileHash), token);
@@ -454,7 +450,10 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service);
+        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
         var profilePath = Path.Combine(fixture.ServerEnv.GetDataRootPath(), "SyncClipboard.json");
         var dto = new ProfileDto
         {
@@ -482,7 +481,10 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service);
+        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
         const string text = "inline text";
         var actualHash = await Utility.CalculateSHA256(text, token);
         var dto = new ProfileDto
@@ -516,7 +518,10 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service);
+        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
         var profile = new TextProfile("sync time");
         if (existingProfile)
         {
@@ -543,7 +548,10 @@ public class HistoryTransferDataHashTests
 
         // A fresh cache exercises the persisted JSON, as after a server restart.
         using var freshCache = new MemoryCache(new MemoryCacheOptions());
-        var restarted = new SyncClipboardController(hubContext, freshCache, fixture.ServerEnv, fixture.Service);
+        var restarted = new SyncClipboardController(hubContext, freshCache, fixture.ServerEnv, fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
         var savedResult = await restarted.GetSyncProfile(token);
         var saved = (ProfileDto)((OkObjectResult)savedResult.Result!).Value!;
         Assert.IsTrue(syncedAt.Value.EqualsExact(saved.SyncedAt!.Value));
@@ -559,7 +567,10 @@ public class HistoryTransferDataHashTests
         var archivePath = Path.Combine(fileDirectory, "ordinary.zip");
         await CreateArchiveAsync(archivePath, "unexpected.txt", "unexpected", token);
         var transferDataHash = await Utility.CalculateFileSHA256(archivePath, token);
-        var controller = new SyncClipboardController(null!, null!, fixture.ServerEnv, fixture.Service);
+        var controller = new SyncClipboardController(null!, null!, fixture.ServerEnv, fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
         var dto = new ProfileDto
         {
             Type = ProfileType.Group,
@@ -594,7 +605,10 @@ public class HistoryTransferDataHashTests
         File.Copy(clientArchivePath, Path.Combine(fileDirectory, dto.DataName!));
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service);
+        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
 
         var result = await controller.PutSyncProfile(dto, token);
 
@@ -693,7 +707,10 @@ public class HistoryTransferDataHashTests
         entity.Version = 11;
         fixture.DbContext.HistoryRecords.Add(entity);
         await fixture.DbContext.SaveChangesAsync(token);
-        var controller = new HistoryController(fixture.Service);
+        var controller = new HistoryController(fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
         var result = await controller.Update(entity.Type, entity.Hash, new HistoryRecordUpdateDto
         {
             IsDelete = false,

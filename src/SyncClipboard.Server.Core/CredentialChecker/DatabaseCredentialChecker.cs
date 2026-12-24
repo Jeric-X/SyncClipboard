@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
@@ -93,8 +94,10 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal (string? VersionId, TimeSpan RetryAfter) Authenticate(IPAddress? source, string name, string password,
-        bool useBasicCache = false)
+    internal sealed record AuthenticatedAccount(string UserId, string UserName, string VersionId, bool PasswordChangeRequired);
+
+    internal (AuthenticatedAccount? Account, TimeSpan RetryAfter) Authenticate(
+        IPAddress? source, string name, string password, bool useBasicCache = false)
     {
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(password))
             return (null, TimeSpan.Zero);
@@ -107,7 +110,10 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         var userId = name == version.UserName ? _userId : null;
         var (verified, delay) = _limiter.Verify(source, userId,
             () => VerifyCurrent(version, password, useBasicCache: useBasicCache));
-        return (verified == true ? version.Id : null, delay);
+        if (verified != true)
+            return (null, delay);
+
+        return (new(_userId, version.UserName, version.Id, version.PasswordChangeRequired), delay);
     }
 
     private bool? VerifyCurrent(CredentialVersion version, string password, string? sessionId = null,
@@ -130,11 +136,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal bool CanUseBasic(string? versionId, bool allowsLegacySync)
+    internal bool CanUseBasic(string? userId, string? versionId, bool allowsLegacySync)
     {
         var version = _current;
-        return version.Id == versionId &&
-            (!version.PasswordChangeRequired || (allowsLegacySync && version.AllowSyncBeforePasswordChange));
+        return userId == _userId && version.Id == versionId && (!version.PasswordChangeRequired ||
+            (allowsLegacySync && _userId == HistoryService.HARD_CODED_USER_ID && version.AllowSyncBeforePasswordChange));
     }
 
     internal CancellationToken GetCredentialRevocation(string? versionId)
@@ -166,10 +172,10 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal bool IsWebSessionActive(string? sessionId, DateTimeOffset now)
+    internal bool IsWebSessionActive(string? userId, string? sessionId, DateTimeOffset now)
     {
         lock (_gate)
-            return _current.WebSessions.Exists(s => s.Id == sessionId && s.ExpiresUtc > now);
+            return userId == _userId && _current.WebSessions.Exists(s => s.Id == sessionId && s.ExpiresUtc > now);
     }
 
     internal void EndWebSession(string sessionId)

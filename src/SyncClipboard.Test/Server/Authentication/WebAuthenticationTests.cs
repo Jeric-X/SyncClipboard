@@ -1,11 +1,16 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
+using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
@@ -72,7 +77,7 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
     }
 
-    private async Task CheckAccount(HttpClient client, bool? pending, string userName = "user")
+    private async Task CheckAccount(HttpClient client, bool? pending, string userName = "user", bool isOwner = true)
     {
         using var response = await client.GetAsync("/api/account", Token);
         Assert.IsEmpty(response.Headers.WwwAuthenticate);
@@ -85,9 +90,124 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.IsTrue(response.Headers.CacheControl?.NoStore);
         var account = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
-        Assert.AreEqual(2, account.EnumerateObject().Count());
+        Assert.AreEqual(3, account.EnumerateObject().Count());
+        Assert.AreEqual(isOwner, account.GetProperty("isOwner").GetBoolean());
         Assert.AreEqual(userName, account.GetProperty("userName").GetString());
         Assert.AreEqual(pending.Value, account.GetProperty("passwordChangeRequired").GetBoolean());
+    }
+
+    private const string MemberId = "Member_16";
+    private const string MemberName = "default_user";
+
+    private sealed class HubIdentity : IHubFilter
+    {
+        public TaskCompletionSource<string?> Connected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
+        {
+            Connected.TrySetResult(context.Context.UserIdentifier);
+            return next(context);
+        }
+    }
+
+    private void SeedMember(bool pending = false)
+    {
+        _host.Open("owner", Original);
+        using var db = _host.OpenDatabase();
+        db.Users.Add(new UserEntity
+        {
+            UserId = MemberId,
+            UserName = MemberName,
+            PasswordHash = DatabaseCredentialChecker.HashInitialPassword(MemberName, Original),
+            PasswordChangeRequired = pending,
+            AllowSyncBeforePasswordChange = pending
+        });
+        db.UserHistorySettings.Add(new UserHistorySettingsEntity { UserId = MemberId, MaxSavedHistoryCount = 73 });
+        db.SaveChanges();
+    }
+
+    private WebApplication ConfigureMember(HubIdentity? hub = null)
+    {
+        using var db = _host.OpenDatabase();
+        var member = db.Users.Single(user => user.UserId == MemberId);
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        // Replace the sole account only in this test host. Production still loads the owner.
+        builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
+            services.AddSingleton(new DatabaseCredentialChecker(member)));
+        if (hub is not null)
+            builder.Services.AddSignalR(options => options.AddFilter(hub));
+        return Web.ConfigureStandalone(builder, _ => null);
+    }
+
+    [TestMethod]
+    public async Task MemberNamedLikeOwner_CannotUseLegacySyncException()
+    {
+        SeedMember(pending: true);
+        Assert.IsFalse(_host.Open().Check(MemberName, Original));
+        await using var app = ConfigureMember();
+        await app.StartAsync(Token);
+        using var client = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Original, MemberName));
+        await CheckAccount(client, true, MemberName, isOwner: false);
+        client.DefaultRequestHeaders.Authorization = LoginHeader(MemberName, Original);
+        await CheckPendingPermissions(client, canSync: false);
+    }
+
+    [TestMethod]
+    public async Task MemberIdentity_BindsCookieBasicAndHubAcrossRenameAndRestart()
+    {
+        const string renamed = "改名/用户";
+        SeedMember();
+        var identity = new HubIdentity();
+        await using (var app = ConfigureMember(identity))
+        {
+            app.MapGet("/admin", () => "admin").RequireAuthorization(policy => policy
+                .AddAuthenticationSchemes("BasicAuthentication").RequireRole("Admin"));
+            await app.StartAsync(Token);
+            using var client = Browser(app);
+            var login = new { userName = MemberName, password = Original, userId = "default_user", role = "Admin" };
+            using var session = await client.PostAsJsonAsync("/api/session", login, Token);
+            Assert.AreEqual(HttpStatusCode.NoContent, session.StatusCode);
+            await CheckAccount(client, false, MemberName, isOwner: false);
+            var settings = await client.GetFromJsonAsync<UserHistorySettings>(
+                "/api/account/history-settings?userId=default_user", Token);
+            Assert.AreEqual(73u, settings!.MaxSavedHistoryCount);
+
+            var authorization = LoginHeader(MemberName, Original);
+            client.DefaultRequestHeaders.Authorization = authorization;
+            using var admin = await client.GetAsync("/admin", Token);
+            Assert.AreEqual(HttpStatusCode.Forbidden, admin.StatusCode);
+            await using var hub = new HubConnectionBuilder().WithUrl(app.Urls.Single() + SignalRConstants.HubPath,
+                options => options.Headers["Authorization"] = authorization.ToString()).Build();
+            await hub.StartAsync(Token);
+            Assert.AreEqual(MemberId, await identity.Connected.Task.WaitAsync(TimeSpan.FromSeconds(10), Token));
+
+            using var upload = await client.PutAsync("/file/member.txt", new StringContent("member text"), Token);
+            Assert.AreEqual(HttpStatusCode.OK, upload.StatusCode);
+            var profile = new { type = "File", dataName = "member.txt", hasData = true, userId = "default_user" };
+            using var saved = await client.PutAsJsonAsync("/SyncClipboard.json?userId=default_user", profile, Token);
+            Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NoContent, await Rename(client, renamed));
+        }
+
+        await using var restarted = ConfigureMember();
+        await restarted.StartAsync(Token);
+        using var browser = Browser(restarted);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Original, renamed));
+        await CheckAccount(browser, false, renamed, isOwner: false);
+        browser.DefaultRequestHeaders.Authorization = LoginHeader(renamed, Original);
+        using var form = new FormUrlEncodedContent([new("userId", "default_user")]);
+        using var query = await browser.PostAsync("/api/history/query", form, Token);
+        query.EnsureSuccessStatusCode();
+        var records = await query.Content.ReadFromJsonAsync<HistoryRecordDto[]>(Token);
+        Assert.AreEqual("member.txt", records!.Single().Text);
+        Assert.AreEqual("member text", await browser.GetStringAsync("/file/member.txt?userId=default_user", Token));
+        var history = Path.Combine(_host.Root, "server", "users", MemberId, "history");
+        Assert.AreEqual(1, Directory.GetFiles(history, "member.txt", SearchOption.AllDirectories).Length);
+        using var db = _host.OpenDatabase();
+        Assert.AreEqual(MemberId, db.HistoryRecords.Single().UserId);
+        Assert.AreEqual("owner", _host.Owner().UserName);
     }
 
     [TestMethod]
