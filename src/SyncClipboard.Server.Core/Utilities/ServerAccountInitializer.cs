@@ -7,7 +7,7 @@ namespace SyncClipboard.Server.Core.Utilities;
 
 public sealed class ServerAccountInitializer(Func<string, string?> getEnvironment, TextWriter? output = null)
 {
-    private const string OwnerId = HistoryService.HARD_CODED_USER_ID;
+    private const string InitialOwnerId = HistoryService.HARD_CODED_USER_ID;
 
     public void Initialize(ServerDbContext db, string directory, IConfiguration configuration)
     {
@@ -39,14 +39,14 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
     }
 
     internal static (string UserName, string Password, string Hash) ResetOwner(ServerDbContext db,
-        (string UserName, string Hash)? expected = null)
+        (string UserId, string UserName, string Hash)? expected = null)
     {
         using var transaction = db.Database.BeginTransaction();
-        var owner = db.Users.AsNoTracking().SingleOrDefault(user => user.UserId == OwnerId);
-        if (owner is null || !db.UserHistorySettings.Any(row => row.UserId == OwnerId))
+        var owner = db.Users.AsNoTracking().SingleOrDefault(user => user.Role == UserRole.Owner);
+        if (owner is null || !db.UserHistorySettings.Any(row => row.UserId == owner.UserId))
             throw new InvalidDataException("Missing server owner or history settings. Restore server.db before resetting.");
 
-        if (expected is { } previous && previous != (owner.UserName, owner.PasswordHash))
+        if (expected is { } previous && previous != (owner.UserId, owner.UserName, owner.PasswordHash))
             throw new InvalidOperationException("The server owner credentials have changed.");
 
         var checker = new DatabaseCredentialChecker(owner);
@@ -57,7 +57,7 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
                 continue;
 
             var hash = DatabaseCredentialChecker.HashInitialPassword(name, password);
-            var count = db.Users.Where(user => user.UserId == OwnerId &&
+            var count = db.Users.Where(user => user.Role == UserRole.Owner && user.UserId == owner.UserId &&
                 user.UserName == owner.UserName && user.PasswordHash == owner.PasswordHash)
                 .ExecuteUpdate(setters => setters
                     .SetProperty(user => user.UserName, name)
@@ -79,17 +79,22 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
     {
         // SQLite acquires the write lock before checking the owner, so only one starter generates credentials.
         using var transaction = db.Database.BeginTransaction();
-        if (db.Users.Any(user => user.UserId == OwnerId))
+        var ownerId = db.Users.Where(user => user.Role == UserRole.Owner).Select(user => user.UserId).SingleOrDefault();
+        if (ownerId is not null)
         {
-            if (!db.UserHistorySettings.Any(row => row.UserId == OwnerId))
+            if (!db.UserHistorySettings.Any(row => row.UserId == ownerId))
                 throw new InvalidDataException("Missing history settings for the server owner.");
             return false;
         }
 
+        if (db.Users.Any(user => user.UserId == InitialOwnerId))
+            throw new InvalidDataException("The initial server account is not the owner. Restore server.db.");
+
         var (name, password, settings, allowSync) = readInitial();
         db.Users.Add(new UserEntity
         {
-            UserId = OwnerId,
+            UserId = InitialOwnerId,
+            Role = UserRole.Owner,
             UserName = name,
             PasswordHash = DatabaseCredentialChecker.HashInitialPassword(name, password),
             PasswordChangeRequired = true,
@@ -97,7 +102,7 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
         });
         db.UserHistorySettings.Add(new UserHistorySettingsEntity
         {
-            UserId = OwnerId,
+            UserId = InitialOwnerId,
             MaxSavedHistoryCount = settings.MaxSavedHistoryCount,
             HistoryRetentionMinutes = settings.HistoryRetentionMinutes,
             ProtectTaggedRecords = settings.ProtectTaggedRecords,
