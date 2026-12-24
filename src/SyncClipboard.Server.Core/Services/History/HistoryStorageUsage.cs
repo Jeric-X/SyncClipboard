@@ -6,24 +6,7 @@ namespace SyncClipboard.Server.Core.Services.History;
 
 internal sealed class HistoryStorageUsage(ServerDbContext db, IProfileEnv env, ILogger? logger)
 {
-    // Called after directory migration and owner creation, before accepting requests.
-    public void Initialize(CancellationToken token)
-    {
-        var missing = db.Users.Where(u => u.HistoryBytes == null).Select(u => u.UserId).ToList();
-        foreach (var userId in missing)
-        {
-            token.ThrowIfCancellationRequested();
-            var bytes = Measure(env.GetUserHistoryDir(userId), token);
-            if (bytes.HasValue)
-                db.Users.Where(u => u.UserId == userId).ExecuteUpdate(update => update.SetProperty(u => u.HistoryBytes, bytes));
-        }
-    }
-
-    public async Task<long> GetInstanceBytesAsync(CancellationToken token)
-    {
-        var totals = await db.Users.Select(u => u.HistoryBytes).ToListAsync(token);
-        return totals.Sum(bytes => bytes ?? throw new IOException("History usage is unavailable."));
-    }
+    public long? MeasureUser(string userId, CancellationToken token) => Measure(env.GetUserHistoryDir(userId), token);
 
     // HistoryService serializes file changes. Readers can keep using the last committed total.
     public IDisposable? Track(string userId, string directory, CancellationToken token)
@@ -40,8 +23,8 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, IProfileEnv env, I
                 return;
 
             var delta = after.Value - before.Value;
-            db.Users.Where(u => u.UserId == userId)
-                .ExecuteUpdate(update => update.SetProperty(u => u.HistoryBytes, u => u.HistoryBytes + delta));
+            db.UserStorageQuotas.Where(q => q.UserId == userId)
+                .ExecuteUpdate(update => update.SetProperty(q => q.UsedBytes, q => q.UsedBytes + delta));
         });
     }
 

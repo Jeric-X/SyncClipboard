@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
@@ -59,10 +60,14 @@ public class StorageUsageTests
         await using (var app = Configure(embedded))
         {
             using var db = _host.OpenDatabase();
-            Assert.AreEqual(3L, db.Users.Single().HistoryBytes);
+            using var scope = app.Services.CreateScope();
+            var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+            Assert.AreEqual(3L, await quotas.GetUserUsedBytesAsync(Owner, Token));
             Assert.AreEqual("legacy", db.HistoryRecords.Single().Text);
             db.Users.Add(new() { UserId = Member, UserName = "member", PasswordHash = "unused", PasswordChangeRequired = false });
             await db.SaveChangesAsync(Token);
+            await Assert.ThrowsAsync<IOException>(() => quotas.GetInstanceUsedBytesAsync(Token));
+            Assert.IsTrue(await quotas.SaveOverridesAsync(Member, new(1234, 12), Token));
         }
 
         var memberRoot = Directory.CreateDirectory(Path.Combine(server, "users", Member, "history"));
@@ -72,20 +77,24 @@ public class StorageUsageTests
         {
             using var scope = app.Services.CreateScope();
             var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
-            Assert.AreEqual(7L, await history.GetInstanceHistoryFileBytesAsync(Token));
+            var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+            Assert.AreEqual(4L, await quotas.GetUserUsedBytesAsync(Member, Token));
+            Assert.AreEqual(new UserQuotaOverrides(1234, 12), (await quotas.GetUserAsync(Member, Token))?.Overrides);
+            Assert.AreEqual(7L, await quotas.GetInstanceUsedBytesAsync(Token));
             await history.CleanOrphanedFolders(Token);
-            Assert.AreEqual(4L, await history.GetInstanceHistoryFileBytesAsync(Token));
+            Assert.AreEqual(4L, await quotas.GetInstanceUsedBytesAsync(Token));
         }
 
         await using var restarted = Configure(embedded);
         using var restartedScope = restarted.Services.CreateScope();
         var service = restartedScope.ServiceProvider.GetRequiredService<HistoryService>();
-        Assert.AreEqual(4L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        var restartedQuotas = restartedScope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        Assert.AreEqual(4L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
         var text = new string('a', 12000);
         await service.AddProfile(Owner, new TextProfile(text), Token);
-        Assert.AreEqual(12004L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(12004L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
         await service.ClearAllAsync(Owner, Token);
-        Assert.AreEqual(4L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(4L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
     }
 
     private sealed class PausedText(string text) : TextProfile(text)
@@ -111,7 +120,7 @@ public class StorageUsageTests
         using var writerScope = app.Services.CreateScope();
         using var readerScope = app.Services.CreateScope();
         var writer = writerScope.ServiceProvider.GetRequiredService<HistoryService>();
-        var reader = readerScope.ServiceProvider.GetRequiredService<HistoryService>();
+        var reader = readerScope.ServiceProvider.GetRequiredService<StorageQuotaService>();
         await writer.AddProfile(Owner, new TextProfile(new string('a', 12000)), Token);
 
         var profile = new PausedText(new string('b', 15000));
@@ -121,7 +130,7 @@ public class StorageUsageTests
             await Task.WhenAny(profile.Written.Task, upload).WaitAsync(Token);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            Assert.AreEqual(12000L, await reader.GetInstanceHistoryFileBytesAsync(timeout.Token));
+            Assert.AreEqual(12000L, await reader.GetInstanceUsedBytesAsync(timeout.Token));
         }
         finally
         {
@@ -129,7 +138,7 @@ public class StorageUsageTests
             await upload;
         }
 
-        Assert.AreEqual(27000L, await reader.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(27000L, await reader.GetInstanceUsedBytesAsync(Token));
     }
 
     private sealed class InterruptedText(string text, CancellationTokenSource cancellation) : TextProfile(text)
@@ -149,14 +158,15 @@ public class StorageUsageTests
         await using var app = Configure(false);
         using var scope = app.Services.CreateScope();
         var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
         var profile = new InterruptedText(new string('x', 12000), cancellation);
         await Assert.ThrowsAsync<OperationCanceledException>(() => history.AddProfile(Owner, profile, cancellation.Token));
         Assert.AreEqual(12000L, history.GetHistoryFileBytes(Owner, Token));
-        Assert.AreEqual(12000L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(12000L, await quotas.GetInstanceUsedBytesAsync(Token));
 
         await history.CleanOrphanedFolders(Token);
-        Assert.AreEqual(0L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(0L, await quotas.GetInstanceUsedBytesAsync(Token));
     }
 
     [TestMethod]
@@ -170,11 +180,12 @@ public class StorageUsageTests
             UserId = Member,
             UserName = Owner,
             PasswordHash = "unused",
-            PasswordChangeRequired = false,
-            HistoryBytes = 0
+            PasswordChangeRequired = false
         });
+        db.UserStorageQuotas.Add(new() { UserId = Member, UsedBytes = 0 });
         await db.SaveChangesAsync(Token);
         var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
         await history.AddProfile(Owner, new TextProfile("站长"), Token);
         var source = Path.Combine(_host.Root, "sample.bin");
         await File.WriteAllTextAsync(source, "content", Token);
@@ -195,10 +206,14 @@ public class StorageUsageTests
             Assert.AreEqual(7L, history.GetHistoryFileBytes(Member, Token));
         }
 
-        Assert.AreEqual(0L, history.GetHistoryFileBytes(Owner, Token));
-        Assert.AreEqual(7L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(0L, await quotas.GetUserUsedBytesAsync(Owner, Token));
+        Assert.IsTrue(await quotas.SaveOverridesAsync(Member, new(500, 10), Token));
+        Assert.AreEqual(7L, await quotas.GetUserUsedBytesAsync(Member, Token));
+        Assert.AreEqual(7L, await quotas.GetInstanceUsedBytesAsync(Token));
         await history.Update(Member, ProfileType.File, hash, new() { IsDelete = true }, Token);
-        Assert.AreEqual(0L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(new UserQuotaOverrides(500, 10), (await quotas.GetUserAsync(Member, Token))?.Overrides);
+        Assert.AreEqual(0L, await quotas.GetUserUsedBytesAsync(Member, Token));
+        Assert.AreEqual(0L, await quotas.GetInstanceUsedBytesAsync(Token));
     }
 
     [TestMethod]
@@ -215,20 +230,21 @@ public class StorageUsageTests
         await using var app = Configure(false);
         using var scope = app.Services.CreateScope();
         var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
         await history.AddProfile(Owner, new GroupProfile([stored], hash), Token);
-        Assert.AreEqual(5L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(5L, await quotas.GetInstanceUsedBytesAsync(Token));
 
         var id = Profile.GetProfileId(ProfileType.Group, hash);
         var archive = await history.GetTransferDataByProfileId(Owner, id, Token);
         Assert.IsNotNull(archive);
         var expected = 5L + new FileInfo(archive.Path).Length;
-        Assert.AreEqual(expected, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(expected, await quotas.GetInstanceUsedBytesAsync(Token));
 
         var group = new GroupProfile([stored], hash, archive.Path, archive.Hash);
         var reused = await group.PrepareTransferData(root, _ => throw new IOException("Read-only storage"), Token);
         Assert.IsNotNull(reused);
         Assert.AreEqual(archive.Path, reused.Path);
-        Assert.AreEqual(expected, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(expected, await quotas.GetInstanceUsedBytesAsync(Token));
     }
 
     [TestMethod]
@@ -237,6 +253,7 @@ public class StorageUsageTests
         await using var app = _host.Configure("owner", "password");
         using var scope = app.Services.CreateScope();
         var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
         var source = Path.Combine(_host.Root, "source.txt");
         await File.WriteAllTextAsync(source, "hello", Token);
         var group = new GroupProfile([source]);
@@ -254,13 +271,13 @@ public class StorageUsageTests
         var text = new string('中', 18000);
         var longText = new TextProfile(text);
         await history.AddProfile(Owner, longText, Token);
-        Assert.AreEqual(stored + Encoding.UTF8.GetByteCount(text), await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(stored + Encoding.UTF8.GetByteCount(text), await quotas.GetInstanceUsedBytesAsync(Token));
         await history.Update(Owner, ProfileType.Text, await longText.GetHash(Token), new() { IsDelete = true }, Token);
         Assert.AreEqual(stored, history.GetHistoryFileBytes(Owner, Token));
 
         var hash = await group.GetHash(Token);
         await history.Update(Owner, ProfileType.Group, hash, new() { IsDelete = true }, Token);
         Assert.AreEqual(0L, history.GetHistoryFileBytes(Owner, Token));
-        Assert.AreEqual(0L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(0L, await quotas.GetInstanceUsedBytesAsync(Token));
     }
 }

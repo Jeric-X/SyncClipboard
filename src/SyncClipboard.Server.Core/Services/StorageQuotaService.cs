@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services;
@@ -8,6 +9,55 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
 {
     private const string Section = "storageQuota";
     private static readonly InstanceQuota DefaultQuota = new(20L << 30, new(2L << 30, 10_000));
+
+    // A user can inherit all limits and have no quota row yet.
+    private IQueryable<UserStorageQuotaEntity> UserQuotas =>
+        from user in db.Users
+        join quota in db.UserStorageQuotas on user.UserId equals quota.UserId into quotas
+        from quota in quotas.DefaultIfEmpty()
+        select new UserStorageQuotaEntity
+        {
+            UserId = user.UserId,
+            StorageBytes = quota.StorageBytes,
+            HistoryCount = quota.HistoryCount,
+            UsedBytes = quota.UsedBytes
+        };
+
+    internal void InitializeUsage(HistoryService history, CancellationToken token)
+    {
+        var missing = UserQuotas.Where(q => q.UsedBytes == null).Select(q => q.UserId).ToList();
+        foreach (var userId in missing)
+        {
+            token.ThrowIfCancellationRequested();
+            var bytes = history.MeasureHistoryFileBytes(userId, token);
+            if (bytes.HasValue)
+            {
+                db.Database.ExecuteSql($"""
+                    INSERT INTO UserStorageQuotas (UserId, UsedBytes) VALUES ({userId}, {bytes})
+                    ON CONFLICT(UserId) DO UPDATE SET UsedBytes = excluded.UsedBytes
+                    WHERE UserStorageQuotas.UsedBytes IS NULL
+                    """);
+            }
+        }
+    }
+
+    public Task<long?> GetUserUsedBytesAsync(string userId, CancellationToken token) =>
+        db.UserStorageQuotas.Where(q => q.UserId == userId).Select(q => q.UsedBytes).SingleOrDefaultAsync(token);
+
+    public async Task<long> GetInstanceUsedBytesAsync(CancellationToken token)
+    {
+        var summary = await UserQuotas.GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Missing = group.Count(q => q.UsedBytes == null),
+                Total = group.Sum(q => q.UsedBytes)
+            })
+            .SingleOrDefaultAsync(token);
+        if (summary?.Missing > 0)
+            throw new IOException("History usage is unavailable.");
+
+        return summary?.Total ?? 0;
+    }
 
     public async Task<InstanceQuota> GetInstanceAsync(CancellationToken token)
     {
@@ -32,11 +82,8 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
 
     public async Task<UserQuota?> GetUserAsync(string userId, CancellationToken token)
     {
-        var overrides = await (from user in db.Users
-                               where user.UserId == userId
-                               join quota in db.UserStorageQuotas on user.UserId equals quota.UserId into quotas
-                               from quota in quotas.DefaultIfEmpty()
-                               select new UserQuotaOverrides(quota.StorageBytes, quota.HistoryCount))
+        var overrides = await UserQuotas.Where(q => q.UserId == userId)
+            .Select(q => new UserQuotaOverrides(q.StorageBytes, q.HistoryCount))
             .SingleOrDefaultAsync(token);
         if (overrides is null)
             return null;

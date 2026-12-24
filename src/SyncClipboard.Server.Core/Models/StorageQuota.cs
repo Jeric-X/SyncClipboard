@@ -5,6 +5,8 @@ namespace SyncClipboard.Server.Core.Models;
 internal sealed class UserStorageQuotaEntity
 {
     public required string UserId { get; init; }
+    // Null until the first successful measurement. Zero is a measured value.
+    public long? UsedBytes { get; set; }
     public long? StorageBytes { get; set; }
     public int? HistoryCount { get; set; }
 }

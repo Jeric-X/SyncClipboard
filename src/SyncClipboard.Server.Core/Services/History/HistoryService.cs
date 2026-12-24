@@ -805,11 +805,9 @@ public class HistoryService
         }
     }
 
-    internal void InitializeStorageUsage(CancellationToken token) => _usage.Initialize(token);
-
     internal long GetHistoryFileBytes(string userId, CancellationToken token) => _usage.Scan(userId, token);
 
-    internal Task<long> GetInstanceHistoryFileBytesAsync(CancellationToken token) => _usage.GetInstanceBytesAsync(token);
+    internal long? MeasureHistoryFileBytes(string userId, CancellationToken token) => _usage.MeasureUser(userId, token);
 
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
