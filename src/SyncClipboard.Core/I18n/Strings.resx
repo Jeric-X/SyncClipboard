@@ -420,8 +420,11 @@
   <data name="FailedToAuth" xml:space="preserve">
     <value>User Login Failed</value>
   </data>
+  <data name="EditPort" xml:space="preserve">
+    <value>Set port</value>
+  </data>
   <data name="PortRangeIs" xml:space="preserve">
-    <value>Port range is 1~65535</value>
+    <value>Enter a whole number from 1 to 65535.</value>
   </data>
   <data name="Exit" xml:space="preserve">
     <value>Exit</value>
@@ -583,7 +586,7 @@ Shift + left click: Select a continuous range</value>
     <value>Download Once Immediately</value>
   </data>
   <data name="ServerDescription" xml:space="preserve">
-    <value>If you want to sync the clipboard on this machine, please add an account and enable syncing on the "Clipboard Syncing" page</value>
+    <value>To sync this device, add an account and enable sync in “Clipboard Syncing”.</value>
   </data>
   <data name="UseBuiltInServerDescription" xml:space="preserve">
     <value>Connect to built-in server directly without configuration</value>
@@ -770,9 +773,6 @@ Shift + left click: Select a continuous range</value>
   </data>
   <data name="CustomConfigurationFilePath" xml:space="preserve">
     <value>Custom Configuration File Path</value>
-  </data>
-  <data name="CustomConfigFileDescription" xml:space="preserve">
-    <value>The custom configuration file is not used for the username and password</value>
   </data>
   <data name="CustomConfigFileLink" xml:space="preserve">
     <value>https://syncclipboard.top/en/server/#server-configuration</value>
@@ -1862,20 +1862,32 @@ Choose whether to use the default location or select another folder.</value>
   <data name="ServerWebRequiresRunning" xml:space="preserve">
     <value>Available once the server is running.</value>
   </data>
+  <data name="BuiltInServer" xml:space="preserve">
+    <value>Built-in server</value>
+  </data>
+  <data name="ServerCredentialsTitle" xml:space="preserve">
+    <value>Temporary sign-in details</value>
+  </data>
+  <data name="ServerResetAction" xml:space="preserve">
+    <value>Reset credentials</value>
+  </data>
+  <data name="ServerRecoveryDescription" xml:space="preserve">
+    <value>If you forgot your password, generate a new administrator username and temporary password.</value>
+  </data>
   <data name="ServerManage" xml:space="preserve">
-    <value>Account, password and history settings</value>
+    <value>Server management</value>
   </data>
   <data name="OpenWebUI" xml:space="preserve">
     <value>Open WebUI</value>
   </data>
   <data name="ServerAccountRecovery" xml:space="preserve">
-    <value>Account recovery</value>
+    <value>Administrator account recovery</value>
   </data>
   <data name="ServerResetCredentials" xml:space="preserve">
     <value>Reset administrator username and password</value>
   </data>
   <data name="ServerResetConfirm" xml:space="preserve">
-    <value>Are you sure you want to reset?</value>
+    <value>The current administrator credentials will stop working. Signed-in devices will need to sign in again. Reset credentials?</value>
   </data>
   <data name="ServerResetChanged" xml:space="preserve">
     <value>The server or account changed. Reset canceled. Please try again.</value>
@@ -1887,7 +1899,7 @@ Choose whether to use the default location or select another folder.</value>
     <value>The administrator username and password were updated but could not be displayed. Reset them again.</value>
   </data>
   <data name="ServerInitialCredentials" xml:space="preserve">
-    <value>Your login credentials are shown only once. Sign in to WebUI and change your password before syncing.</value>
+    <value>These details are shown only once. Use them to sign in to the WebUI and set a new password.</value>
   </data>
   <data name="ServerCopyUserName" xml:space="preserve">
     <value>Copy username</value>

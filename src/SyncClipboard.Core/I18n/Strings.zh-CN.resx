@@ -148,13 +148,13 @@
     <value>关</value>
   </data>
   <data name="Port" xml:space="preserve">
-    <value>端　口</value>
+    <value>端口</value>
   </data>
   <data name="UserName" xml:space="preserve">
     <value>用户名</value>
   </data>
   <data name="Password" xml:space="preserve">
-    <value>密　码</value>
+    <value>密码</value>
   </data>
   <data name="Confirm" xml:space="preserve">
     <value>确定</value>
@@ -420,8 +420,11 @@
   <data name="FailedToAuth" xml:space="preserve">
     <value>认证中发生错误</value>
   </data>
+  <data name="EditPort" xml:space="preserve">
+    <value>设置端口</value>
+  </data>
   <data name="PortRangeIs" xml:space="preserve">
-    <value>端口号的范围是1~65535</value>
+    <value>请输入 1 到 65535 之间的整数。</value>
   </data>
   <data name="Exit" xml:space="preserve">
     <value>退出</value>
@@ -583,7 +586,7 @@ Shift + 左键：选中连续范围</value>
     <value>下载远程到本地</value>
   </data>
   <data name="ServerDescription" xml:space="preserve">
-    <value>如果需要同步本机剪贴板，请在“剪贴板同步”页面添加账号并启用同步功能</value>
+    <value>要同步本机剪贴板，请在“剪贴板同步”中添加账号并开启同步。</value>
   </data>
   <data name="UseBuiltInServerDescription" xml:space="preserve">
     <value>本机服务器开启时，可免配置直接连接</value>
@@ -757,7 +760,7 @@ Shift + 左键：选中连续范围</value>
     <value>打开程序所在目录</value>
   </data>
   <data name="EnableHttps" xml:space="preserve">
-    <value>启用HTTPS</value>
+    <value>启用 HTTPS</value>
   </data>
   <data name="CertificatePemPath" xml:space="preserve">
     <value>PEM证书文件路径</value>
@@ -770,9 +773,6 @@ Shift + 左键：选中连续范围</value>
   </data>
   <data name="CustomConfigurationFilePath" xml:space="preserve">
     <value>自定义配置文件路径</value>
-  </data>
-  <data name="CustomConfigFileDescription" xml:space="preserve">
-    <value>用户名和密码不会从自定义配置文件读取</value>
   </data>
   <data name="CustomConfigFileLink" xml:space="preserve">
     <value>https://syncclipboard.top/server/#服务器配置</value>
@@ -1862,20 +1862,32 @@ Shift + 左键：选中连续范围</value>
   <data name="ServerWebRequiresRunning" xml:space="preserve">
     <value>服务运行后可用。</value>
   </data>
+  <data name="BuiltInServer" xml:space="preserve">
+    <value>内置服务器</value>
+  </data>
+  <data name="ServerCredentialsTitle" xml:space="preserve">
+    <value>临时登录凭据</value>
+  </data>
+  <data name="ServerResetAction" xml:space="preserve">
+    <value>重置凭据</value>
+  </data>
+  <data name="ServerRecoveryDescription" xml:space="preserve">
+    <value>忘记密码时，可重新生成管理员用户名和临时密码。</value>
+  </data>
   <data name="ServerManage" xml:space="preserve">
-    <value>账号、密码与历史记录设置</value>
+    <value>服务器管理</value>
   </data>
   <data name="OpenWebUI" xml:space="preserve">
     <value>打开 WebUI</value>
   </data>
   <data name="ServerAccountRecovery" xml:space="preserve">
-    <value>账号恢复</value>
+    <value>管理员账号恢复</value>
   </data>
   <data name="ServerResetCredentials" xml:space="preserve">
     <value>重置管理员用户名和密码</value>
   </data>
   <data name="ServerResetConfirm" xml:space="preserve">
-    <value>确定要重置吗？</value>
+    <value>现有的管理员用户名和密码将失效，已登录的设备需要重新登录。确定要重置吗？</value>
   </data>
   <data name="ServerResetChanged" xml:space="preserve">
     <value>服务或账号已更改，重置已取消。请重试。</value>
@@ -1887,7 +1899,7 @@ Shift + 左键：选中连续范围</value>
     <value>管理员用户名和密码已更新，但无法显示。请再次重置。</value>
   </data>
   <data name="ServerInitialCredentials" xml:space="preserve">
-    <value>登录凭据仅显示一次。请登录 WebUI 修改密码后再同步。</value>
+    <value>仅显示一次。请用以下凭据登录 WebUI 并设置新密码。</value>
   </data>
   <data name="ServerCopyUserName" xml:space="preserve">
     <value>复制用户名</value>

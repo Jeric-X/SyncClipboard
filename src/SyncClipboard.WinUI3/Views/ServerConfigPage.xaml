@@ -16,67 +16,31 @@
         </Style>
     </Page.Resources>
     <StackPanel Spacing="10">
-        <Border Padding="16"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowCredentials), Mode=OneWay}">
-            <StackPanel Spacing="10">
-                <TextBlock TextWrapping="Wrap" Text="{x:Bind i18n:Strings.ServerInitialCredentials}" FontWeight="SemiBold" />
-                <Grid ColumnDefinitions="Auto,*,Auto"
-                      RowDefinitions="Auto,Auto"
-                      ColumnSpacing="12"
-                      RowSpacing="8">
-                    <TextBlock Grid.Row="0" VerticalAlignment="Center" Text="{x:Bind i18n:Strings.UserName}" />
-                    <TextBlock Grid.Column="1"
-                               Grid.Row="0"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Text="{x:Bind _viewModel.InitialUserName, Mode=OneWay}" />
-                    <Button Content="{x:Bind i18n:Strings.ServerCopyUserName}"
-                            Command="{x:Bind _viewModel.CopyUserNameCommand, Mode=OneWay}"
-                            Grid.Column="2"
-                            Grid.Row="0"
-                            HorizontalAlignment="Stretch" />
-                    <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="{x:Bind i18n:Strings.Password}" />
-                    <TextBlock Grid.Column="1"
-                               Grid.Row="1"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Text="{x:Bind _viewModel.InitialPassword, Mode=OneWay}" />
-                    <Button Content="{x:Bind i18n:Strings.ServerCopyPassword}"
-                            Command="{x:Bind _viewModel.CopyPasswordCommand, Mode=OneWay}"
-                            Grid.Column="2"
-                            Grid.Row="1"
-                            HorizontalAlignment="Stretch" />
-                </Grid>
-                <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock VerticalAlignment="Center" Text="{x:Bind _viewModel.CopyMessage, Mode=OneWay}" />
-                    <Button Content="{x:Bind i18n:Strings.ServerDismiss}" Command="{x:Bind _viewModel.DismissCommand, Mode=OneWay}" Grid.Column="1" />
-                </Grid>
-            </StackPanel>
-        </Border>
-        <ui:SettingsExpander Header="{x:Bind i18n:Strings.Server}" Description="{x:Bind i18n:Strings.ServerDescription}" IsExpanded="True">
+        <ui:SettingsExpander Header="{x:Bind i18n:Strings.BuiltInServer}" Description="{x:Bind _viewModel.ServerDescription, Mode=OneWay}" IsExpanded="True">
             <ui:SettingsExpander.HeaderIcon>
                 <FontIcon Glyph="&#xE753;" />
             </ui:SettingsExpander.HeaderIcon>
-            <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.ServerEnable, Mode=TwoWay}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="{x:Bind i18n:Strings.Retry}" Command="{x:Bind _viewModel.RetryCommand, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.CanRetry), Mode=OneWay}" />
+                <ToggleSwitch IsEnabled="{x:Bind _viewModel.CanToggleServer, Mode=OneWay}"
+                              AutomationProperties.Name="{x:Bind i18n:Strings.BuiltInServer}"
+                              OnContent="{x:Bind i18n:Strings.On}"
+                              OffContent="{x:Bind i18n:Strings.Off}"
+                              IsOn="{x:Bind _viewModel.ServerEnable, Mode=TwoWay}" />
+            </StackPanel>
             <ui:SettingsExpander.Items>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.Status}" Description="{x:Bind _viewModel.StatusText, Mode=OneWay}">
-                    <Button Content="{x:Bind i18n:Strings.Retry}" Command="{x:Bind _viewModel.RetryCommand, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.CanRetry), Mode=OneWay}" />
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.Port}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsConfig), Mode=OneWay}">
+                    <Button MinWidth="96"
+                            Click="EditPort"
+                            AutomationProperties.Name="{x:Bind i18n:Strings.EditPort}"
+                            ToolTipService.ToolTip="{x:Bind i18n:Strings.EditPort}">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock VerticalAlignment="Center" Text="{x:Bind _viewModel.Port.ToString(), Mode=OneWay}" />
+                            <FontIcon Glyph="&#xE70F;" FontSize="14" />
+                        </StackPanel>
+                    </Button>
                 </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerManage}" Description="{x:Bind _viewModel.WebDescription, Mode=OneWay}">
-                    <Button Content="{x:Bind i18n:Strings.OpenWebUI}" Command="{x:Bind _viewModel.OpenWebUICommand, Mode=OneWay}" IsEnabled="{x:Bind _viewModel.CanOpenWebUI, Mode=OneWay}" />
-                </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerAccountRecovery}" Description="{x:Bind _viewModel.ResetMessage, Mode=OneWay}">
-                    <Button Content="{x:Bind i18n:Strings.ServerResetCredentials}" Command="{x:Bind _viewModel.ResetCredentialsCommand, Mode=OneWay}" />
-                </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.Port}" Description="{x:Bind _viewModel.PortError, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsConfig), Mode=OneWay}">
-                    <TextBox Width="96"
-                             Text="{x:Bind _viewModel.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             LostFocus="PortLostFocus"
-                             KeyDown="PortKeyDown" />
-                </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.EnableCustomConfigurationFile}" Description="{x:Bind i18n:Strings.CustomConfigFileDescription}">
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.EnableCustomConfigurationFile}">
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <Button Width="32"
                                 Height="32"
@@ -105,6 +69,71 @@
                     <Button Style="{StaticResource FileButtonStyle}" Click="SetCertificatePemKeyPath">
                         <FontIcon Glyph="&#xE838;" />
                     </Button>
+                </ui:SettingsCard>
+            </ui:SettingsExpander.Items>
+        </ui:SettingsExpander>
+        <ui:SettingsExpander Header="{x:Bind i18n:Strings.ServerCredentialsTitle}"
+                             Description="{x:Bind i18n:Strings.ServerInitialCredentials}"
+                             IsExpanded="True"
+                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowCredentials), Mode=OneWay}">
+            <ui:SettingsExpander.HeaderIcon>
+                <FontIcon Glyph="&#xE8D7;" />
+            </ui:SettingsExpander.HeaderIcon>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock VerticalAlignment="Center" Text="{x:Bind _viewModel.CopyMessage, Mode=OneWay}" />
+                <Button Style="{StaticResource FileButtonStyle}"
+                        ToolTipService.ToolTip="{x:Bind i18n:Strings.ServerDismiss}"
+                        AutomationProperties.Name="{x:Bind i18n:Strings.ServerDismiss}"
+                        Command="{x:Bind _viewModel.DismissCommand, Mode=OneWay}">
+                    <FontIcon Glyph="&#xE711;" FontSize="16" />
+                </Button>
+            </StackPanel>
+            <ui:SettingsExpander.Items>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.UserName}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock IsTextSelectionEnabled="True"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"
+                                   TextWrapping="Wrap"
+                                   Text="{x:Bind _viewModel.InitialUserName, Mode=OneWay}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource FileButtonStyle}"
+                                ToolTipService.ToolTip="{x:Bind i18n:Strings.ServerCopyUserName}"
+                                AutomationProperties.Name="{x:Bind i18n:Strings.ServerCopyUserName}"
+                                Command="{x:Bind _viewModel.CopyUserNameCommand, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="16" />
+                        </Button>
+                    </Grid>
+                </ui:SettingsCard>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.Password}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock IsTextSelectionEnabled="True"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"
+                                   TextWrapping="Wrap"
+                                   Text="{x:Bind _viewModel.InitialPassword, Mode=OneWay}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource FileButtonStyle}"
+                                ToolTipService.ToolTip="{x:Bind i18n:Strings.ServerCopyPassword}"
+                                AutomationProperties.Name="{x:Bind i18n:Strings.ServerCopyPassword}"
+                                Command="{x:Bind _viewModel.CopyPasswordCommand, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="16" />
+                        </Button>
+                    </Grid>
+                </ui:SettingsCard>
+            </ui:SettingsExpander.Items>
+        </ui:SettingsExpander>
+        <ui:SettingsExpander Header="{x:Bind i18n:Strings.ServerManage}"
+                             Description="{x:Bind _viewModel.WebDescription, Mode=OneWay}"
+                             IsExpanded="True"
+                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ServerEnable), Mode=OneWay}">
+            <ui:SettingsExpander.HeaderIcon>
+                <FontIcon Glyph="&#xE774;" />
+            </ui:SettingsExpander.HeaderIcon>
+            <Button Content="{x:Bind i18n:Strings.OpenWebUI}" Command="{x:Bind _viewModel.OpenWebUICommand, Mode=OneWay}" IsEnabled="{x:Bind _viewModel.CanOpenWebUI, Mode=OneWay}" />
+            <ui:SettingsExpander.Items>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerAccountRecovery}" Description="{x:Bind _viewModel.RecoveryDescription, Mode=OneWay}">
+                    <Button Content="{x:Bind i18n:Strings.ServerResetAction}" AutomationProperties.Name="{x:Bind i18n:Strings.ServerResetCredentials}" Command="{x:Bind _viewModel.ResetCredentialsCommand, Mode=OneWay}" />
                 </ui:SettingsCard>
             </ui:SettingsExpander.Items>
         </ui:SettingsExpander>

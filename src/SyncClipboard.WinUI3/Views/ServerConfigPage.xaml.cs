@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using System;
@@ -34,15 +35,52 @@ public sealed partial class ServerConfigPage : Page
     private void WindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) =>
         UpdateVisibility(args.Visible);
 
-    private void PortLostFocus(object _, RoutedEventArgs _1) => _viewModel.SavePort();
-
-    private void PortKeyDown(object _, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    private async void EditPort(object _0, RoutedEventArgs _1)
     {
-        if (e.Key == Windows.System.VirtualKey.Enter)
+        var input = new NumberBox
         {
-            _viewModel.SavePort();
-            e.Handled = true;
-        }
+            Minimum = 1,
+            Maximum = ushort.MaxValue,
+            ValidationMode = NumberBoxValidationMode.Disabled,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Value = _viewModel.Port
+        };
+        var error = new TextBlock { Text = Strings.PortRangeIs, Visibility = Visibility.Collapsed };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = Strings.EditPort,
+            Content = new StackPanel { Spacing = 8, Children = { input, error } },
+            PrimaryButtonText = Strings.Confirm,
+            CloseButtonText = Strings.Cancel,
+            DefaultButton = ContentDialogButton.Primary
+        };
+        TextBox? editor = null;
+        dialog.Opened += (_, _) =>
+        {
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(input) > 0 &&
+                Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(input, 0) is FrameworkElement root)
+                editor = root.FindName("InputBox") as TextBox;
+
+            if (editor is not null)
+            {
+                editor.Focus(FocusState.Programmatic);
+                editor.SelectAll();
+            }
+            else
+            {
+                input.Focus(FocusState.Programmatic);
+            }
+        };
+
+        ushort port = 0;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            args.Cancel = !ServerConfigViewModel.TryParsePort(editor?.Text ?? input.Text, out port);
+            error.Visibility = args.Cancel ? Visibility.Visible : Visibility.Collapsed;
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            _viewModel.SavePort(port);
     }
 
     private void UpdateVisibility(bool visible)

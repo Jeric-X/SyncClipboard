@@ -4,10 +4,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using FluentAvalonia.UI.Controls;
 using Microsoft.Extensions.DependencyInjection;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 
@@ -43,15 +46,51 @@ public partial class ServerConfigPage : UserControl
             UpdateVisibility();
     }
 
-    private void PortLostFocus(object? sender, FocusChangedEventArgs e) => _viewModel.SavePort();
-
-    private void PortKeyDown(object? sender, KeyEventArgs e)
+    private async void EditPort(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (_owner is not { } owner)
+            return;
+
+        var input = new NumericUpDown
         {
-            _viewModel.SavePort();
-            e.Handled = true;
-        }
+            Minimum = 1,
+            Maximum = ushort.MaxValue,
+            Increment = 1,
+            ParsingNumberStyle = System.Globalization.NumberStyles.Integer,
+            Value = _viewModel.Port
+        };
+        var error = new TextBlock { Text = Strings.PortRangeIs, IsVisible = false };
+        var dialog = new FAContentDialog
+        {
+            Title = Strings.EditPort,
+            Content = new StackPanel { Spacing = 8, Children = { input, error } },
+            PrimaryButtonText = Strings.Confirm,
+            CloseButtonText = Strings.Cancel,
+            DefaultButton = FAContentDialogButton.Primary
+        };
+
+        // NumericUpDown replaces invalid input with the last valid prefix on focus loss.
+        string? draft = null;
+        input.LosingFocus += (_, _) => draft = input.Text;
+        input.LostFocus += (_, _) => input.Text = draft;
+        dialog.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            var editor = input.FindDescendantOfType<TextBox>();
+            editor?.Focus();
+            editor?.SelectAll();
+        });
+
+        input.PropertyChanged += (control, args) =>
+        {
+            if (args.Property != NumericUpDown.TextProperty)
+                return;
+
+            dialog.IsPrimaryButtonEnabled = ServerConfigViewModel.TryParsePort(input.Text, out _);
+            error.IsVisible = !dialog.IsPrimaryButtonEnabled;
+        };
+        if (await dialog.ShowAsync(owner) == FAContentDialogResult.Primary &&
+            ServerConfigViewModel.TryParsePort(input.Text, out var port))
+            _viewModel.SavePort(port);
     }
 
     private void UpdateVisibility()
