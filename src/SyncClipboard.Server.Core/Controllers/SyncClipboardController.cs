@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.Authorization;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Shared.Utilities;
-using SyncClipboard.Shared.Models;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
@@ -19,32 +18,13 @@ namespace SyncClipboard.Server.Core.Controllers;
 public class SyncClipboardController(
     IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext,
     CurrentClipboardStore _clipboard,
-    ServerEnvProvider _serverEnv,
+    PendingUploadStore _uploads,
     HistoryService _historyService) : ControllerBase
 {
     private static bool InvalidFileName(string name)
     {
-        return name.Contains('\\') || name.Contains('/');
-    }
-
-    private static void EnsureFolder(string path)
-    {
-        if (!Directory.Exists(path))
-        {
-            Directory.CreateDirectory(path);
-        }
-    }
-
-    private static void SafeDeleteFolder(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            try
-            {
-                Directory.Delete(path, true);
-            }
-            catch { }
-        }
+        return name is "" or "." or ".." || name.Contains('\\') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || (OperatingSystem.IsWindows() && (name.EndsWith('.') || name.EndsWith(' ')));
     }
 
     [HttpGet("api/time")]
@@ -78,16 +58,14 @@ public class SyncClipboardController(
     [ApiExplorerSettings(IgnoreApi = true)]
     public IActionResult FileFolderEnsure()
     {
-        var path = Path.Combine(_serverEnv.GetDataRootPath(), "file");
-        EnsureFolder(path);
+        _uploads.EnsureFolder(User.GetUserId());
         return Ok();
     }
 
     [HttpDelete("file")]
-    public IActionResult DeleteFileFolder()
+    public IActionResult DeleteFileFolder(CancellationToken token)
     {
-        var path = Path.Combine(_serverEnv.GetDataRootPath(), "file");
-        SafeDeleteFolder(path);
+        _uploads.CleanExpired(User.GetUserId(), token);
         return Ok();
     }
 
@@ -103,7 +81,7 @@ public class SyncClipboardController(
         try
         {
             var path = await _historyService.GetRecentTransferFile(User.GetUserId(), fileName, token);
-            return await GetFileInternal(path);
+            return await GetFileInternal(path, token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -112,18 +90,14 @@ public class SyncClipboardController(
     }
 
     [HttpPut("file/{fileName}")]
-    public async Task<IActionResult> PutFileToFolder(string fileName)
+    public async Task<IActionResult> PutFileToFolder(string fileName, CancellationToken token)
     {
         if (InvalidFileName(fileName))
         {
             return BadRequest();
         }
-        var folder = Path.Combine(_serverEnv.GetDataRootPath(), "file");
-        EnsureFolder(folder);
-        var path = Path.Combine(folder, fileName);
-        using var fs = new FileStream(path, FileMode.Create);
-        await Request.Body.CopyToAsync(fs);
 
+        await _uploads.UploadAsync(User.GetUserId(), fileName, Request.Body, token);
         return Ok();
     }
 
@@ -174,39 +148,45 @@ public class SyncClipboardController(
 
     private async Task<IActionResult> CreateAndSaveNewProfile(ProfileDto dto, CancellationToken token)
     {
+        if (dto.HasData && (dto.DataName is null || InvalidFileName(dto.DataName)))
+            return BadRequest("Invalid transfer data name.");
+
         var newProfile = Profile.Create(dto with { TransferDataHash = null });
         if (!dto.HasData && !await newProfile.IsLocalDataValid(false, token))
         {
             return BadRequest("Inline data does not match the profile hash.");
         }
 
-        FileHashInfo? transferData = null;
+        var userId = User.GetUserId();
+        PendingUploadStore.Lease? upload = null;
         if (dto.HasData)
         {
-            if (string.IsNullOrEmpty(dto.DataName))
-                return BadRequest("DataName cannot be null or empty when HasData is true");
+            try
+            {
+                upload = _uploads.Acquire(userId, dto.DataName!, dto.TransferDataHash, token);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(ex.Message);
+            }
 
-            var path = Path.Combine(_serverEnv.GetDataRootPath(), "file", Path.GetFileName(dto.DataName));
-            if (!System.IO.File.Exists(path))
+            if (upload is null)
                 return NotFound("Transfer data file not found");
+        }
+
+        using (upload)
+        {
+            if (upload is not null && !await upload.VerifyAsync(token))
+                return BadRequest("Uploaded file failed integrity verification.");
 
             try
             {
-                transferData = new FileHashInfo(path, await Utility.VerifyFileSHA256(path, dto.TransferDataHash, token));
+                await _historyService.AddProfile(userId, newProfile, token, upload?.File);
             }
-            catch when (!token.IsCancellationRequested)
+            catch (HistoryTransferDataException ex)
             {
-                return BadRequest("Hash is not match data.");
+                return BadRequest(ex.Message);
             }
-        }
-
-        try
-        {
-            await _historyService.AddProfile(User.GetUserId(), newProfile, token, transferData);
-        }
-        catch (HistoryTransferDataException ex)
-        {
-            return BadRequest(ex.Message);
         }
 
         await SaveAndNotifyCurrentProfile(newProfile, token);
@@ -221,14 +201,14 @@ public class SyncClipboardController(
         await _hubContext.Clients.User(User.GetUserId()).RemoteProfileChanged(profileDto);
     }
 
-    private async Task<IActionResult> GetFileInternal(string? path)
+    private async Task<IActionResult> GetFileInternal(string? path, CancellationToken token)
     {
         if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
         {
             return NotFound();
         }
         new FileExtensionContentTypeProvider().TryGetContentType(path, out string? contentType);
-        var bytes = await System.IO.File.ReadAllBytesAsync(path);
+        var bytes = await System.IO.File.ReadAllBytesAsync(path, token);
         return File(bytes, contentType ?? "application/octet-stream");
     }
 }

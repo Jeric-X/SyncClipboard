@@ -19,6 +19,8 @@ public static class ServerProfileEnvProviderExtension
     {
         services.AddSingleton<ServerEnvProvider>();
         services.AddSingleton<CurrentClipboardStore>();
+        services.AddSingleton<PendingUploadStore>();
+        services.AddHostedService<PendingUploadCleaner>();
         services.AddSingleton<IProfileEnv>(sp => sp.GetRequiredService<ServerEnvProvider>());
         return services;
     }
