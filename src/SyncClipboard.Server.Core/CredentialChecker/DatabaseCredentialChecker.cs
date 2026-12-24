@@ -207,10 +207,26 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         // Opposite account switches must acquire the two locks in the same order.
         var (first, second) = string.CompareOrdinal(previous.UserId, version.UserId) < 0
             ? (previous, version) : (version, previous);
-        lock (first.Gate)
+        while (true)
         {
+            lock (first.Gate)
+            {
+                if (second.Gate.TryEnter())
+                {
+                    try
+                    {
+                        return StartSession();
+                    }
+                    finally
+                    {
+                        second.Gate.Exit();
+                    }
+                }
+            }
+
+            // Wait without holding the other account's lock, then retry in the original order.
             lock (second.Gate)
-                return StartSession();
+                token.ThrowIfCancellationRequested();
         }
 
         string? StartSession()

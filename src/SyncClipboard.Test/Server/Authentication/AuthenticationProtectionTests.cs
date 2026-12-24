@@ -29,7 +29,8 @@ namespace SyncClipboard.Test.Server.Authentication;
 public class AuthenticationProtectionTests
 {
     private const string OwnerId = "default_user";
-    private const string MemberId = "member-21";
+    // Sort before the owner so a switch to the owner encounters its busy lock second.
+    private const string MemberId = "account-21";
     private const string Forwarded = "192.0.2.10";
     private readonly AuthenticationTestHost _host = new();
     private readonly Clock _clock = new();
@@ -254,7 +255,7 @@ public class AuthenticationProtectionTests
     }
 
     [TestMethod]
-    public async Task PausedOwnerReset_DoesNotBlockAnotherAccountsLoginCookieOrBasic()
+    public async Task SwitchDuringOwnerReset_DoesNotBlockOtherMemberRequestsOrReplaceTheSession()
     {
         await using var app = ConfigureAccounts(embedded: true);
         await app.StartAsync(Token);
@@ -280,10 +281,24 @@ public class AuthenticationProtectionTests
             """);
         var checker = AuthenticationTestHost.Credentials(app);
         var version = checker.CredentialsChanged;
+        var owner = checker.Authenticate(IPAddress.Loopback, "owner", "original").Account!;
+        var member = checker.Authenticate(IPAddress.Loopback, "member", "secret").Account!;
+        var now = DateTimeOffset.UtcNow;
+        var session = checker.StartWebSession(member, null, null, now, now.AddDays(1), 6, Token);
+        Assert.IsNotNull(session);
+
+        // The owner password was verified before the reset started, but the session has not been issued yet.
         var reset = Task.Run(() => checker.ResetOwner(db, version), Token);
-        try
+        var switching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string?> switchLogin = Task.Run(async () =>
         {
             await writing.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            switching.SetResult();
+            return checker.StartWebSession(owner, member.UserId, session, now, now.AddDays(1), 8, Token);
+        }, Token);
+        try
+        {
+            await switching.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
             using var other = Client(app);
             var requests = Task.WhenAll(browser.GetAsync("/api/account", Token), sync.GetAsync("/api/time", Token),
                 Login(other, "member", "secret"));
@@ -292,12 +307,15 @@ public class AuthenticationProtectionTests
             Expect(HttpStatusCode.OK, responses[1]);
             Expect(HttpStatusCode.NoContent, responses[2]);
             Assert.IsFalse(reset.IsCompleted);
+            Assert.IsFalse(switchLogin.IsCompleted);
         }
         finally
         {
             release.Set();
-            await reset;
+            await Task.WhenAll(reset, switchLogin);
         }
+        Assert.IsNull(await switchLogin);
+        Assert.IsFalse(checker.GetWebSessionRevocation(member.UserId, member.VersionId, session, now).IsCancellationRequested);
     }
 
     [TestMethod]
