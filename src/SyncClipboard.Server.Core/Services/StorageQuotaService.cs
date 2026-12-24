@@ -18,8 +18,8 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
         select new UserStorageQuotaEntity
         {
             UserId = user.UserId,
-            StorageBytes = quota.StorageBytes,
-            HistoryCount = quota.HistoryCount,
+            MaxStorageBytes = quota.MaxStorageBytes,
+            MaxHistoryCount = quota.MaxHistoryCount,
             UsedBytes = quota.UsedBytes
         };
 
@@ -83,7 +83,7 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
     public async Task<UserQuota?> GetUserAsync(string userId, CancellationToken token)
     {
         var overrides = await UserQuotas.Where(q => q.UserId == userId)
-            .Select(q => new UserQuotaOverrides(q.StorageBytes, q.HistoryCount))
+            .Select(q => new UserQuotaOverrides(q.MaxStorageBytes, q.MaxHistoryCount))
             .SingleOrDefaultAsync(token);
         if (overrides is null)
             return null;
@@ -103,9 +103,11 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
 
         // Check the account and replace both fields in one statement, including the first override.
         var updated = await db.Database.ExecuteSqlAsync($"""
-            INSERT INTO UserStorageQuotas (UserId, StorageBytes, HistoryCount)
+            INSERT INTO UserStorageQuotas (UserId, MaxStorageBytes, MaxHistoryCount)
             SELECT UserId, {overrides.StorageBytes}, {overrides.HistoryCount} FROM Users WHERE UserId = {userId}
-            ON CONFLICT(UserId) DO UPDATE SET StorageBytes = excluded.StorageBytes, HistoryCount = excluded.HistoryCount
+            ON CONFLICT(UserId) DO UPDATE SET
+                MaxStorageBytes = excluded.MaxStorageBytes,
+                MaxHistoryCount = excluded.MaxHistoryCount
             """, token);
         return updated == 1;
     }

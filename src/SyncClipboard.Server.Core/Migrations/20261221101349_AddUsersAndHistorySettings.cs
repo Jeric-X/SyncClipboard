@@ -54,8 +54,8 @@ namespace SyncClipboard.Server.Core.Migrations
                 {
                     UserId = table.Column<string>(type: "TEXT", nullable: false),
                     UsedBytes = table.Column<long>(type: "INTEGER", nullable: true),
-                    StorageBytes = table.Column<long>(type: "INTEGER", nullable: true),
-                    HistoryCount = table.Column<int>(type: "INTEGER", nullable: true)
+                    MaxStorageBytes = table.Column<long>(type: "INTEGER", nullable: true),
+                    MaxHistoryCount = table.Column<int>(type: "INTEGER", nullable: true)
                 },
                 constraints: table =>
                 {

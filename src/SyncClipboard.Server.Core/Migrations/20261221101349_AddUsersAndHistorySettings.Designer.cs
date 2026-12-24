@@ -178,10 +178,10 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.Property<string>("UserId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int?>("HistoryCount")
+                    b.Property<int?>("MaxHistoryCount")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long?>("StorageBytes")
+                    b.Property<long?>("MaxStorageBytes")
                         .HasColumnType("INTEGER");
 
                     b.Property<long?>("UsedBytes")
