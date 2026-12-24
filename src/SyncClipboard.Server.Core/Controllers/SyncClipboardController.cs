@@ -132,6 +132,7 @@ public class SyncClipboardController(
             return BadRequest("TransferDataHash cannot be set when HasData is false");
         }
 
+        using var update = await _clipboard.LockUpdateAsync(User.GetUserId(), token);
         if (!string.IsNullOrWhiteSpace(dto.Hash))
         {
             var profile = await _historyService.GetExistingProfileAsync(User.GetUserId(), dto.Type, dto.Hash, token);
