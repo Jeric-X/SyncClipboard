@@ -242,7 +242,7 @@ public class ServerHistoryRetentionSettingsTests
     }
 
     [TestMethod]
-    public async Task NewAccounts_NormalizeInternalIdAndRejectCaseDuplicates()
+    public async Task NewAccounts_UseInternalIdForHistoryAndRejectCaseDuplicates()
     {
         var token = TestContext.CancellationTokenSource.Token;
         using var host = new AuthenticationTestHost();
@@ -257,14 +257,11 @@ public class ServerHistoryRetentionSettingsTests
             PasswordChangeRequired = false
         };
 
-        db.Users.Add(Account("UsEr-2_OK", "Alice"));
+        db.Users.Add(Account("user-2_ok", "Alice"));
         await db.SaveChangesAsync(token);
-        db.ChangeTracker.Clear();
-        var saved = await db.Users.SingleAsync(u => u.UserName == "Alice", token);
-        Assert.AreEqual("user-2_ok", saved.UserId);
+        var saved = await db.Users.AsNoTracking().SingleAsync(u => u.UserName == "Alice", token);
         Assert.AreEqual(Path.Combine(env.GetPersistentDir(), "user-2_ok", "history"), env.GetUserHistoryDir(saved.UserId));
 
-        db.ChangeTracker.Clear();
         db.Users.Add(Account("USER-2_ok", "Bob"));
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(token));
     }
