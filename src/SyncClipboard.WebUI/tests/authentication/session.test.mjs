@@ -166,7 +166,7 @@ test('Pending accounts stay on password change across navigation and can sign ou
   await heading.waitFor()
   await page.reload()
   await heading.waitFor()
-  for (const path of ['', 'login', 'settings', 'settings/account', 'settings/history']) {
+  for (const path of ['', 'login', 'settings', 'settings/account', 'settings/history', 'settings/about']) {
     await page.goto(origin + path)
     await heading.waitFor()
     assert.equal(page.url(), origin + 'change-password')
@@ -481,6 +481,45 @@ test('Signed-in home and the brand link open history settings', async t => {
   await page.getByRole('link', { name: 'SyncClipboard' }).click()
   await history.waitFor()
   assert.equal(page.url(), origin + 'settings/history')
+})
+
+test('About keeps the settings navigation and preferences during session checks', async t => {
+  const page = await openPage(t, (_, path) => (path === '/api/account' ? signedIn : historySettings))
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.goto(origin)
+  const navigation = await page.getByRole('navigation').elementHandle()
+  const owner = await page.getByText('owner', { exact: true }).elementHandle()
+  const appearance = page.getByRole('combobox', { name: 'Appearance, System' })
+  await appearance.click()
+  await page.getByRole('option', { name: 'Dark' }).click()
+  const signOut = await page.getByRole('button', { name: 'Sign out' }).elementHandle()
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account', route => pending.resolve(route), { times: 1 })
+  await page.getByRole('link', { name: 'About' }).click()
+  const check = await pending.promise
+  assert(await navigation.isVisible())
+  assert(await owner.isVisible())
+  assert(await signOut.isVisible())
+  await check.fulfill(signedIn)
+  await page.getByRole('heading', { name: 'About' }).waitFor()
+  assert.equal(page.url(), origin + 'settings/about')
+  assert.equal(
+    await page.getByRole('link', { name: 'Documentation' }).getAttribute('href'),
+    'https://syncclipboard.top/en/',
+  )
+  await page.getByRole('combobox', { name: 'Language, System' }).click()
+  await page.getByRole('option', { name: '简体中文' }).click()
+  await page.getByRole('heading', { name: '关于' }).waitFor()
+  assert.equal(
+    await page.getByRole('link', { name: '使用文档' }).getAttribute('href'),
+    'https://syncclipboard.top/',
+  )
+  await page.getByRole('link', { name: '账号与安全' }).click()
+  await page.getByRole('heading', { name: '账号与安全' }).waitFor()
+  assert(await navigation.isVisible())
+  assert(await owner.isVisible())
+  assert(await signOut.isVisible())
+  await page.getByRole('combobox', { name: '外观，深色' }).waitFor()
 })
 
 test('Custom appearance and language menus', async t => {

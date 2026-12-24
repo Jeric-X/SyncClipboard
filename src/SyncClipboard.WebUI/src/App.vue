@@ -14,7 +14,9 @@ const { account, busy, savingHistory, checking, checkError, restore, leavePage, 
 const router = useRouter()
 const page = router.currentRoute
 const firstChange = computed(() => page.value.name === 'changePassword')
-const settings = computed(() => page.value.name === 'history' || page.value.name === 'account')
+const settings = computed(
+  () => page.value.name === 'history' || page.value.name === 'account' || page.value.name === 'about',
+)
 const signedIn = computed(
   () =>
     account.value &&
@@ -123,6 +125,13 @@ onUnmounted(() => {
             <svg aria-hidden="true"><use href="#person" /></svg>
             {{ t('account') }}
           </RouterLink>
+          <RouterLink to="/settings/about">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 8v.2M11 12h1v4h1" />
+            </svg>
+            {{ t('about') }}
+          </RouterLink>
         </nav>
       </aside>
       <section v-if="checking" role="status">{{ t('loadingSettings') }}</section>
@@ -173,7 +182,7 @@ nav a[aria-current] {
     order: 2;
     margin: 0;
     padding: 4px;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: auto auto auto;
     background: var(--panel);
     border-radius: 26px;
   }
@@ -191,10 +200,7 @@ nav a[aria-current] {
   }
 }
 @media (max-width: 460px) {
-  nav:lang(en) {
-    grid-template-columns: 2fr 3fr;
-  }
-  nav:lang(en) svg {
+  nav svg {
     display: none;
   }
 }
