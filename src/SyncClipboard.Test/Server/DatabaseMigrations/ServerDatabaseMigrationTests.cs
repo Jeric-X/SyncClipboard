@@ -111,8 +111,7 @@ public class ServerDatabaseMigrationTests
         using (var downgraded = Open(Legacy))
             Assert.Throws<SqliteException>(() => downgraded.Database.OpenConnection());
         var notice = File.ReadAllText(Path.Combine(Legacy, "NOTICE.txt"));
-        Assert.Contains("server.db", notice);
-        Assert.Contains("history.db.bak", notice);
+        Assert.Contains("history.db", notice);
 
         foreach (var path in new[] { Current, Backup })
         {

@@ -113,22 +113,10 @@ internal static class ServerDatabaseFile
     private static void WriteDowngradeNotice(string path, ILogger logger)
     {
         const string notice = """
-            SyncClipboard 服务端数据库降级保护
+            确认服务器已升级至 v3.3.7 或更高版本，数据完整、服务运行正常，且今后不会回退到 v3.3.7 之前的版本，即可删除 history.db 文件夹。
 
-            当前数据库是上一级目录中的 server.db，请勿删除。本目录中的 history.db.bak 是升级前的数据库备份。
-            降级前请停服，恢复原数据库和配置。若历史附件已迁移，将 server/users/default_user/history 移回 server/history。
-            恢复前请保留现有文件，避免覆盖同名目录。
-            只有确认升级后数据没有丢失，并且确定以后不会降级，才可以自行删除整个目录及其中的备份。
-
-            SyncClipboard server database downgrade protection
-
-            Do not delete server.db in the parent directory. It is the active database.
-            This directory holds the pre-upgrade database backup, history.db.bak.
-            Stop the server before downgrading. Restore the original database and configuration.
-            If attachments were moved, move server/users/default_user/history back to server/history.
-            Preserve existing files and do not overwrite a conflicting directory.
-            You may delete this entire directory and its backup only after confirming that no data
-            was lost during the upgrade and that you will not downgrade.
+            You can delete the history.db folder once you confirm that the server has been upgraded to v3.3.7 or later,
+            your data is intact, the server is running normally, and it won't roll back to a version earlier than v3.3.7.
             """;
         try
         {
