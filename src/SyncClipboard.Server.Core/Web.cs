@@ -110,6 +110,9 @@ public class Web
         });
 
         services.AddServerProfileEnvProvider();
+        services.AddSingleton<CurrentClipboardStore>();
+        services.AddSingleton<PendingUploadStore>();
+        services.AddHostedService<PendingUploadCleaner>();
         services.AddHostedService<HistoryCleaner>();
 
         // This is minimal api project, but Swagger use Microsoft.AspNetCore.Mvc.JsonOptions to show enum as string.
