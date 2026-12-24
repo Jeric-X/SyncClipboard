@@ -72,6 +72,7 @@ public class Web
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>
             new AuthenticationFailureLimiter(provider.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddSingleton<ServerSettingsStore>();
         services.AddScoped<StorageQuotaService>();
         services.AddScoped<UserHistorySettingsService>();
     }

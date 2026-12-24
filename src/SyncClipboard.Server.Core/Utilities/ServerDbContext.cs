@@ -22,9 +22,9 @@ public class ServerDbContext : DbContext
         _dbPath = Path.Combine(dataFolder, ServerDatabaseFile.Name);
     }
 
-    internal DbSet<StorageQuotaEntity> StorageQuotas => Set<StorageQuotaEntity>();
     public DbSet<UserEntity> Users { get; set; } = null!;
     public DbSet<UserHistorySettingsEntity> UserHistorySettings { get; set; } = null!;
+    internal DbSet<UserStorageQuotaEntity> UserStorageQuotas => Set<UserStorageQuotaEntity>();
     public DbSet<HistoryRecordEntity> HistoryRecords { get; set; } = null!;
 
     protected override void OnConfiguring(DbContextOptionsBuilder options)
@@ -37,11 +37,6 @@ public class ServerDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        var quotas = modelBuilder.Entity<StorageQuotaEntity>();
-        quotas.Property(row => row.Id).ValueGeneratedNever();
-        quotas.ToTable(table => table.HasCheckConstraint("CK_StorageQuotas_Instance", "Id = 1"));
-        quotas.HasData(new StorageQuotaEntity());
-
         var users = modelBuilder.Entity<UserEntity>();
         users.HasKey(user => user.UserId);
         users.HasIndex(user => user.UserName).IsUnique();
@@ -54,6 +49,12 @@ public class ServerDbContext : DbContext
             .HasOne<UserEntity>()
             .WithOne()
             .HasForeignKey<UserHistorySettingsEntity>(settings => settings.UserId);
+
+        modelBuilder.Entity<UserStorageQuotaEntity>().HasKey(quota => quota.UserId);
+        modelBuilder.Entity<UserStorageQuotaEntity>()
+            .HasOne<UserEntity>()
+            .WithOne()
+            .HasForeignKey<UserStorageQuotaEntity>(quota => quota.UserId);
 
         modelBuilder.Entity<HistoryRecordEntity>()
             .HasIndex(e => new { e.UserId, e.CreateTime, e.ID })

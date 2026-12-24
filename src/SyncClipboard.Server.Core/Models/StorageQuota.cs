@@ -2,20 +2,34 @@ using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Models;
 
-internal sealed class StorageQuotaEntity
+internal sealed class UserStorageQuotaEntity
 {
-    public const int InstanceId = 1;
-    public int Id { get; init; } = InstanceId;
-    public long InstanceBytes { get; init; } = 20L << 30;
-    public long DefaultStorageBytes { get; init; } = 2L << 30;
-    public int DefaultHistoryCount { get; init; } = 10_000;
+    public required string UserId { get; init; }
+    public long? StorageBytes { get; set; }
+    public int? HistoryCount { get; set; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 [JsonNumberHandling(JsonNumberHandling.Strict)]
 public sealed record InstanceQuota(
     [property: JsonRequired] long InstanceBytes,
-    [property: JsonRequired] UserQuotaLimits Defaults);
+    [property: JsonRequired] UserQuotaLimits Defaults)
+{
+    internal void Validate()
+    {
+        ArgumentNullException.ThrowIfNull(Defaults);
+        ValidateBytes(InstanceBytes);
+        ValidateBytes(Defaults.StorageBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(Defaults.HistoryCount);
+    }
+
+    internal static void ValidateBytes(long? bytes)
+    {
+        const long maxSafeInteger = (1L << 53) - 1;
+        if (bytes is < 0 or > maxSafeInteger)
+            throw new ArgumentOutOfRangeException(nameof(bytes));
+    }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 [JsonNumberHandling(JsonNumberHandling.Strict)]

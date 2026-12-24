@@ -22,6 +22,7 @@ public class StorageQuotaTests
     private const long MaxBytes = 9_007_199_254_740_991;
     private static readonly InstanceQuota Initial = new(21_474_836_480, new(2_147_483_648, 10_000));
     private readonly AuthenticationTestHost _host = new();
+    private string SettingsPath => Path.Combine(_host.Root, "server", "data", "settings.json");
     public TestContext TestContext { get; set; } = null!;
     private CancellationToken Token => TestContext.CancellationTokenSource.Token;
 
@@ -143,6 +144,108 @@ public class StorageQuotaTests
     }
 
     [TestMethod]
+    public async Task RecreatedAccount_DoesNotInheritDeletedAccountsOverrides()
+    {
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        const string id = "reused";
+        static UserEntity Member() => new()
+        {
+            UserId = id,
+            UserName = "member",
+            PasswordHash = "unused",
+            PasswordChangeRequired = false
+        };
+        db.Users.Add(Member());
+        await db.SaveChangesAsync(Token);
+        Assert.IsTrue(await quotas.SaveOverridesAsync(id, new(42, 0), Token));
+        await db.Users.Where(user => user.UserId == id).ExecuteDeleteAsync(Token);
+        db.ChangeTracker.Clear();
+        db.Users.Add(Member());
+        await db.SaveChangesAsync(Token);
+        Assert.AreEqual(new UserQuota(Initial.InstanceBytes, new(null, null), Initial.Defaults), await quotas.GetUserAsync(id, Token));
+    }
+
+    [TestMethod]
+    public async Task InaccessibleSettingsFile_KeepsLastPublishedLimits()
+    {
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        var saved = new InstanceQuota(100, new(0, 5));
+        await service.SaveInstanceAsync(saved, Token);
+
+        File.Move(SettingsPath, SettingsPath + ".saved");
+        Directory.CreateDirectory(SettingsPath);
+        try
+        {
+            await service.SaveInstanceAsync(new(2, new(1, 1)), Token);
+            Assert.Fail("Replacing a directory with a file should fail.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Windows may report access denied for a directory at the target path.
+        }
+        Assert.AreEqual(saved, await service.GetInstanceAsync(Token));
+    }
+
+    [TestMethod]
+    [DataRow("""{"storageQuota":{"instanceBytes":0}}""")]
+    [DataRow("""{"storageQuota":{"instanceBytes":-1,"defaults":{"storageBytes":1,"historyCount":2}}}""")]
+    public async Task InvalidQuotaSection_IsReportedAndCanBeReplaced(string json)
+    {
+        await using var app = Configure(false);
+        await File.WriteAllTextAsync(SettingsPath, json, Token);
+        using var scope = app.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.GetInstanceAsync(Token));
+        Assert.AreEqual(json, await File.ReadAllTextAsync(SettingsPath, Token));
+        await service.SaveInstanceAsync(Initial, Token);
+        Assert.AreEqual(Initial, await service.GetInstanceAsync(Token));
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSectionUpdates_PreserveOtherServerSettings()
+    {
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        var store = scope.ServiceProvider.GetRequiredService<ServerSettingsStore>();
+        await File.WriteAllTextAsync(SettingsPath, """{"existing":{"enabled":true}}""", Token);
+        Assert.AreEqual(Initial, await service.GetInstanceAsync(Token));
+        var limits = new InstanceQuota(20, new(10, 5));
+        await Task.WhenAll(service.SaveInstanceAsync(limits, Token), store.SaveAsync<int[]>("other", [1, 2], Token));
+
+        var settings = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(SettingsPath, Token));
+        Assert.IsTrue(settings.GetProperty("existing").GetProperty("enabled").GetBoolean());
+        Assert.AreEqual(2, settings.GetProperty("other")[1].GetInt32());
+        Assert.AreEqual(limits, settings.GetProperty("storageQuota").Deserialize<InstanceQuota>(JsonSerializerOptions.Web));
+        Assert.AreEqual(limits, await service.GetInstanceAsync(Token));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Save_ReplacesDamagedServerSettings(bool invalidUtf8)
+    {
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        byte[] damaged = invalidUtf8 ? [.. "{\"other\":\""u8, 0xff, .. "\"}"u8] : "{\"other\":"u8.ToArray();
+        await File.WriteAllBytesAsync(SettingsPath, damaged, Token);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.GetInstanceAsync(Token));
+
+        var limits = new InstanceQuota(100, new(10, 5));
+        await service.SaveInstanceAsync(limits, Token);
+        var settings = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(SettingsPath, Token));
+        Assert.IsFalse(settings.TryGetProperty("other", out _));
+        Assert.AreEqual(limits, settings.GetProperty("storageQuota").Deserialize<InstanceQuota>(JsonSerializerOptions.Web));
+        Assert.AreEqual(limits, await service.GetInstanceAsync(Token));
+    }
+
+    [TestMethod]
     public async Task InvalidOrFailedSave_PreservesPreviousGroups()
     {
         await using var app = Configure(false);
@@ -165,7 +268,6 @@ public class StorageQuotaTests
         await db.Database.ExecuteSqlRawAsync("PRAGMA query_only = ON", Token);
         try
         {
-            await Assert.ThrowsAsync<SqliteException>(() => quotas.SaveInstanceAsync(new(1, new(2, 3)), Token));
             await Assert.ThrowsAsync<SqliteException>(() => quotas.SaveOverridesAsync(Owner, new(null, null), Token));
         }
         finally
@@ -237,7 +339,10 @@ public class StorageQuotaTests
         await Task.WhenAll(first, second);
         using var reader = app.Services.CreateScope();
         var service = reader.ServiceProvider.GetRequiredService<StorageQuotaService>();
-        Assert.Contains(await service.GetInstanceAsync(Token), instances);
+        var current = await service.GetInstanceAsync(Token);
+        Assert.Contains(current, instances);
+        var settings = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(SettingsPath, Token));
+        Assert.AreEqual(current, settings.GetProperty("storageQuota").Deserialize<InstanceQuota>(JsonSerializerOptions.Web));
         var user = await service.GetUserAsync(Owner, Token);
         Assert.IsNotNull(user);
         Assert.Contains(user.Overrides, overrides);

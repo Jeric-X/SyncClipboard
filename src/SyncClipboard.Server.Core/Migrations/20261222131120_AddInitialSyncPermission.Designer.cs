@@ -111,37 +111,6 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.ToTable("HistoryRecords");
                 });
 
-            modelBuilder.Entity("SyncClipboard.Server.Core.Models.StorageQuotaEntity", b =>
-                {
-                    b.Property<int>("Id")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("DefaultHistoryCount")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("DefaultStorageBytes")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("InstanceBytes")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("StorageQuotas", t =>
-                        {
-                            t.HasCheckConstraint("CK_StorageQuotas_Instance", "Id = 1");
-                        });
-
-                    b.HasData(
-                        new
-                        {
-                            Id = 1,
-                            DefaultHistoryCount = 10000,
-                            DefaultStorageBytes = 2147483648L,
-                            InstanceBytes = 21474836480L
-                        });
-                });
-
             modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserEntity", b =>
                 {
                     b.Property<string>("UserId")
@@ -159,12 +128,6 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("TEXT");
-
-                    b.Property<int?>("QuotaHistoryCount")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long?>("QuotaStorageBytes")
-                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Role")
                         .IsRequired()
@@ -213,11 +176,36 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.ToTable("UserHistorySettings");
                 });
 
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserStorageQuotaEntity", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("HistoryCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("StorageBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserStorageQuotas");
+                });
+
             modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", b =>
                 {
                     b.HasOne("SyncClipboard.Server.Core.Models.UserEntity", null)
                         .WithOne()
                         .HasForeignKey("SyncClipboard.Server.Core.Models.UserHistorySettingsEntity", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SyncClipboard.Server.Core.Models.UserStorageQuotaEntity", b =>
+                {
+                    b.HasOne("SyncClipboard.Server.Core.Models.UserEntity", null)
+                        .WithOne()
+                        .HasForeignKey("SyncClipboard.Server.Core.Models.UserStorageQuotaEntity", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

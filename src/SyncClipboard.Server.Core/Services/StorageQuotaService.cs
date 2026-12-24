@@ -4,58 +4,62 @@ using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services;
 
-public sealed class StorageQuotaService(ServerDbContext db)
+public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore store)
 {
-    private const long MaxSafeInteger = (1L << 53) - 1;
-    private IQueryable<StorageQuotaEntity> Instance => db.StorageQuotas.Where(row => row.Id == StorageQuotaEntity.InstanceId);
+    private const string Section = "storageQuota";
+    private static readonly InstanceQuota DefaultQuota = new(20L << 30, new(2L << 30, 10_000));
 
-    public Task<InstanceQuota> GetInstanceAsync(CancellationToken token) =>
-        Instance.Select(row => new InstanceQuota(row.InstanceBytes,
-            new UserQuotaLimits(row.DefaultStorageBytes, row.DefaultHistoryCount))).SingleAsync(token);
+    public async Task<InstanceQuota> GetInstanceAsync(CancellationToken token)
+    {
+        var quota = await store.GetAsync<InstanceQuota>(Section, token) ?? DefaultQuota;
+        try
+        {
+            quota.Validate();
+            return quota;
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidDataException("Invalid storage quota settings.", ex);
+        }
+    }
 
-    public Task<UserQuota?> GetUserAsync(string userId, CancellationToken token) =>
-        (from user in db.Users
-         where user.UserId == userId
-         from quota in Instance
-         select new UserQuota(quota.InstanceBytes,
-             new UserQuotaOverrides(user.QuotaStorageBytes, user.QuotaHistoryCount),
-             new UserQuotaLimits(user.QuotaStorageBytes ?? quota.DefaultStorageBytes,
-                 user.QuotaHistoryCount ?? quota.DefaultHistoryCount)))
-        .SingleOrDefaultAsync(token);
-
-    public async Task SaveInstanceAsync(InstanceQuota quota, CancellationToken token)
+    public Task SaveInstanceAsync(InstanceQuota quota, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(quota);
-        ArgumentNullException.ThrowIfNull(quota.Defaults);
-        ValidateBytes(quota.InstanceBytes);
-        ValidateBytes(quota.Defaults.StorageBytes);
-        ArgumentOutOfRangeException.ThrowIfNegative(quota.Defaults.HistoryCount);
+        quota.Validate();
+        return store.SaveAsync(Section, quota, token);
+    }
 
-        var updated = await Instance.ExecuteUpdateAsync(setters => setters
-            .SetProperty(row => row.InstanceBytes, quota.InstanceBytes)
-            .SetProperty(row => row.DefaultStorageBytes, quota.Defaults.StorageBytes)
-            .SetProperty(row => row.DefaultHistoryCount, quota.Defaults.HistoryCount), token);
-        if (updated != 1)
-            throw new InvalidOperationException("Missing instance quota settings.");
+    public async Task<UserQuota?> GetUserAsync(string userId, CancellationToken token)
+    {
+        var overrides = await (from user in db.Users
+                               where user.UserId == userId
+                               join quota in db.UserStorageQuotas on user.UserId equals quota.UserId into quotas
+                               from quota in quotas.DefaultIfEmpty()
+                               select new UserQuotaOverrides(quota.StorageBytes, quota.HistoryCount))
+            .SingleOrDefaultAsync(token);
+        if (overrides is null)
+            return null;
+
+        var settings = await GetInstanceAsync(token);
+        return new UserQuota(settings.InstanceBytes, overrides, new UserQuotaLimits(
+            overrides.StorageBytes ?? settings.Defaults.StorageBytes,
+            overrides.HistoryCount ?? settings.Defaults.HistoryCount));
     }
 
     public async Task<bool> SaveOverridesAsync(string userId, UserQuotaOverrides overrides, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(overrides);
-        ValidateBytes(overrides.StorageBytes);
+        InstanceQuota.ValidateBytes(overrides.StorageBytes);
         if (overrides.HistoryCount is < 0)
             throw new ArgumentOutOfRangeException(nameof(overrides));
 
-        var updated = await db.Users.Where(user => user.UserId == userId)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(user => user.QuotaStorageBytes, overrides.StorageBytes)
-                .SetProperty(user => user.QuotaHistoryCount, overrides.HistoryCount), token);
+        // Check the account and replace both fields in one statement, including the first override.
+        var updated = await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO UserStorageQuotas (UserId, StorageBytes, HistoryCount)
+            SELECT UserId, {overrides.StorageBytes}, {overrides.HistoryCount} FROM Users WHERE UserId = {userId}
+            ON CONFLICT(UserId) DO UPDATE SET StorageBytes = excluded.StorageBytes, HistoryCount = excluded.HistoryCount
+            """, token);
         return updated == 1;
-    }
-
-    private static void ValidateBytes(long? bytes)
-    {
-        if (bytes is < 0 or > MaxSafeInteger)
-            throw new ArgumentOutOfRangeException(nameof(bytes));
     }
 }
