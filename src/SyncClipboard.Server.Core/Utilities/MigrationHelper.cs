@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Services;
-using SyncClipboard.Server.Core.Services.History;
 
 namespace SyncClipboard.Server.Core.Utilities;
 
@@ -17,7 +16,6 @@ public static class MigrationHelper
         var db = provider.GetRequiredService<ServerDbContext>();
         MigrateSchema(db, logger);
         MigrateHistoryDirectory(env, logger);
-        MigrateCurrentClipboard(env, logger);
         if (standalone)
         {
             var initializer = provider.GetRequiredService<ServerAccountInitializer>();
@@ -53,25 +51,6 @@ public static class MigrationHelper
         {
             logger.LogInformation("Database is up to date. No migrations were applied.");
         }
-    }
-
-    private static void MigrateCurrentClipboard(ServerEnvProvider env, ILogger logger)
-    {
-        var source = Path.Combine(env.GetDataRootPath(), CurrentClipboardStore.FileName);
-        if (!File.Exists(source))
-            return;
-
-        var directory = env.GetUserDir(HistoryService.HARD_CODED_USER_ID);
-        var target = Path.Combine(directory, CurrentClipboardStore.FileName);
-        if (File.Exists(target) || Directory.Exists(target))
-            throw new IOException($"Both {source} and {target} exist. Reconcile them before starting the server.");
-
-        if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException($"Move the linked clipboard file from {source} to {target} before starting the server.");
-
-        Directory.CreateDirectory(directory);
-        File.Move(source, target);
-        logger.LogInformation("Moved the legacy clipboard to the owner's directory.");
     }
 
     private static void MigrateHistoryDirectory(ServerEnvProvider env, ILogger logger)

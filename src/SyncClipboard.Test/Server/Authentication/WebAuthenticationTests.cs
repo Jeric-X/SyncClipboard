@@ -13,7 +13,6 @@ using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
-using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
@@ -152,8 +151,6 @@ public class WebAuthenticationTests
         using var db = _host.OpenDatabase();
         var member = db.Users.Single(user => user.UserId == MemberId);
         var memberHeader = LoginHeader(MemberName, Original);
-        var legacy = Path.Combine(_host.Root, "server", "SyncClipboard.json");
-        File.WriteAllText(legacy, """{"Text":"legacy"}""");
 
         WebApplication Configure()
         {
@@ -189,11 +186,10 @@ public class WebAuthenticationTests
             using var second = Browser(app);
             first.DefaultRequestHeaders.Authorization = LoginHeader(owner.UserName, Original);
             second.DefaultRequestHeaders.Authorization = memberHeader;
+            await Write(first, "owner");
             Assert.AreEqual("", await Read(second));
-            Assert.AreEqual("legacy", await Read(first));
-            Assert.IsFalse(File.Exists(legacy));
             await Write(second, "member");
-            Assert.AreEqual("legacy", await Read(first));
+            Assert.AreEqual("owner", await Read(first));
             await Task.WhenAll(Write(first, "owner A"), Write(second, "updated"), Write(first, "owner B"));
             Assert.AreEqual("updated", await Read(second));
             lastOwnerText = await Read(first);
@@ -207,37 +203,6 @@ public class WebAuthenticationTests
         Assert.AreEqual("updated", await Read(client));
         client.DefaultRequestHeaders.Authorization = LoginHeader(owner.UserName, Original);
         Assert.AreEqual(lastOwnerText, await Read(client));
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task CurrentClipboard_UpgradePreservesOwnerDataAndRejectsConflicts(bool embedded)
-    {
-        WebApplication Configure() => embedded
-            ? Web.ConfigureEmbedded(new ServerPara(0, _host.Root, false, "", "", false, "", false),
-                db => ServerAccountInitializer.InitializeIfMissing(db, () => ("owner", Original, new AppSettings(), false)))
-            : _host.Configure("owner", Original);
-
-        var root = Directory.CreateDirectory(Path.Combine(_host.Root, "server"));
-        var source = Path.Combine(root.FullName, "SyncClipboard.json");
-        var target = Path.Combine(root.FullName, "users", "default_user", "SyncClipboard.json");
-        const string original = """{"Text":"old clipboard","SyncedAt":"2025-10-01T12:00:00+08:00"}""";
-        File.WriteAllText(source, original);
-        for (var i = 0; i < 2; i++)
-        {
-            await using var app = Configure();
-            var store = app.Services.GetRequiredService<CurrentClipboardStore>();
-            Assert.AreEqual("old clipboard", (await store.ReadAsync("default_user", Token)).Text);
-            Assert.AreEqual("", (await store.ReadAsync(MemberId, Token)).Text);
-            Assert.AreEqual(original, File.ReadAllText(target));
-            Assert.IsFalse(File.Exists(source));
-        }
-
-        File.WriteAllText(source, "conflict");
-        Assert.Throws<IOException>(() => Configure());
-        Assert.AreEqual("conflict", File.ReadAllText(source));
-        Assert.AreEqual(original, File.ReadAllText(target));
     }
 
     [TestMethod]

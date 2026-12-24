@@ -7,7 +7,7 @@ namespace SyncClipboard.Server.Core.Services;
 
 public sealed class CurrentClipboardStore(ServerEnvProvider env, IMemoryCache cache)
 {
-    internal const string FileName = "SyncClipboard.json";
+    private const string FileName = "SyncClipboard.json";
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(30);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
 
