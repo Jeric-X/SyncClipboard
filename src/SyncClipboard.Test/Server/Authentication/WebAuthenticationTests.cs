@@ -163,10 +163,10 @@ public class WebAuthenticationTests
         await using (var app = ConfigureMember(identity))
         {
             app.MapGet("/admin", () => "admin").RequireAuthorization(policy => policy
-                .AddAuthenticationSchemes("BasicAuthentication").RequireRole("Admin"));
+                .AddAuthenticationSchemes("BasicAuthentication").RequireRole("Owner", "Admin"));
             await app.StartAsync(Token);
             using var client = Browser(app);
-            var login = new { userName = MemberName, password = Original, userId = "default_user", role = "Admin" };
+            var login = new { userName = MemberName, password = Original, userId = "default_user", role = "Owner" };
             using var session = await client.PostAsJsonAsync("/api/session", login, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, session.StatusCode);
             await CheckAccount(client, false, MemberName, isOwner: false);

@@ -11,6 +11,7 @@ namespace SyncClipboard.Server.Core;
 internal static class WebAuthentication
 {
     private const string Basic = "BasicAuthentication";
+    public const string OwnerRole = "Owner";
     public const string Cookie = "WebCookie";
     public const string Session = "WebSession";
     public const string Shared = "BasicOrWebCookie";
@@ -23,6 +24,8 @@ internal static class WebAuthentication
         identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, account.UserId));
         identity.AddClaim(new Claim(ClaimTypes.Name, account.UserName));
         identity.AddClaim(new Claim(CredentialVersionClaim, account.VersionId));
+        if (account.IsOwner)
+            identity.AddClaim(new Claim(ClaimTypes.Role, OwnerRole));
         return identity;
     }
 
@@ -96,7 +99,7 @@ internal static class WebAuthentication
         var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
         var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-        var allowsLegacySync = http.GetEndpoint()?.Metadata
+        var allowsLegacySync = context.User.IsInRole(OwnerRole) && http.GetEndpoint()?.Metadata
             .GetMetadata<AllowLegacySyncBeforePasswordChangeAttribute>() is not null;
         return credentials.CanUseBasic(userId, context.User.FindFirstValue(CredentialVersionClaim), allowsLegacySync);
     }

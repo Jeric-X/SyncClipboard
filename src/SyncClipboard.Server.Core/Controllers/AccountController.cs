@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.CredentialChecker;
-using SyncClipboard.Server.Core.Services.History;
 using System.Security.Claims;
 using System.Text;
 
@@ -73,7 +72,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
     public IActionResult Account() => Ok(new
     {
         UserName = User.Identity!.Name,
-        IsOwner = User.GetUserId() == HistoryService.HARD_CODED_USER_ID,
+        IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
         PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
     });
 }

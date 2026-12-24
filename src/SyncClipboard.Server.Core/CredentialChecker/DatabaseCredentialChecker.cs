@@ -48,6 +48,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         IterationCount = 100_000
     }));
     private readonly string _userId;
+    private readonly bool _isOwner;
     private readonly AuthenticationFailureLimiter _limiter;
     private readonly IPasswordHasher<string> _passwordHasher;
     private readonly TimeProvider _clock;
@@ -61,6 +62,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
         _userId = owner.UserId;
+        _isOwner = owner.UserId == HistoryService.HARD_CODED_USER_ID;
         _clock = clock ?? TimeProvider.System;
         _limiter = limiter ?? new(_clock);
         _passwordHasher = passwordHasher ?? Hasher;
@@ -94,7 +96,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal sealed record AuthenticatedAccount(string UserId, string UserName, string VersionId, bool PasswordChangeRequired);
+    internal sealed record AuthenticatedAccount(
+        string UserId, string UserName, string VersionId, bool PasswordChangeRequired, bool IsOwner);
 
     internal (AuthenticatedAccount? Account, TimeSpan RetryAfter) Authenticate(
         IPAddress? source, string name, string password, bool useBasicCache = false)
@@ -113,7 +116,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (verified != true)
             return (null, delay);
 
-        return (new(_userId, version.UserName, version.Id, version.PasswordChangeRequired), delay);
+        return (new(_userId, version.UserName, version.Id, version.PasswordChangeRequired, _isOwner), delay);
     }
 
     private bool? VerifyCurrent(CredentialVersion version, string password, string? sessionId = null,
@@ -139,8 +142,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     internal bool CanUseBasic(string? userId, string? versionId, bool allowsLegacySync)
     {
         var version = _current;
-        return userId == _userId && version.Id == versionId && (!version.PasswordChangeRequired ||
-            (allowsLegacySync && _userId == HistoryService.HARD_CODED_USER_ID && version.AllowSyncBeforePasswordChange));
+        return userId == _userId && version.Id == versionId &&
+            (!version.PasswordChangeRequired || (allowsLegacySync && version.AllowSyncBeforePasswordChange));
     }
 
     internal CancellationToken GetCredentialRevocation(string? versionId)
