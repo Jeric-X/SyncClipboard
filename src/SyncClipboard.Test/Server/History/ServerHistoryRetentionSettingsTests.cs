@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SyncClipboard.Server.Core.Hubs;
@@ -211,6 +213,157 @@ public class ServerHistoryRetentionSettingsTests
         await service.RemoveOutOfDateDeletedRecords(token);
         Assert.IsFalse(await db.HistoryRecords.AnyAsync(r => r.Hash == "OLD", token));
         Assert.AreEqual(2, await db.HistoryRecords.CountAsync(r => r.IsDeleted, token));
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(".")]
+    [DataRow("..")]
+    [DataRow("../user")]
+    [DataRow(@"..\user")]
+    [DataRow("/user")]
+    [DataRow("User")]
+    [DataRow("user.")]
+    [DataRow("user ")]
+    [DataRow("nul")]
+    [DataRow("com1")]
+    [DataRow("lpt9")]
+    public void HistoryDirectory_RejectsInvalidUserIds(string userId)
+    {
+        var env = Mock.Of<IProfileEnv>();
+        Assert.ThrowsExactly<InvalidDataException>(() => env.GetUserHistoryDir(userId));
+    }
+
+    [TestMethod]
+    public void HistoryDirectory_RejectsOversizedDirectoryName()
+    {
+        var env = Mock.Of<IProfileEnv>();
+        Assert.ThrowsExactly<InvalidDataException>(() => env.GetUserHistoryDir(new string('a', 256)));
+    }
+
+    [TestMethod]
+    public async Task NewAccounts_NormalizeInternalIdAndRejectCaseDuplicates()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        using var host = new AuthenticationTestHost();
+        await using var app = host.Configure("owner", "secret");
+        await using var db = host.OpenDatabase();
+        var env = app.Services.GetRequiredService<ServerEnvProvider>();
+        static UserEntity Account(string id, string name) => new()
+        {
+            UserId = id,
+            UserName = name,
+            PasswordHash = "unused",
+            PasswordChangeRequired = false
+        };
+
+        db.Users.Add(Account("UsEr-2_OK", "Alice"));
+        await db.SaveChangesAsync(token);
+        db.ChangeTracker.Clear();
+        var saved = await db.Users.SingleAsync(u => u.UserName == "Alice", token);
+        Assert.AreEqual("user-2_ok", saved.UserId);
+        Assert.AreEqual(Path.Combine(env.GetPersistentDir(), "user-2_ok", "history"), env.GetUserHistoryDir(saved.UserId));
+
+        db.ChangeTracker.Clear();
+        db.Users.Add(Account("USER-2_ok", "Bob"));
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(token));
+    }
+
+    [TestMethod]
+    public async Task Upgrade_ReservesLegacyIdsWithoutChangingTheirCase()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var db = new ServerDbContext();
+        db.Database.SetConnectionString("Data Source=:memory:");
+        await db.Database.OpenConnectionAsync(token);
+        await db.GetService<IMigrator>().MigrateAsync("20261222131120_AddInitialSyncPermission", token);
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO Users (UserId, UserName, PasswordHash, PasswordChangeRequired)
+            VALUES ('Legacy', 'original', 'unused', 0)
+            """, token);
+        await db.Database.MigrateAsync(token);
+
+        db.Users.Add(new UserEntity
+        {
+            UserId = "legacy",
+            UserName = "new",
+            PasswordHash = "unused",
+            PasswordChangeRequired = false
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(token));
+        Assert.AreEqual("Legacy", (await db.Users.AsNoTracking().SingleAsync(token)).UserId);
+    }
+
+    [TestMethod]
+    public async Task Cleanup_SkipsLegacyCaseCollisionBeforeProcessingValidUser()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        using var host = new AuthenticationTestHost();
+        await using var app = host.Configure("owner", "secret");
+        await using var db = host.OpenDatabase();
+        var env = app.Services.GetRequiredService<ServerEnvProvider>();
+        const string invalid = "Bad";
+        const string alias = "bad";
+        const string valid = "user-2_ok";
+        var old = DateTime.UtcNow.AddDays(-31);
+        await db.GetService<IMigrator>().MigrateAsync("20261222131120_AddInitialSyncPermission", token);
+        foreach (var id in new[] { invalid, alias, valid })
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO Users (UserId, UserName, PasswordHash, PasswordChangeRequired)
+                VALUES ({id}, {id}, 'unused', 0)
+                """, token);
+            db.UserHistorySettings.Add(new UserHistorySettingsEntity { UserId = id, HistoryRetentionMinutes = 60 });
+            foreach (var hash in new[] { "EXPIRED", "DELETED" })
+            {
+                db.HistoryRecords.Add(new HistoryRecordEntity
+                {
+                    UserId = id,
+                    Type = ProfileType.File,
+                    Hash = hash,
+                    LastModified = old,
+                    LastAccessed = old,
+                    IsDeleted = hash == "DELETED"
+                });
+            }
+        }
+        await db.SaveChangesAsync(token);
+
+        await db.Database.MigrateAsync(token);
+        var legacy = await db.Users.AsNoTracking().SingleAsync(u => u.UserName == invalid, token);
+        Assert.AreEqual(invalid, legacy.UserId);
+
+        static string CreateAttachment(string root, string hash)
+        {
+            var path = Path.Combine(Profile.CreateWorkingDir(root, ProfileType.File, hash), "data.bin");
+            File.WriteAllText(path, "data");
+            return path;
+        }
+
+        var invalidRoot = Path.Combine(env.GetPersistentDir(), invalid, "history");
+        var preserved = CreateAttachment(invalidRoot, "EXPIRED");
+        var preservedOrphan = CreateAttachment(invalidRoot, "ORPHAN");
+        var shared = CreateAttachment(env.GetUserHistoryDir(alias), "SHARED");
+        var expired = CreateAttachment(env.GetUserHistoryDir(valid), "EXPIRED");
+        var orphan = CreateAttachment(env.GetUserHistoryDir(valid), "ORPHAN");
+        var service = new HistoryService(db, env, Mock.Of<IHubContext<SyncClipboardHub, ISyncClipboardClient>>());
+
+        await service.ApplyRetentionPoliciesAsync(token);
+        Assert.IsTrue(File.Exists(preserved));
+        Assert.IsFalse(File.Exists(expired));
+        await service.CleanOrphanedFolders(token);
+        Assert.IsTrue(File.Exists(preservedOrphan));
+        Assert.IsTrue(File.Exists(shared));
+        Assert.IsFalse(File.Exists(orphan));
+        await service.RemoveOutOfDateDeletedRecords(token);
+
+        var records = await db.HistoryRecords.AsNoTracking().ToListAsync(token);
+        Assert.IsFalse(records.Single(r => r.UserId == invalid && r.Hash == "EXPIRED").IsDeleted);
+        Assert.IsTrue(records.Single(r => r.UserId == invalid && r.Hash == "DELETED").IsDeleted);
+        Assert.IsFalse(records.Single(r => r.UserId == alias && r.Hash == "EXPIRED").IsDeleted);
+        Assert.IsTrue(records.Single(r => r.UserId == alias && r.Hash == "DELETED").IsDeleted);
+        Assert.IsTrue(records.Single(r => r.UserId == valid && r.Hash == "EXPIRED").IsDeleted);
+        Assert.IsFalse(records.Any(r => r.UserId == valid && r.Hash == "DELETED"));
     }
 
     private static List<HistoryRecordEntity> CreateRecords(bool countLimit)

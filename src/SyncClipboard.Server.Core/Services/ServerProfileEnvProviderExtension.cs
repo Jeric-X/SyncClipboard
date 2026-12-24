@@ -1,12 +1,12 @@
+using SyncClipboard.Server.Core.Utilities;
+
 namespace SyncClipboard.Server.Core.Services;
 
 public static class ServerProfileEnvProviderExtension
 {
     public static string GetUserHistoryDir(this IProfileEnv env, string userId)
     {
-        // User IDs are stable internal keys. Never interpret them as paths or case aliases.
-        if (string.IsNullOrEmpty(userId)
-            || userId.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-' && c != '_'))
+        if (!ServerUserId.IsValid(userId))
             throw new InvalidDataException("Invalid history user ID.");
 
         return Path.Combine(env.GetPersistentDir(), userId, "history");
