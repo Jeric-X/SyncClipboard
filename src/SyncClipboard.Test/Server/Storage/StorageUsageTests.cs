@@ -1,9 +1,17 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Controllers;
+using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
+using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
+using SyncClipboard.Shared.Profiles.Models;
 using SyncClipboard.Test.Server.Authentication;
 using SyncClipboard.Test.Server.History;
 using System.Text;
@@ -22,13 +30,159 @@ public class StorageUsageTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
+    private WebApplication Configure(bool embedded) => embedded
+        ? Web.ConfigureEmbedded(new ServerPara(0, _host.Root, false, "", "", false, "", false),
+            db => ServerAccountInitializer.InitializeIfMissing(db, () => ("owner", "password", new AppSettings(), false)))
+        : _host.Configure("owner", "password");
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Startup_MeasuresOnlyMissingTotalsAfterUpgradeAndInterruptedChanges(bool embedded)
+    {
+        var server = Path.Combine(_host.Root, "server");
+        var data = Directory.CreateDirectory(Path.Combine(server, "data"));
+        using (var legacy = new ServerDbContext())
+        {
+            legacy.Database.SetConnectionString($"Data Source={Path.Combine(data.FullName, "history.db")};Pooling=False");
+            legacy.GetService<IMigrator>().Migrate("20261117053700_AddHistoryTitle");
+            legacy.HistoryRecords.Add(new HistoryRecordEntity { UserId = Owner, Text = "legacy" });
+            await legacy.SaveChangesAsync(Token);
+        }
+
+        var source = Directory.CreateDirectory(Path.Combine(server, "history", "File_old"));
+        await File.WriteAllTextAsync(Path.Combine(source.FullName, "a"), "old", Token);
+        var root = Path.Combine(server, "users", Owner, "history");
+        Directory.CreateDirectory(root);
+        Assert.Throws<IOException>(() => Configure(embedded));
+        Directory.Delete(root);
+        await using (var app = Configure(embedded))
+        {
+            using var db = _host.OpenDatabase();
+            Assert.AreEqual(3L, db.Users.Single().HistoryBytes);
+            Assert.AreEqual("legacy", db.HistoryRecords.Single().Text);
+            db.Users.Add(new() { UserId = Member, UserName = "member", PasswordHash = "unused", PasswordChangeRequired = false });
+            await db.SaveChangesAsync(Token);
+        }
+
+        var memberRoot = Directory.CreateDirectory(Path.Combine(server, "users", Member, "history"));
+        await File.WriteAllTextAsync(Path.Combine(memberRoot.FullName, "leftover"), "data", Token);
+        await File.WriteAllTextAsync(Path.Combine(root, "untracked"), "extra", Token);
+        await using (var app = Configure(embedded))
+        {
+            using var scope = app.Services.CreateScope();
+            var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+            Assert.AreEqual(7L, await history.GetInstanceHistoryFileBytesAsync(Token));
+            await history.CleanOrphanedFolders(Token);
+            Assert.AreEqual(4L, await history.GetInstanceHistoryFileBytesAsync(Token));
+        }
+
+        // Interrupt the change after writing the file but before recording its new size.
+        await using (var app = Configure(embedded))
+        {
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+            var env = scope.ServiceProvider.GetRequiredService<IProfileEnv>();
+            var usage = new HistoryStorageUsage(db, env, null);
+            _ = usage.Track(Member, memberRoot.FullName, Token);
+            await File.WriteAllTextAsync(Path.Combine(memberRoot.FullName, "leftover"), "changed", Token);
+        }
+        await using var restarted = Configure(embedded);
+        using var restartedScope = restarted.Services.CreateScope();
+        var service = restartedScope.ServiceProvider.GetRequiredService<HistoryService>();
+        Assert.AreEqual(7L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        var text = new string('a', 12000);
+        await service.AddProfile(Owner, new TextProfile(text), Token);
+        Assert.AreEqual(12007L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        await service.ClearAllAsync(Owner, Token);
+        Assert.AreEqual(7L, await service.GetInstanceHistoryFileBytesAsync(Token));
+    }
+
+    private sealed class PausedText(string text) : TextProfile(text)
+    {
+        public TaskCompletionSource Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task<ProfilePersistentInfo> Persist(string persistentDir, CancellationToken token)
+        {
+            var info = await base.Persist(persistentDir, token);
+            Written.SetResult();
+            await Resume.Task.WaitAsync(token);
+            return info;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InstanceUsage_RemainsReadableDuringUpload(bool embedded)
+    {
+        await using var app = Configure(embedded);
+        using var writerScope = app.Services.CreateScope();
+        using var readerScope = app.Services.CreateScope();
+        var writer = writerScope.ServiceProvider.GetRequiredService<HistoryService>();
+        var reader = readerScope.ServiceProvider.GetRequiredService<HistoryService>();
+        await writer.AddProfile(Owner, new TextProfile(new string('a', 12000)), Token);
+
+        var profile = new PausedText(new string('b', 15000));
+        var upload = writer.AddProfile(Owner, profile, Token);
+        try
+        {
+            await Task.WhenAny(profile.Written.Task, upload).WaitAsync(Token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(12000L, await reader.GetInstanceHistoryFileBytesAsync(timeout.Token));
+        }
+        finally
+        {
+            profile.Resume.SetResult();
+            await upload;
+        }
+
+        Assert.AreEqual(27000L, await reader.GetInstanceHistoryFileBytesAsync(Token));
+    }
+
+    private sealed class InterruptedText(string text, CancellationTokenSource cancellation) : TextProfile(text)
+    {
+        public override async Task<ProfilePersistentInfo> Persist(string persistentDir, CancellationToken token)
+        {
+            var info = await base.Persist(persistentDir, token);
+            cancellation.Cancel();
+            token.ThrowIfCancellationRequested();
+            return info;
+        }
+    }
+
+    [TestMethod]
+    public async Task CancelledUpload_CountsRemainingFilesUntilCleanup()
+    {
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var profile = new InterruptedText(new string('x', 12000), cancellation);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => history.AddProfile(Owner, profile, cancellation.Token));
+        Assert.AreEqual(12000L, history.GetHistoryFileBytes(Owner, Token));
+        Assert.AreEqual(12000L, await history.GetInstanceHistoryFileBytesAsync(Token));
+
+        await history.CleanOrphanedFolders(Token);
+        Assert.AreEqual(0L, await history.GetInstanceHistoryFileBytesAsync(Token));
+    }
+
     [TestMethod]
     public async Task MultipartUpload_CountsOnlyTheUploadingUsersFiles()
     {
         await using var app = _host.Configure("owner", "password");
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
-        db.Users.Add(new() { UserId = Member, UserName = Owner, PasswordHash = "unused", PasswordChangeRequired = false });
+        db.Users.Add(new()
+        {
+            UserId = Member,
+            UserName = Owner,
+            PasswordHash = "unused",
+            PasswordChangeRequired = false,
+            HistoryBytes = 0
+        });
         await db.SaveChangesAsync(Token);
         var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
         await history.AddProfile(Owner, new TextProfile("站长"), Token);
@@ -55,6 +209,36 @@ public class StorageUsageTests
         Assert.AreEqual(7L, await history.GetInstanceHistoryFileBytesAsync(Token));
         await history.Update(Member, ProfileType.File, hash, new() { IsDelete = true }, Token);
         Assert.AreEqual(0L, await history.GetInstanceHistoryFileBytesAsync(Token));
+    }
+
+    [TestMethod]
+    public async Task GroupDownload_CountsGeneratedArchiveAndReusesItWithoutWriting()
+    {
+        var root = Path.Combine(_host.Root, "server", "users", Owner, "history");
+        var source = Path.Combine(_host.Root, "source.txt");
+        await File.WriteAllTextAsync(source, "hello", Token);
+        var hash = await new GroupProfile([source]).GetHash(Token);
+        var directory = Profile.CreateWorkingDir(root, ProfileType.Group, hash);
+        var stored = Path.Combine(directory, Path.GetFileName(source));
+        File.Move(source, stored);
+
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        await history.AddProfile(Owner, new GroupProfile([stored], hash), Token);
+        Assert.AreEqual(5L, await history.GetInstanceHistoryFileBytesAsync(Token));
+
+        var id = Profile.GetProfileId(ProfileType.Group, hash);
+        var archive = await history.GetTransferDataByProfileId(Owner, id, Token);
+        Assert.IsNotNull(archive);
+        var expected = 5L + new FileInfo(archive.Path).Length;
+        Assert.AreEqual(expected, await history.GetInstanceHistoryFileBytesAsync(Token));
+
+        var group = new GroupProfile([stored], hash, archive.Path, archive.Hash);
+        var reused = await group.PrepareTransferData(root, _ => throw new IOException("Read-only storage"), Token);
+        Assert.IsNotNull(reused);
+        Assert.AreEqual(archive.Path, reused.Path);
+        Assert.AreEqual(expected, await history.GetInstanceHistoryFileBytesAsync(Token));
     }
 
     [TestMethod]
@@ -87,5 +271,6 @@ public class StorageUsageTests
         var hash = await group.GetHash(Token);
         await history.Update(Owner, ProfileType.Group, hash, new() { IsDelete = true }, Token);
         Assert.AreEqual(0L, history.GetHistoryFileBytes(Owner, Token));
+        Assert.AreEqual(0L, await history.GetInstanceHistoryFileBytesAsync(Token));
     }
 }

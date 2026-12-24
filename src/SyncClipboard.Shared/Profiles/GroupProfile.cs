@@ -279,7 +279,11 @@ public class GroupProfile : Profile
         }
     }
 
-    public override async Task<FileHashInfo?> PrepareTransferData(string persistentDir, CancellationToken token)
+    public override Task<FileHashInfo?> PrepareTransferData(string persistentDir, CancellationToken token) =>
+        PrepareTransferData(persistentDir, null, token);
+
+    public async Task<FileHashInfo?> PrepareTransferData(
+        string persistentDir, Func<string, IDisposable?>? beginArchiveWrite, CancellationToken token)
     {
         var expectedHash = await GetHash(token);
         var transferDataPath = _transferDataPath;
@@ -313,7 +317,9 @@ public class GroupProfile : Profile
 
         ArgumentNullException.ThrowIfNull(_files);
         var fileName = _transferDataName ?? CreateNewDataFileName();
-        var filePath = Path.Combine(CreateWorkingDir(persistentDir, Type, expectedHash), fileName);
+        var workingDir = CreateWorkingDir(persistentDir, Type, expectedHash);
+        using var write = beginArchiveWrite?.Invoke(workingDir);
+        var filePath = Path.Combine(workingDir, fileName);
         var tempFilePath = $"{filePath}.{Guid.NewGuid():N}.tmp";
 
         try

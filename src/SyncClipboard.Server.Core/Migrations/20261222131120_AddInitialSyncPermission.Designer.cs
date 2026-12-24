@@ -122,6 +122,9 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.Property<string>("Group")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("HistoryBytes")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("PasswordChangeRequired")
                         .HasColumnType("INTEGER");
 
