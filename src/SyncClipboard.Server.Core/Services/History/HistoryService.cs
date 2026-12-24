@@ -44,7 +44,6 @@ public class HistoryService
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        hash = hash.ToUpperInvariant();
         var existing = await Query(userId, type, hash, token);
         if (existing is null)
         {
@@ -80,7 +79,8 @@ public class HistoryService
             return false;
 
         if (existing.IsDeleted && dto.IsDelete is false
-            && !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token))
+            && (!AttachmentPathsAreLocal(existing)
+                || !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token)))
             return null;
 
         existing.LastModified = ResolveModificationTime(existing, dto.IsDelete, dto.LastModified.Value.UtcDateTime);
@@ -150,10 +150,7 @@ public class HistoryService
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        var query = _dbContext.HistoryRecords
-            .Where(r => r.UserId == userId);
-
-        query = ApplyTagFilter(query, tags, onlyUntagged);
+        var query = ApplyTagFilter(RecordsFor(userId), tags, onlyUntagged);
 
         if (after.HasValue)
         {
@@ -294,11 +291,11 @@ public class HistoryService
         }
 
         var directory = _profileEnv.GetUserHistoryDir(userId);
-        return _dbContext.HistoryRecords
-            .Where(r => r.UserId == userId && !r.IsDeleted)
+        return RecordsFor(userId)
+            .Where(r => !r.IsDeleted)
             .OrderByDescending(r => r.LastAccessed)
             .AsEnumerable()
-            .Where(r => Path.GetFileName(r.TransferDataFile) == fileName)
+            .Where(r => Path.GetFileName(r.TransferDataFile) == fileName && AttachmentPathsAreLocal(r))
             .Select(r => Profile.GetFullPath(directory, r.Type, r.Hash, r.TransferDataFile))
             .FirstOrDefault(File.Exists);
     }
@@ -315,7 +312,7 @@ public class HistoryService
         using var guard = new ScopeGuard(() => _sem.Release());
 
         var entity = await Query(userId, type, hash, token);
-        if (entity is null || entity.IsDeleted)
+        if (entity is null || entity.IsDeleted || !AttachmentPathsAreLocal(entity))
         {
             return null;
         }
@@ -346,10 +343,24 @@ public class HistoryService
         return transferData;
     }
 
-    private Task<HistoryRecordEntity?> Query(string userId, ProfileType type, string hash, CancellationToken token)
+    private IQueryable<HistoryRecordEntity> RecordsFor(string userId) =>
+        _dbContext.HistoryRecords.Where(r => r.UserId == userId);
+
+    private Task<HistoryRecordEntity?> Query(string userId, ProfileType type, string hash, CancellationToken token) =>
+        RecordsFor(userId).FirstOrDefaultAsync(
+            r => r.Type == type && EF.Functions.Collate(r.Hash, "NOCASE") == hash, token);
+
+    private bool AttachmentPathsAreLocal(HistoryRecordEntity entity)
     {
-        return _dbContext.HistoryRecords.FirstOrDefaultAsync(
-            r => r.UserId == userId && EF.Functions.Like(r.Hash, hash) && r.Type == type, token);
+        // Shared profiles support absolute paths. Server attachments must stay inside this record's directory.
+        var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
+        var directory = Path.GetFullPath(Profile.QueryGetWorkingDir(historyDir, entity.Type, entity.Hash));
+        var prefix = directory + Path.DirectorySeparatorChar;
+        bool InDirectory(string path) => !string.IsNullOrEmpty(path)
+            && Path.GetFullPath(Profile.GetFullPath(directory, path)).StartsWith(prefix, StringComparison.Ordinal);
+
+        return (string.IsNullOrEmpty(entity.TransferDataFile) || InDirectory(entity.TransferDataFile))
+            && entity.FilePaths.All(InDirectory);
     }
 
     public async Task<HistoryRecordDto?> GetByTypeAndHashAsync(string userId, ProfileType type, string hash, CancellationToken token = default)
@@ -372,7 +383,7 @@ public class HistoryService
         using var guard = new ScopeGuard(() => _sem.Release());
 
         var entity = await Query(userId, type, hash, token);
-        if (entity is null || entity.IsDeleted)
+        if (entity is null || entity.IsDeleted || !AttachmentPathsAreLocal(entity))
         {
             return null;
         }
@@ -456,6 +467,9 @@ public class HistoryService
         HistoryRecordEntity existing, string? incomingTransferDataHash,
         Stream? transferFileStream, CancellationToken token)
     {
+        if (!AttachmentPathsAreLocal(existing))
+            throw new HistoryTransferDataException("Invalid stored attachment path.");
+
         if (transferFileStream is not null)
         {
             await SaveTransferDataAsync(existing, incomingTransferDataHash, transferFileStream, token);
@@ -524,6 +538,10 @@ public class HistoryService
         entity.TransferDataHash = null;
         var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
         var profile = entity.ToProfile(historyDir);
+        if (profile is FileProfile file
+            && (file.FileName is "" or "." or ".." || Path.GetFileName(file.FileName) != file.FileName))
+            throw new HistoryTransferDataException("Invalid history attachment name.");
+
         var filePath = profile.GetTransferDataSavePath(historyDir)
             ?? throw new HistoryTransferDataException("Profile does not support transfer data.");
 
@@ -656,9 +674,7 @@ public class HistoryService
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        var records = await _dbContext.HistoryRecords
-            .Where(r => r.UserId == userId)
-            .ToListAsync(token);
+        var records = await RecordsFor(userId).ToListAsync(token);
 
         _dbContext.HistoryRecords.RemoveRange(records);
         var count = records.Count;
@@ -725,9 +741,7 @@ public class HistoryService
         await _sem.WaitAsync(token);
         using var guard = new ScopeGuard(() => _sem.Release());
 
-        var records = await _dbContext.HistoryRecords
-            .Where(r => r.UserId == userId)
-            .ToListAsync(token);
+        var records = await RecordsFor(userId).ToListAsync(token);
 
         var totalCount = records.Count;
         var starredCount = records.Count(r => r.Stared);
@@ -779,8 +793,8 @@ public class HistoryService
 
             await _sem.WaitAsync(token);
             using var guard = new ScopeGuard(() => _sem.Release());
-            var active = await _dbContext.HistoryRecords
-                .Where(r => r.UserId == userId && !r.IsDeleted)
+            var active = await RecordsFor(userId)
+                .Where(r => !r.IsDeleted)
                 .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
                 .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
             try
