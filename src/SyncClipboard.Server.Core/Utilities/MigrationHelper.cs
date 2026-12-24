@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Services.History;
 
 namespace SyncClipboard.Server.Core.Utilities;
 
@@ -15,7 +17,9 @@ public static class MigrationHelper
         ServerDatabaseFile.Prepare(env, logger, standalone);
         var db = provider.GetRequiredService<ServerDbContext>();
         MigrateSchema(db, logger);
-        MigrateHistoryDirectory(env, logger);
+        MigrateLegacyDirectory(env, db, "history", logger);
+        // Preserve old uploads separately from the expiring uploads/ store.
+        MigrateLegacyDirectory(env, db, "file", logger);
         if (standalone)
         {
             var initializer = provider.GetRequiredService<ServerAccountInitializer>();
@@ -53,22 +57,31 @@ public static class MigrationHelper
         }
     }
 
-    private static void MigrateHistoryDirectory(ServerEnvProvider env, ILogger logger)
+    private static void MigrateLegacyDirectory(ServerEnvProvider env, ServerDbContext db, string name, ILogger logger)
     {
-        var source = Path.Combine(env.GetDataRootPath(), "history");
-        var target = env.GetHistoryPersistentDir();
-        if (!Directory.Exists(source))
+        var source = Path.Combine(env.GetDataRootPath(), name);
+        if (!Directory.Exists(source) && new DirectoryInfo(source).LinkTarget is null)
             return;
+
+        const string ownerId = HistoryService.HARD_CODED_USER_ID;
+        var owner = env.GetUserDir(ownerId);
+        var target = Path.Combine(owner, name);
+        if (db.Users.Any(user => user.UserId == ownerId && user.Role != UserRole.Owner))
+            throw new InvalidDataException($"Cannot migrate {source} into a non-owner account.");
+
+        if (new DirectoryInfo(env.GetPersistentDir()).LinkTarget is not null
+            || new DirectoryInfo(owner).LinkTarget is not null)
+            throw new IOException($"Cannot move {source} to {target} through a linked user directory.");
 
         if (Directory.Exists(target) || File.Exists(target))
             throw new IOException($"Both {source} and {target} exist. Reconcile the directories before starting the server.");
 
         if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException($"Move the linked history directory from {source} to {target} before starting the server.");
+            throw new IOException($"Move the linked directory from {source} to {target} before starting the server.");
 
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         try
         {
+            Directory.CreateDirectory(owner);
             Directory.Move(source, target);
         }
         catch (IOException) when (!Directory.Exists(source) && Directory.Exists(target))
@@ -76,12 +89,12 @@ public static class MigrationHelper
             // Another starter moved the directory first.
             return;
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             throw new IOException($"Cannot move {source} to {target}. Check permissions and mount points before retrying.", ex);
         }
         if (logger.IsEnabled(LogLevel.Information))
-            logger.LogInformation("Moved legacy history attachments from {Source} to {Target}.", source, target);
+            logger.LogInformation("Moved legacy directory from {Source} to {Target}.", source, target);
     }
 
     public static void EnsureServerMigrations(IServiceProvider services, IHostApplicationLifetime lifetime, bool standalone)

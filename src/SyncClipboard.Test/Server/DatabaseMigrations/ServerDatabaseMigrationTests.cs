@@ -258,6 +258,120 @@ public class ServerDatabaseMigrationTests
         Assert.AreEqual(text, File.ReadAllText(data.Path));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Upgrade_RetriesUploadConflictWithoutOverwritingEitherDirectory(bool targetIsFile)
+    {
+        var server = Path.Combine(_root.FullName, "server");
+        var owner = Path.Combine(server, "users", "default_user");
+        var history = Directory.CreateDirectory(Path.Combine(server, "history"));
+        File.WriteAllText(Path.Combine(history.FullName, "saved"), "history");
+        var source = Directory.CreateDirectory(Path.Combine(server, "file", "nested"));
+        File.WriteAllText(Path.Combine(source.FullName, "same.bin"), "legacy");
+        Directory.CreateDirectory(owner);
+        var target = Path.Combine(owner, "file");
+        if (targetIsFile)
+            File.WriteAllText(target, "keep");
+        else
+            Directory.CreateDirectory(target);
+
+        Assert.Throws<IOException>(Start);
+        Assert.AreEqual("history", File.ReadAllText(Path.Combine(owner, "history", "saved")));
+        Assert.AreEqual("legacy", File.ReadAllText(Path.Combine(source.FullName, "same.bin")));
+        if (targetIsFile)
+        {
+            Assert.AreEqual("keep", File.ReadAllText(target));
+            File.Move(target, target + ".saved");
+        }
+        else
+        {
+            Directory.Move(target, target + ".saved");
+        }
+
+        Start();
+        Start();
+        Assert.IsFalse(Directory.Exists(Path.Combine(server, "file")));
+        Assert.AreEqual("legacy", File.ReadAllText(Path.Combine(target, "nested", "same.bin")));
+        Assert.AreEqual("history", File.ReadAllText(Path.Combine(owner, "history", "saved")));
+    }
+
+    [TestMethod]
+    public async Task Upgrade_KeepsLegacyFilesSeparateFromNewUploads()
+    {
+        const string owner = "default_user";
+        const string name = "same.bin";
+        var token = TestContext.CancellationTokenSource.Token;
+        var source = Directory.CreateDirectory(Path.Combine(_root.FullName, "server", "file"));
+        File.WriteAllText(Path.Combine(source.FullName, name), "legacy");
+        Start();
+
+        var env = new ServerEnvProvider(Mock.Of<IWebHostEnvironment>(e => e.ContentRootPath == _root.FullName));
+        var now = DateTimeOffset.UtcNow;
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(c => c.GetUtcNow()).Returns(() => now);
+        var uploads = new PendingUploadStore(env, clock.Object);
+        Assert.IsNull(uploads.Acquire(owner, name, null, token));
+        using var body = new MemoryStream("new"u8.ToArray());
+        await uploads.UploadAsync(owner, name, body, token);
+        Assert.IsNull(uploads.Acquire("other", name, null, token));
+        uploads.CleanExpired("other", token);
+        using (var upload = uploads.Acquire(owner, name, null, token))
+        {
+            Assert.IsNotNull(upload);
+            Assert.AreEqual("new", File.ReadAllText(upload.File.Path));
+        }
+
+        now = now.AddMinutes(6);
+        uploads.CleanExpired(owner, token);
+        Assert.IsNull(uploads.Acquire(owner, name, null, token));
+        Assert.AreEqual("legacy", File.ReadAllText(Path.Combine(env.GetPersistentDir(), owner, "file", name)));
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformMacOS")]
+    [TestCategory("PlatformLinux")]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Upgrade_RejectsLinkedUploadSourceOrOwnerDirectory(bool linkSource)
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux())
+            Assert.Inconclusive("Requires Unix symbolic links.");
+
+        var server = Path.Combine(_root.FullName, "server");
+        var users = Directory.CreateDirectory(Path.Combine(server, "users"));
+        var other = Directory.CreateDirectory(Path.Combine(users.FullName, "other"));
+        var source = Path.Combine(server, "file");
+        if (linkSource)
+            Directory.CreateSymbolicLink(source, other.FullName);
+        else
+        {
+            Directory.CreateDirectory(source);
+            Directory.CreateSymbolicLink(Path.Combine(users.FullName, "default_user"), other.FullName);
+        }
+        File.WriteAllText(Path.Combine(source, "saved"), "legacy");
+
+        Assert.Throws<IOException>(Start);
+        Assert.AreEqual("legacy", File.ReadAllText(Path.Combine(source, "saved")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(other.FullName, "file")));
+    }
+
+    [TestMethod]
+    public void Upgrade_DoesNotMoveUploadsIntoAnOrdinaryAccount()
+    {
+        Start();
+        using (var db = Open(Current))
+        {
+            db.Users.Add(CreateUser("default_user", "member"));
+            db.SaveChanges();
+        }
+        var source = Directory.CreateDirectory(Path.Combine(_root.FullName, "server", "file"));
+        File.WriteAllText(Path.Combine(source.FullName, "saved"), "legacy");
+
+        Assert.Throws<InvalidDataException>(Start);
+        Assert.AreEqual("legacy", File.ReadAllText(Path.Combine(source.FullName, "saved")));
+    }
+
     private static UserEntity CreateUser(string id, string name) => new()
     {
         UserId = id,
