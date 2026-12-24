@@ -4,13 +4,17 @@ using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Utilities;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using System.Text;
+using System.Text.Json;
 
 namespace SyncClipboard.Server.Core.Services;
 
 public sealed class PendingUploadStore(
     ServerEnvProvider env, TimeProvider? clock = null, ILogger<PendingUploadStore>? logger = null)
 {
+    private sealed record UploadInfo(string FileName, string TransferDataHash, DateTimeOffset CompletedAt);
+
+    private const string InfoFile = "info.json";
+    private const string DataFolder = "data";
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, HashSet<string>> _active = new();
@@ -18,9 +22,6 @@ public sealed class PendingUploadStore(
     private string Root(string userId) => Path.Combine(env.GetUserDir(userId), "uploads");
 
     internal void EnsureFolder(string userId) => Directory.CreateDirectory(Root(userId));
-
-    // Use an exact, filesystem-independent name key. Keep the original leaf name for profile validation.
-    private static string NameKey(string name) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
 
     internal async Task UploadAsync(string userId, string name, Stream body, CancellationToken token)
     {
@@ -33,20 +34,20 @@ public sealed class PendingUploadStore(
 
         try
         {
-            Directory.CreateDirectory(temporary);
-            var path = Path.Combine(temporary, name);
+            var data = Directory.CreateDirectory(Path.Combine(temporary, DataFolder));
+            var path = Path.Combine(data.FullName, name);
             using var hash = SHA256.Create();
             await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
             await using (var writer = new CryptoStream(file, hash, CryptoStreamMode.Write))
                 await body.CopyToAsync(writer, token);
 
-            // Extraction and failed retries can change directory timestamps. Persist the completion time in the name.
-            var completed = _clock.GetUtcNow().UtcTicks;
-            var ready = Path.Combine(root, $"{NameKey(name)}.{Convert.ToHexString(hash.Hash!)}.{completed}.{id}");
+            // Publish the payload and its metadata together, even if the original file is named info.json.
+            var info = new UploadInfo(name, Convert.ToHexString(hash.Hash!), _clock.GetUtcNow());
+            await File.WriteAllBytesAsync(Path.Combine(temporary, InfoFile), JsonSerializer.SerializeToUtf8Bytes(info), token);
             lock (active)
             {
                 token.ThrowIfCancellationRequested();
-                Directory.Move(temporary, ready);
+                Directory.Move(temporary, Path.Combine(root, id));
             }
         }
         finally
@@ -85,25 +86,33 @@ public sealed class PendingUploadStore(
         if (!Directory.Exists(root))
             return null;
 
-        var prefix = NameKey(name) + ".";
         var active = _active.GetOrAdd(root, static _ => []);
         lock (active)
         {
             string? selected = null;
             string? contentHash = null;
-            var cutoff = (_clock.GetUtcNow() - Lifetime).UtcTicks;
-            foreach (var directory in Directory.EnumerateDirectories(root, prefix + "*"))
+            var cutoff = _clock.GetUtcNow() - Lifetime;
+            foreach (var directory in Directory.EnumerateDirectories(root))
             {
                 token.ThrowIfCancellationRequested();
-                if (!TryReadUpload(directory, out var hash, out var completed) || completed <= cutoff
-                    || (expectedHash is not null && !Utility.SHA256Same(hash, expectedHash))
-                    || !File.Exists(Path.Combine(directory, name)))
+                if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
+                    || !File.Exists(Path.Combine(directory, DataFolder, name)))
                     continue;
 
-                if (contentHash is not null && contentHash != hash)
+                if (!TryReadInfo(directory, out var info))
+                {
+                    if (expectedHash is null)
+                        throw new InvalidOperationException("Cannot confirm the contents of all matching uploads.");
+                    continue;
+                }
+                if (info is null || info.FileName != name || info.CompletedAt <= cutoff
+                    || (expectedHash is not null && !Utility.SHA256Same(info.TransferDataHash, expectedHash)))
+                    continue;
+
+                if (contentHash is not null && !Utility.SHA256Same(contentHash, info.TransferDataHash))
                     throw new InvalidOperationException("Multiple uploads match this name. Specify TransferDataHash.");
 
-                contentHash = hash;
+                contentHash = info.TransferDataHash;
                 if (!active.Contains(directory))
                     selected ??= directory;
             }
@@ -112,29 +121,41 @@ public sealed class PendingUploadStore(
                 return null;
 
             active.Add(selected);
-            return new Lease(new FileHashInfo(Path.Combine(selected, name), contentHash!), () =>
+            var path = Path.Combine(selected, DataFolder, name);
+            return new Lease(new FileHashInfo(path, contentHash!), () =>
             {
                 lock (active)
                 {
                     active.Remove(selected);
-                    if (!File.Exists(Path.Combine(selected, name)))
+                    if (!File.Exists(path))
                         DeleteDirectory(selected);
                 }
             });
         }
     }
 
-    private static bool TryReadUpload(string directory, out string hash, out long completed)
+    // A missing or corrupt manifest invalidates this upload. A transient read error must not delete it.
+    private bool TryReadInfo(string directory, out UploadInfo? info)
     {
-        var parts = Path.GetFileName(directory).Split('.');
-        hash = string.Empty;
-        completed = 0;
-        if (parts.Length != 4 || !Utility.IsValidSHA256(parts[0]) || !Utility.IsValidSHA256(parts[1])
-            || !long.TryParse(parts[2], out completed) || !Guid.TryParseExact(parts[3], "N", out _))
+        info = null;
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(directory, InfoFile));
+            var stored = JsonSerializer.Deserialize<UploadInfo>(stream);
+            if (!string.IsNullOrEmpty(stored?.FileName) && Utility.IsValidSHA256(stored.TransferDataHash)
+                && stored.CompletedAt != default)
+                info = stored;
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger?.LogWarning(ex, "Cannot read pending upload metadata under {Directory}.", directory);
             return false;
-
-        hash = parts[1];
-        return true;
+        }
     }
 
     // Clients may issue DELETE /file before each upload, including between another client's two PUTs.
@@ -145,7 +166,7 @@ public sealed class PendingUploadStore(
             return;
 
         var active = _active.GetOrAdd(root, static _ => []);
-        var cutoff = (_clock.GetUtcNow() - Lifetime).UtcTicks;
+        var cutoff = _clock.GetUtcNow() - Lifetime;
         try
         {
             foreach (var directory in Directory.EnumerateDirectories(root))
@@ -159,7 +180,8 @@ public sealed class PendingUploadStore(
                     // An interrupted upload has no completion time. Its writer is no longer active.
                     var interrupted = directory.EndsWith(".tmp", StringComparison.Ordinal)
                         && Guid.TryParseExact(Path.GetFileNameWithoutExtension(directory), "N", out _);
-                    if (interrupted || (TryReadUpload(directory, out _, out var completed) && completed <= cutoff))
+                    if (interrupted || (Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
+                        && TryReadInfo(directory, out var info) && (info is null || info.CompletedAt <= cutoff)))
                         DeleteDirectory(directory);
                 }
             }

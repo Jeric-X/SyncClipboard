@@ -691,6 +691,33 @@ public class HistoryTransferDataHashTests
     }
 
     [TestMethod]
+    public async Task MetadataNamedAttachment_SurvivesRestartAndOtherDamagedUploads()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var hub = new TestHubContext();
+        var controller = fixture.CreateController(hub, cache, token);
+        await UploadFile(controller, "broken", token, "info.json");
+        var uploads = Path.Combine(fixture.ServerEnv.GetUserDir(HistoryService.HARD_CODED_USER_ID), "uploads");
+        var damaged = Directory.GetDirectories(uploads).Single();
+        await File.WriteAllTextAsync(Path.Combine(damaged, "info.json"), "{", token);
+
+        const string content = """{"FileName":"other.bin"}""";
+        var dto = await UploadFile(controller, content, token, "info.json");
+        var restarted = new SyncClipboardController(hub, new CurrentClipboardStore(fixture.ServerEnv, cache),
+            new PendingUploadStore(fixture.ServerEnv, fixture.Clock), fixture.Service)
+        {
+            ControllerContext = HistoryControllerContext.Create(token)
+        };
+        var legacy = dto with { TransferDataHash = null };
+        Assert.IsInstanceOfType<OkResult>(await restarted.PutSyncProfile(legacy, token));
+        await CheckDownload(fixture, HistoryService.HARD_CODED_USER_ID, content, "info.json", token);
+        Assert.IsInstanceOfType<OkResult>(restarted.DeleteFileFolder(token));
+        Assert.IsEmpty(Directory.EnumerateDirectories(uploads));
+    }
+
+    [TestMethod]
     public async Task FailedAndCanceledUploads_LeaveOtherPendingFilesIntact()
     {
         var token = TestContext.CancellationTokenSource.Token;
