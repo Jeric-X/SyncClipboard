@@ -28,7 +28,7 @@ public class ServerHistoryRetentionSettingsTests
     [DataRow(false, true, true)]
     [DataRow(true, false, false)]
     [DataRow(true, false, true)]
-    public async Task Cleanup_RespectsIndependentProtectionAndBroadcastsDeletedRecords(
+    public async Task Cleanup_RespectsIndependentProtectionAndNotifiesDeletedRecords(
         bool? protectTagged, bool? protectTitled, bool countLimit)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationTokenSource.Token);
@@ -48,7 +48,7 @@ public class ServerHistoryRetentionSettingsTests
             client.Setup(x => x.RemoteHistoryChanged(It.IsAny<HistoryRecordDto>()))
                 .Callback<HistoryRecordDto>(notifications.Add).Returns(Task.CompletedTask);
             var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
-            hub.Setup(x => x.Clients.All).Returns(client.Object);
+            hub.Setup(x => x.Clients.User(HistoryService.HARD_CODED_USER_ID)).Returns(client.Object);
             var settings = new UserHistorySettingsEntity
             {
                 UserId = HistoryService.HARD_CODED_USER_ID,
@@ -162,7 +162,9 @@ public class ServerHistoryRetentionSettingsTests
 
         var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
         var client = new Mock<ISyncClipboardClient>();
-        hub.Setup(x => x.Clients.All).Returns(client.Object);
+        var otherClient = new Mock<ISyncClipboardClient>();
+        hub.Setup(x => x.Clients.User(owner)).Returns(client.Object);
+        hub.Setup(x => x.Clients.User(other)).Returns(otherClient.Object);
         var service = new HistoryService(db, env, hub.Object);
         await service.ApplyRetentionPoliciesAsync(token);
         Assert.IsFalse(await db.HistoryRecords.AnyAsync(r => r.IsDeleted, token));
@@ -184,6 +186,8 @@ public class ServerHistoryRetentionSettingsTests
         CollectionAssert.AreEquivalent(new[] { owner + "/" + hash, other + "/TITLED" }, deleted);
         client.Verify(c => c.RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.Hash == hash)), Times.Once);
         client.VerifyNoOtherCalls();
+        otherClient.Verify(c => c.RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.Hash == "TITLED" && r.IsDeleted)), Times.Once);
+        otherClient.VerifyNoOtherCalls();
         await service.CleanOrphanedFolders(token);
         var profileId = Profile.GetProfileId(ProfileType.File, hash);
         var oldPath = Profile.GetFullPath(env.GetUserHistoryDir(owner), ProfileType.File, hash, "shared.bin");
