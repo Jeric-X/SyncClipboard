@@ -14,7 +14,6 @@ const links = computed(() => [
   { label: t('download'), href: repository + '/releases/latest' },
   { label: t('source'), href: repository },
   { label: t('issues'), href: repository + '/issues' },
-  { label: t('license'), href: repository + '/blob/master/LICENSE' },
 ])
 </script>
 
