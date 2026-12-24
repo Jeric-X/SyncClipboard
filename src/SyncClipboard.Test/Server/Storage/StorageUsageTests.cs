@@ -38,7 +38,7 @@ public class StorageUsageTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Startup_MeasuresOnlyMissingTotalsAfterUpgradeAndInterruptedChanges(bool embedded)
+    public async Task Startup_MeasuresOnlyMissingTotalsAfterUpgradeAndRestart(bool embedded)
     {
         var server = Path.Combine(_host.Root, "server");
         var data = Directory.CreateDirectory(Path.Combine(server, "data"));
@@ -77,25 +77,15 @@ public class StorageUsageTests
             Assert.AreEqual(4L, await history.GetInstanceHistoryFileBytesAsync(Token));
         }
 
-        // Interrupt the change after writing the file but before recording its new size.
-        await using (var app = Configure(embedded))
-        {
-            using var scope = app.Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
-            var env = scope.ServiceProvider.GetRequiredService<IProfileEnv>();
-            var usage = new HistoryStorageUsage(db, env, null);
-            _ = usage.Track(Member, memberRoot.FullName, Token);
-            await File.WriteAllTextAsync(Path.Combine(memberRoot.FullName, "leftover"), "changed", Token);
-        }
         await using var restarted = Configure(embedded);
         using var restartedScope = restarted.Services.CreateScope();
         var service = restartedScope.ServiceProvider.GetRequiredService<HistoryService>();
-        Assert.AreEqual(7L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(4L, await service.GetInstanceHistoryFileBytesAsync(Token));
         var text = new string('a', 12000);
         await service.AddProfile(Owner, new TextProfile(text), Token);
-        Assert.AreEqual(12007L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(12004L, await service.GetInstanceHistoryFileBytesAsync(Token));
         await service.ClearAllAsync(Owner, Token);
-        Assert.AreEqual(7L, await service.GetInstanceHistoryFileBytesAsync(Token));
+        Assert.AreEqual(4L, await service.GetInstanceHistoryFileBytesAsync(Token));
     }
 
     private sealed class PausedText(string text) : TextProfile(text)

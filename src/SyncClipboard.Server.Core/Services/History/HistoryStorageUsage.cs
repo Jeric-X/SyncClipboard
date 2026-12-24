@@ -6,26 +6,16 @@ namespace SyncClipboard.Server.Core.Services.History;
 
 internal sealed class HistoryStorageUsage(ServerDbContext db, IProfileEnv env, ILogger? logger)
 {
-    private string PendingChange(string userId) => Path.Combine(env.GetUserDir(userId), ".history-usage-pending");
-
     // Called after directory migration and owner creation, before accepting requests.
     public void Initialize(CancellationToken token)
     {
-        var users = db.Users.Select(u => new { u.UserId, u.HistoryBytes }).ToList();
-        foreach (var user in users)
+        var missing = db.Users.Where(u => u.HistoryBytes == null).Select(u => u.UserId).ToList();
+        foreach (var userId in missing)
         {
             token.ThrowIfCancellationRequested();
-            var pending = PendingChange(user.UserId);
-            if (user.HistoryBytes.HasValue && !File.Exists(pending))
-                continue;
-
-            var bytes = Measure(env.GetUserHistoryDir(user.UserId), token);
+            var bytes = Measure(env.GetUserHistoryDir(userId), token);
             if (bytes.HasValue)
-            {
-                db.Users.Where(u => u.UserId == user.UserId).ExecuteUpdate(update => update.SetProperty(u => u.HistoryBytes, bytes));
-                if (File.Exists(pending))
-                    File.Delete(pending);
-            }
+                db.Users.Where(u => u.UserId == userId).ExecuteUpdate(update => update.SetProperty(u => u.HistoryBytes, bytes));
         }
     }
 
@@ -36,34 +26,22 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, IProfileEnv env, I
     }
 
     // HistoryService serializes file changes. Readers can keep using the last committed total.
-    // A marker outside history survives an interruption without being counted as user data.
     public IDisposable? Track(string userId, string directory, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        var user = db.Users.Where(u => u.UserId == userId);
-        var total = user.Select(u => u.HistoryBytes).SingleOrDefault();
-        if (total is null)
-            return null;
-
-        var pending = PendingChange(userId);
-        if (File.Exists(pending))
-            return null;
-
         var before = Measure(directory, token);
-        token.ThrowIfCancellationRequested();
-        Directory.CreateDirectory(env.GetUserDir(userId));
-        File.Open(pending, FileMode.CreateNew, FileAccess.Write).Dispose();
+        if (before is null)
+            return null;
+
         return new ScopeGuard(() =>
         {
-            // Failed or cancelled operations can still leave files or partially remove them.
+            // Cancellation can leave files in the history directory.
             var after = Measure(directory, CancellationToken.None);
-            if (before is null || after is null || total < before)
+            if (after is null || after == before)
                 return;
 
-            var bytes = checked(total - before + after);
-            if (bytes != total)
-                user.ExecuteUpdate(update => update.SetProperty(u => u.HistoryBytes, bytes));
-            File.Delete(pending);
+            var delta = after.Value - before.Value;
+            db.Users.Where(u => u.UserId == userId)
+                .ExecuteUpdate(update => update.SetProperty(u => u.HistoryBytes, u => u.HistoryBytes + delta));
         });
     }
 
