@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Hubs;
+using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Swagger;
@@ -64,7 +65,7 @@ public class Web
         {
             using var scope = provider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
-            var owner = db.Users.AsNoTracking().Single(user => user.UserId == HistoryService.HARD_CODED_USER_ID);
+            var owner = db.Users.AsNoTracking().Single(user => user.Role == UserRole.Owner);
             return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
                 provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>());
         });

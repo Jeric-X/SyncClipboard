@@ -36,8 +36,12 @@ public class ServerDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<UserEntity>().HasKey(user => user.UserId);
-        modelBuilder.Entity<UserEntity>().HasIndex(user => user.UserName).IsUnique();
+        var users = modelBuilder.Entity<UserEntity>();
+        users.HasKey(user => user.UserId);
+        users.HasIndex(user => user.UserName).IsUnique();
+        users.Property(user => user.Role).HasConversion<string>().HasDefaultValue(UserRole.User);
+        users.ToTable(table => table.HasCheckConstraint("CK_Users_Role", "Role IN ('User', 'Owner')"));
+        users.HasIndex(user => user.Role).IsUnique().HasFilter("Role = 'Owner'");
 
         modelBuilder.Entity<UserHistorySettingsEntity>().HasKey(settings => settings.UserId);
         modelBuilder.Entity<UserHistorySettingsEntity>()

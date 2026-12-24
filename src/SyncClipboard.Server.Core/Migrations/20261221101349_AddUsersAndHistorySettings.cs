@@ -17,11 +17,14 @@ namespace SyncClipboard.Server.Core.Migrations
                     UserId = table.Column<string>(type: "TEXT", nullable: false),
                     UserName = table.Column<string>(type: "TEXT", nullable: false),
                     PasswordHash = table.Column<string>(type: "TEXT", nullable: false),
+                    Role = table.Column<string>(type: "TEXT", nullable: false, defaultValue: "User"),
+                    Group = table.Column<string>(type: "TEXT", nullable: true),
                     PasswordChangeRequired = table.Column<bool>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Users", x => x.UserId);
+                    table.CheckConstraint("CK_Users_Role", "Role IN ('User', 'Owner')");
                 });
 
             migrationBuilder.CreateTable(
@@ -44,6 +47,13 @@ namespace SyncClipboard.Server.Core.Migrations
                         principalColumn: "UserId",
                         onDelete: ReferentialAction.Cascade);
                 });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Users_Role",
+                table: "Users",
+                column: "Role",
+                unique: true,
+                filter: "Role = 'Owner'");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Users_UserName",

@@ -3,7 +3,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
-using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
@@ -30,15 +29,20 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private sealed record WebSession(string Id, DateTimeOffset ExpiresUtc);
 
     private sealed class CredentialVersion(string userId, string userName, string passwordHash,
-        bool passwordChangeRequired, bool allowSyncBeforePasswordChange = false)
+        UserRole role, bool passwordChangeRequired, bool allowSyncBeforePasswordChange = false)
     {
         public Lock Gate { get; } = new();
         public string UserId { get; } = userId;
-        public bool IsOwner => UserId == HistoryService.HARD_CODED_USER_ID;
+        public UserRole Role { get; } = role;
+        public bool IsOwner => Role == UserRole.Owner;
         public string UserName { get; } = userName;
         public string PasswordHash { get; } = passwordHash;
         public bool PasswordChangeRequired { get; } = passwordChangeRequired;
         public bool AllowSyncBeforePasswordChange { get; } = allowSyncBeforePasswordChange;
+
+        public CredentialVersion WithCredentials(string name, string hash, bool requiresChange = false) =>
+            new(UserId, name, hash, Role, requiresChange);
+
         public int MaxUserNameBytes { get; set; }
         public List<WebSession> WebSessions { get; } = [];
         public bool HasSession(string? sessionId, DateTimeOffset now) =>
@@ -73,7 +77,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     internal void AddAccount(UserEntity user)
     {
         var version = new CredentialVersion(user.UserId, user.UserName, user.PasswordHash,
-            user.PasswordChangeRequired, user.AllowSyncBeforePasswordChange);
+            user.Role, user.PasswordChangeRequired, user.AllowSyncBeforePasswordChange);
         lock (_indexGate)
         {
             if (!ValidName(user.UserName) || _byName.ContainsKey(user.UserName) || _byId.ContainsKey(user.UserId))
@@ -105,7 +109,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         get
         {
             lock (_indexGate)
-                return _byId[HistoryService.HARD_CODED_USER_ID];
+                return _byId.Values.Single(version => version.IsOwner);
         }
     }
 
@@ -294,8 +298,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             throw new ArgumentException("Choose a different, non-blank password.", nameof(newPassword));
 
         token.ThrowIfCancellationRequested();
-        var updated = new CredentialVersion(userId, userName, Hasher.HashPassword(userName, newPassword),
-            passwordChangeRequired: false);
+        var updated = version.WithCredentials(userName, Hasher.HashPassword(userName, newPassword));
         var result = CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.UserName, userName)
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
@@ -329,7 +332,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             throw new ArgumentException("Choose a different, non-blank password that fits in the Basic header.");
 
         token.ThrowIfCancellationRequested();
-        var updated = new CredentialVersion(userId, name, Hasher.HashPassword(name, newPassword), passwordChangeRequired: false);
+        var updated = version.WithCredentials(name, Hasher.HashPassword(name, newPassword));
         var result = CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
             .SetProperty(user => user.PasswordChangeRequired, false)
@@ -345,7 +348,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             return CredentialChangeResult.Unauthorized;
 
         ValidateNewName(version, userName, version.MaxUserNameBytes);
-        var updated = new CredentialVersion(userId, userName, version.PasswordHash, passwordChangeRequired: false);
+        var updated = version.WithCredentials(userName, version.PasswordHash);
         return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.UserName, userName)), token);
     }
@@ -366,8 +369,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             if (!IsCurrent(version) || version.Revoked.Token != expectedVersion)
                 throw new InvalidOperationException("The server owner credentials have changed.");
 
-            reset = ServerAccountInitializer.ResetOwner(db, (version.UserName, version.PasswordHash));
-            ReplaceVersion(version, new(version.UserId, reset.UserName, reset.Hash, passwordChangeRequired: true));
+            reset = ServerAccountInitializer.ResetOwner(db, (version.UserId, version.UserName, version.PasswordHash));
+            ReplaceVersion(version, version.WithCredentials(reset.UserName, reset.Hash, requiresChange: true));
         }
         Revoke(version);
         return (reset.UserName, reset.Password);
@@ -382,7 +385,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
                 return CredentialChangeResult.Unauthorized;
 
             // Commit only the requested fields before switching credentials and revoking old connections.
-            var target = db.Users.Where(user => user.UserId == version.UserId &&
+            var target = db.Users.Where(user => user.UserId == version.UserId && user.Role == version.Role &&
                 user.UserName == version.UserName && user.PasswordHash == version.PasswordHash);
             token.ThrowIfCancellationRequested();
             try
