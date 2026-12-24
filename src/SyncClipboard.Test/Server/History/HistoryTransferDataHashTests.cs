@@ -450,11 +450,8 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
-        {
-            ControllerContext = HistoryControllerContext.Create(token)
-        };
-        var profilePath = Path.Combine(fixture.ServerEnv.GetDataRootPath(), "SyncClipboard.json");
+        var controller = fixture.CreateController(hubContext, cache, token);
+        var profilePath = Path.Combine(fixture.ServerEnv.GetUserDir(HistoryService.HARD_CODED_USER_ID), "SyncClipboard.json");
         var dto = new ProfileDto
         {
             Type = ProfileType.Text,
@@ -481,10 +478,7 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
-        {
-            ControllerContext = HistoryControllerContext.Create(token)
-        };
+        var controller = fixture.CreateController(hubContext, cache, token);
         const string text = "inline text";
         var actualHash = await Utility.CalculateSHA256(text, token);
         var dto = new ProfileDto
@@ -518,10 +512,7 @@ public class HistoryTransferDataHashTests
         await using var fixture = await TestFixture.CreateAsync(token);
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
-        {
-            ControllerContext = HistoryControllerContext.Create(token)
-        };
+        var controller = fixture.CreateController(hubContext, cache, token);
         var profile = new TextProfile("sync time");
         if (existingProfile)
         {
@@ -548,10 +539,7 @@ public class HistoryTransferDataHashTests
 
         // A fresh cache exercises the persisted JSON, as after a server restart.
         using var freshCache = new MemoryCache(new MemoryCacheOptions());
-        var restarted = new SyncClipboardController(hubContext, freshCache, fixture.ServerEnv, fixture.Service)
-        {
-            ControllerContext = HistoryControllerContext.Create(token)
-        };
+        var restarted = fixture.CreateController(hubContext, freshCache, token);
         var savedResult = await restarted.GetSyncProfile(token);
         var saved = (ProfileDto)((OkObjectResult)savedResult.Result!).Value!;
         Assert.IsTrue(syncedAt.Value.EqualsExact(saved.SyncedAt!.Value));
@@ -605,10 +593,7 @@ public class HistoryTransferDataHashTests
         File.Copy(clientArchivePath, Path.Combine(fileDirectory, dto.DataName!));
         var hubContext = new TestHubContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var controller = new SyncClipboardController(hubContext, cache, fixture.ServerEnv, fixture.Service)
-        {
-            ControllerContext = HistoryControllerContext.Create(token)
-        };
+        var controller = fixture.CreateController(hubContext, cache, token);
 
         var result = await controller.PutSyncProfile(dto, token);
 
@@ -761,6 +746,14 @@ public class HistoryTransferDataHashTests
             await dbContext.Database.EnsureCreatedAsync(token);
             var service = new HistoryService(dbContext, serverEnv, null!);
             return new TestFixture(rootDirectory, dbContext, serverEnv, service);
+        }
+
+        public SyncClipboardController CreateController(TestHubContext hub, IMemoryCache cache, CancellationToken token)
+        {
+            return new SyncClipboardController(hub, new CurrentClipboardStore(ServerEnv, cache), ServerEnv, Service)
+            {
+                ControllerContext = HistoryControllerContext.Create(token)
+            };
         }
 
         public async Task<HistoryService> CreateCleanupServiceAsync(CancellationToken token)

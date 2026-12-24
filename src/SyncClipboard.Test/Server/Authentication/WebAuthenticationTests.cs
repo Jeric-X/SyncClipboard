@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.Sqlite;
@@ -11,6 +12,8 @@ using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Headers;
@@ -138,6 +141,127 @@ public class WebAuthenticationTests
         if (hub is not null)
             builder.Services.AddSignalR(options => options.AddFilter(hub));
         return Web.ConfigureStandalone(builder, _ => null);
+    }
+
+    [TestMethod]
+    public async Task CurrentClipboard_InterleavedRequestsUseAuthenticatedIdAcrossRestart()
+    {
+        SeedMember();
+        var owner = _host.Owner();
+        owner.PasswordChangeRequired = false;
+        using var db = _host.OpenDatabase();
+        var member = db.Users.Single(user => user.UserId == MemberId);
+        var memberHeader = LoginHeader(MemberName, Original);
+        var legacy = Path.Combine(_host.Root, "server", "SyncClipboard.json");
+        File.WriteAllText(legacy, """{"Text":"legacy"}""");
+
+        WebApplication Configure()
+        {
+            var ownerChecker = new DatabaseCredentialChecker(owner);
+            var memberChecker = new DatabaseCredentialChecker(member);
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Services.AddHttpContextAccessor();
+            builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
+                services.AddTransient(provider =>
+                {
+                    var request = provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request;
+                    return request?.Headers.Authorization.ToString() == memberHeader.ToString() ? memberChecker : ownerChecker;
+                }));
+            return Web.ConfigureStandalone(builder, _ => null);
+        }
+
+        async Task<string?> Read(HttpClient client) =>
+            (await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json?userId=default_user", Token))?.Text;
+
+        async Task Write(HttpClient client, string text)
+        {
+            var body = new { text, userId = "default_user" };
+            using var response = await client.PutAsJsonAsync("/SyncClipboard.json?userId=default_user", body, Token);
+            response.EnsureSuccessStatusCode();
+        }
+
+        string? lastOwnerText;
+        await using (var app = Configure())
+        {
+            await app.StartAsync(Token);
+            using var first = Browser(app);
+            using var second = Browser(app);
+            first.DefaultRequestHeaders.Authorization = LoginHeader(owner.UserName, Original);
+            second.DefaultRequestHeaders.Authorization = memberHeader;
+            Assert.AreEqual("", await Read(second));
+            Assert.AreEqual("legacy", await Read(first));
+            Assert.IsFalse(File.Exists(legacy));
+            await Write(second, "member");
+            Assert.AreEqual("legacy", await Read(first));
+            await Task.WhenAll(Write(first, "owner A"), Write(second, "updated"), Write(first, "owner B"));
+            Assert.AreEqual("updated", await Read(second));
+            lastOwnerText = await Read(first);
+            Assert.IsTrue(lastOwnerText is "owner A" or "owner B");
+        }
+
+        await using var restarted = Configure();
+        await restarted.StartAsync(Token);
+        using var client = Browser(restarted);
+        client.DefaultRequestHeaders.Authorization = memberHeader;
+        Assert.AreEqual("updated", await Read(client));
+        client.DefaultRequestHeaders.Authorization = LoginHeader(owner.UserName, Original);
+        Assert.AreEqual(lastOwnerText, await Read(client));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task CurrentClipboard_UpgradePreservesOwnerDataAndRejectsConflicts(bool embedded)
+    {
+        WebApplication Configure() => embedded
+            ? Web.ConfigureEmbedded(new ServerPara(0, _host.Root, false, "", "", false, "", false),
+                db => ServerAccountInitializer.InitializeIfMissing(db, () => ("owner", Original, new AppSettings(), false)))
+            : _host.Configure("owner", Original);
+
+        var root = Directory.CreateDirectory(Path.Combine(_host.Root, "server"));
+        var source = Path.Combine(root.FullName, "SyncClipboard.json");
+        var target = Path.Combine(root.FullName, "users", "default_user", "SyncClipboard.json");
+        const string original = """{"Text":"old clipboard","SyncedAt":"2025-10-01T12:00:00+08:00"}""";
+        File.WriteAllText(source, original);
+        for (var i = 0; i < 2; i++)
+        {
+            await using var app = Configure();
+            var store = app.Services.GetRequiredService<CurrentClipboardStore>();
+            Assert.AreEqual("old clipboard", (await store.ReadAsync("default_user", Token)).Text);
+            Assert.AreEqual("", (await store.ReadAsync(MemberId, Token)).Text);
+            Assert.AreEqual(original, File.ReadAllText(target));
+            Assert.IsFalse(File.Exists(source));
+        }
+
+        File.WriteAllText(source, "conflict");
+        Assert.Throws<IOException>(() => Configure());
+        Assert.AreEqual("conflict", File.ReadAllText(source));
+        Assert.AreEqual(original, File.ReadAllText(target));
+    }
+
+    [TestMethod]
+    public async Task CurrentClipboard_FailedReplacementDoesNotPublishUncommittedContent()
+    {
+        await using var app = _host.Configure("owner", Original);
+        var store = app.Services.GetRequiredService<CurrentClipboardStore>();
+        const string user = "default_user";
+        await store.SaveAsync(user, new ProfileDto { Text = "saved" }, Token);
+        var directory = Path.Combine(_host.Root, "server", "users", user);
+        var path = Path.Combine(directory, "SyncClipboard.json");
+        File.Move(path, path + ".bak");
+        Directory.CreateDirectory(path);
+
+        try
+        {
+            await store.SaveAsync(user, new ProfileDto { Text = "uncommitted" }, Token);
+            Assert.Fail("Cannot replace a directory with a clipboard file.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.AreEqual("saved", (await store.ReadAsync(user, Token)).Text);
+            Assert.IsEmpty(Directory.EnumerateFiles(directory, "*.tmp"));
+        }
     }
 
     [TestMethod]
@@ -336,7 +460,8 @@ public class WebAuthenticationTests
             using var clipboard = await client.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "blocked" }, Token);
             Assert.AreEqual(HttpStatusCode.Forbidden, clipboard.StatusCode);
             Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "file", "test.txt")));
-            Assert.IsFalse(File.Exists(Path.Combine(_host.Root, "server", "SyncClipboard.json")));
+            var server = Path.Combine(_host.Root, "server");
+            Assert.IsEmpty(Directory.EnumerateFiles(server, "SyncClipboard.json", SearchOption.AllDirectories));
             using var db = _host.OpenDatabase();
             Assert.IsEmpty(db.HistoryRecords);
         }
