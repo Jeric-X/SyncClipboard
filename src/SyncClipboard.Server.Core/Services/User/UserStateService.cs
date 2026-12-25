@@ -4,7 +4,7 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using System.Security.Claims;
 
-namespace SyncClipboard.Server.Core.Services;
+namespace SyncClipboard.Server.Core.Services.User;
 
 internal sealed class UserManagementException(int status, string code) : Exception(code)
 {

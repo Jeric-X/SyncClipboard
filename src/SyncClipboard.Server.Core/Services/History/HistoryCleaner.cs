@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services.History;

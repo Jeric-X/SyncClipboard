@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
-using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;

@@ -4,7 +4,7 @@ using SyncClipboard.Shared.Utilities;
 using System.Data.Common;
 using System.Security.Claims;
 
-namespace SyncClipboard.Server.Core.Services;
+namespace SyncClipboard.Server.Core.Services.User;
 
 // One per account, shared across credential changes. A reused ID gets a new instance.
 internal sealed class UserOperations

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Utilities;

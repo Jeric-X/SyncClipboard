@@ -4,7 +4,7 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
 
-namespace SyncClipboard.Server.Core.Services;
+namespace SyncClipboard.Server.Core.Services.User;
 
 internal sealed class UserDeletionService(
     IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, AuthenticationFailureLimiter limiter,
