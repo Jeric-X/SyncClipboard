@@ -408,6 +408,15 @@
   <data name="UploadFailedStatus" xml:space="preserve">
     <value>失败，正在第{0}次尝试，错误原因：{1}</value>
   </data>
+  <data name="UserQuotaExceeded" xml:space="preserve">
+    <value>本次上传将超出个人存储配额。</value>
+  </data>
+  <data name="HistoryLimitExceeded" xml:space="preserve">
+    <value>历史记录已达上限，请删除部分记录或联系站长提高上限。</value>
+  </data>
+  <data name="InstanceQuotaExceeded" xml:space="preserve">
+    <value>本次上传将超出服务器总存储配额。</value>
+  </data>
   <data name="FailedToUpload" xml:space="preserve">
     <value>上传失败： </value>
   </data>
