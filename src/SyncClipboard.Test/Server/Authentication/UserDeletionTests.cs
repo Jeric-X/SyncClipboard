@@ -130,6 +130,67 @@ public class UserDeletionTests
         Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync("/api/account", Token)).StatusCode);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QuotaWrites_StayClosedAfterDrainUntilCleanupReleasesId(bool embedded)
+    {
+        await using var app = Prepare(embedded);
+        await app.StartAsync(Token);
+        using var owner = await Login(app);
+        using var db = _host.OpenDatabase();
+        var tracker = app.Services.GetRequiredService<UserRequestTracker>();
+        var limits = new UserQuotaOverrides(2048, 10);
+
+        // Hold the exact interval between the last operation exiting and cleanup returning.
+        // Use a writable row so a late database state check alone cannot mask admission.
+        var previous = tracker.TryTrack(Member);
+        Assert.IsNotNull(previous);
+        using (tracker.Close(Member, out var drained))
+        {
+            previous.Dispose();
+            await drained.WaitAsync(Timeout, Token);
+            using var update = await owner.PutAsJsonAsync(Target, limits, Token);
+            Assert.AreEqual(HttpStatusCode.Conflict, update.StatusCode);
+            using var scan = await owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
+            Assert.AreEqual(HttpStatusCode.Conflict, scan.StatusCode);
+            Assert.IsNull(db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
+            using var other = await owner.PutAsJsonAsync("/api/admin/storage/users/" + Owner, limits, Token);
+            Assert.AreEqual(HttpStatusCode.OK, other.StatusCode);
+        }
+
+        using var accepted = await owner.PutAsJsonAsync(Target, limits, Token);
+        Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.AreEqual(2048L, db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DelayedDeletion_DoesNotWaitForReplacementAccountConnections(bool embedded)
+    {
+        await using var app = Prepare(embedded);
+        await app.StartAsync(Token);
+        using var owner = await Login(app);
+        using var db = _host.OpenDatabase();
+        var service = app.Services.GetRequiredService<UserDeletionService>();
+        var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+        var pending = Change(app, disabled, UserState.Deleting);
+        await service.ScheduleAsync(Member, pending.Revision).WaitAsync(Timeout, Token);
+
+        db.ChangeTracker.Clear();
+        AuthenticationTestHost.Credentials(app).AddAccount(AddMember(db, Member));
+        using var member = await Login(app, Member);
+        await using var hub = new HubConnectionBuilder().WithUrl(new Uri(member.BaseAddress!, SignalRConstants.HubPath),
+            options => options.Headers["Authorization"] = "Basic " + Convert.ToBase64String("member:secret"u8)).Build();
+        await hub.StartAsync(Token);
+
+        // Resume an old request that had already committed but had not yet scheduled cleanup.
+        await service.ScheduleAsync(Member, pending.Revision).WaitAsync(Timeout, Token);
+        Assert.AreEqual(HubConnectionState.Connected, hub.State);
+        Assert.AreEqual(HttpStatusCode.OK, (await member.GetAsync("/api/account", Token)).StatusCode);
+    }
+
     private sealed class SlowUpload(Task release) : HttpContent
     {
         protected override bool TryComputeLength(out long length)

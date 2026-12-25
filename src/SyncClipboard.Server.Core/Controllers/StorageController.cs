@@ -115,9 +115,15 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         {
             var http = context.HttpContext;
             var id = (string)context.RouteData.Values["userId"]!;
-            using var work = http.RequestServices.GetRequiredService<UserRequestTracker>().Track(id);
-            var service = http.RequestServices.GetRequiredService<StorageQuotaService>();
             http.Response.Headers.CacheControl = "no-store";
+            using var work = http.RequestServices.GetRequiredService<UserRequestTracker>().TryTrack(id);
+            if (work is null)
+            {
+                context.Result = new ConflictResult();
+                return;
+            }
+
+            var service = http.RequestServices.GetRequiredService<StorageQuotaService>();
             try
             {
                 var state = await service.GetStateAsync(id, http.RequestAborted);

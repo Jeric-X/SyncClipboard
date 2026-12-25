@@ -23,6 +23,7 @@ public class HistoryService(ServerDbContext dbContext,
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
+    private readonly UserRequestTracker _tracker = tracker ?? new();
     private readonly ILogger<HistoryService>? _logger = logger;
     private readonly PendingUploadStore _uploads = uploads ?? new PendingUploadStore(profileEnv);
     private readonly CurrentClipboardStore? _clipboard = clipboard;
@@ -649,8 +650,8 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await expired.Select(r => r.UserId).Distinct().ToListAsync(token);
         foreach (var userId in users)
         {
-            using var work = tracker?.Track(userId);
-            if (!await CanCleanAsync(userId, token))
+            using var work = _tracker.TryTrack(userId);
+            if (work is null || !await CanCleanAsync(userId, token))
                 continue;
 
             // Recheck eligibility after any in-flight restore has finished.
@@ -667,7 +668,10 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            using var work = tracker?.Track(userId);
+            using var work = _tracker.TryTrack(userId);
+            if (work is null)
+                continue;
+
             // Read the policy inside the tracked operation. The ID may have been reused since enumeration.
             var policy = await _dbContext.UserHistorySettings.AsNoTracking().SingleOrDefaultAsync(row =>
                 row.UserId == userId && _dbContext.Users.Any(u => u.UserId == row.UserId && u.State != UserState.Deleting), token);
@@ -857,8 +861,8 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            using var work = tracker?.Track(userId);
-            if (!await CanCleanAsync(userId, token))
+            using var work = _tracker.TryTrack(userId);
+            if (work is null || !await CanCleanAsync(userId, token))
                 continue;
 
             var root = _profileEnv.GetUserHistoryDir(userId);

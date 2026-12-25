@@ -27,7 +27,7 @@ internal sealed class UserDeletionService(
             actor.FindFirstValue(WebAuthentication.CredentialVersionClaim), actor.FindFirstValue(ClaimTypes.Sid),
             id, Save, token) ?? throw new UserManagementException(401, "unauthorized");
         if (updated.State == UserState.Deleting)
-            Schedule(id, updated.Revision);
+            _ = ScheduleAsync(id, updated.Revision);
         return updated;
 
         UserEntity Save(Func<bool> hasSession)
@@ -70,7 +70,7 @@ internal sealed class UserDeletionService(
         var pending = db.Users.Where(u => u.Role == UserRole.User && u.State == UserState.Deleting)
             .Select(u => new { u.UserId, u.Revision }).ToArray();
         foreach (var user in pending)
-            Schedule(user.UserId, user.Revision);
+            _ = ScheduleAsync(user.UserId, user.Revision);
         return Task.CompletedTask;
     }
 
@@ -80,23 +80,23 @@ internal sealed class UserDeletionService(
             return Task.WhenAll(_jobs.Values).WaitAsync(cancellationToken);
     }
 
-    private void Schedule(string id, string revision)
+    internal Task ScheduleAsync(string id, string revision)
     {
         var key = (id, revision);
         var stopping = lifetime.ApplicationStopping;
         lock (_gate)
         {
-            if (stopping.IsCancellationRequested || _jobs.ContainsKey(key))
-                return;
+            if (_jobs.TryGetValue(key, out var running))
+                return running;
+            if (stopping.IsCancellationRequested)
+                return Task.CompletedTask;
 
             // Never run synchronous SQLite or directory work on the management request.
-            _jobs.Add(key, Task.Run(async () =>
+            var job = Task.Run(async () =>
             {
                 try
                 {
-                    await tracker.WaitAsync(id, stopping);
-                    stopping.ThrowIfCancellationRequested();
-                    Delete(id, revision);
+                    await DeleteAsync(id, revision, stopping);
                 }
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
                 catch (Exception)
@@ -109,20 +109,27 @@ internal sealed class UserDeletionService(
                     lock (_gate)
                         _jobs.Remove(key);
                 }
-            }));
+            });
+            _jobs.Add(key, job);
+            return job;
         }
     }
 
     private static IQueryable<UserEntity> Pending(ServerDbContext db, string id, string revision) =>
         db.Users.Where(u => u.UserId == id && u.Role == UserRole.User && u.State == UserState.Deleting && u.Revision == revision);
 
-    private void Delete(string id, string revision)
+    private async Task DeleteAsync(string id, string revision, CancellationToken stopping)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
         var pending = Pending(db, id, revision);
-        // A delayed duplicate must never touch a new account with the same ID.
-        if (!pending.Any())
+        // A delayed duplicate must not close the replacement account's admission gate.
+        if (!await pending.AnyAsync(stopping))
+            return;
+
+        using var closure = tracker.Close(id, out var drained);
+        await drained.WaitAsync(stopping);
+        if (!await pending.AnyAsync(stopping))
             return;
 
         var directory = env.GetUserDir(id);

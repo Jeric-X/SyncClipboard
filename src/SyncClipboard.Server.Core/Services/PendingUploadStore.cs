@@ -246,8 +246,9 @@ internal sealed class PendingUploadCleaner(
                     stoppingToken.ThrowIfCancellationRequested();
                     try
                     {
-                        using var work = tracker.Track(userId);
-                        if (await db.Users.AnyAsync(u => u.UserId == userId && u.State != UserState.Deleting, stoppingToken))
+                        using var work = tracker.TryTrack(userId);
+                        if (work is not null && await db.Users.AnyAsync(
+                            u => u.UserId == userId && u.State != UserState.Deleting, stoppingToken))
                             uploads.CleanExpired(userId, stoppingToken);
                     }
                     catch (InvalidDataException ex)

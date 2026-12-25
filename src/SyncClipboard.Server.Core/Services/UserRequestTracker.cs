@@ -9,20 +9,29 @@ public sealed class UserRequestTracker : IMiddleware
     private sealed class Activity
     {
         public int Count;
+        public int Closures;
         public TaskCompletionSource? Drained;
     }
 
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Activity> _active = new(StringComparer.Ordinal);
 
-    // Always register before checking credentials or reading the account state. A new
-    // operation after the drain must observe revocation or the committed deletion.
-    internal ScopeGuard Track(string userId)
+    private Activity GetActivity(string userId)
     {
+        if (!_active.TryGetValue(userId, out var activity))
+            _active.Add(userId, activity = new Activity());
+        return activity;
+    }
+
+    internal ScopeGuard? TryTrack(string userId)
+    {
+        Activity activity;
         lock (_gate)
         {
-            if (!_active.TryGetValue(userId, out var activity))
-                _active.Add(userId, activity = new Activity());
+            activity = GetActivity(userId);
+            if (activity.Closures != 0)
+                return null;
+
             activity.Count++;
         }
 
@@ -30,26 +39,41 @@ public sealed class UserRequestTracker : IMiddleware
         {
             lock (_gate)
             {
-                var activity = _active[userId];
-                if (--activity.Count == 0)
-                {
+                if (--activity.Count != 0)
+                    return;
+
+                if (activity.Closures == 0)
                     _active.Remove(userId);
+                else
                     activity.Drained?.TrySetResult();
-                }
             }
         });
     }
 
-    internal Task WaitAsync(string userId, CancellationToken token)
+    // Close admission and observe outstanding work atomically. Keep the ID closed
+    // through file removal and commit, even if there was nothing to wait for.
+    internal ScopeGuard Close(string userId, out Task drained)
     {
+        Activity activity;
         lock (_gate)
         {
-            if (!_active.TryGetValue(userId, out var activity))
-                return Task.CompletedTask;
-
-            activity.Drained ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
-            return activity.Drained.Task.WaitAsync(token);
+            activity = GetActivity(userId);
+            activity.Closures++;
+            if (activity.Count == 0)
+                drained = Task.CompletedTask;
+            else
+                drained = (activity.Drained ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
         }
+
+        return new ScopeGuard(() =>
+        {
+            lock (_gate)
+            {
+                // A retry with a new revision can overlap the previous job's exit.
+                if (--activity.Closures == 0 && activity.Count == 0)
+                    _active.Remove(userId);
+            }
+        });
     }
 
     public async Task InvokeAsync(HttpContext http, RequestDelegate next)
@@ -62,10 +86,10 @@ public sealed class UserRequestTracker : IMiddleware
 
         var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
         var id = http.User.GetUserId();
-        using var request = Track(id);
+        using var request = TryTrack(id);
         var version = http.User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
         var disabled = credentials.GetAccountDisabled(id, version);
-        if (disabled.IsCancellationRequested)
+        if (request is null || disabled.IsCancellationRequested)
         {
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
