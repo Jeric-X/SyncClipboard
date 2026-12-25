@@ -408,6 +408,15 @@
   <data name="UploadFailedStatus" xml:space="preserve">
     <value>Failed, tried {0} times, error message: {1}</value>
   </data>
+  <data name="UserQuotaExceeded" xml:space="preserve">
+    <value>This upload would exceed your storage quota.</value>
+  </data>
+  <data name="HistoryLimitExceeded" xml:space="preserve">
+    <value>Your history is full. Delete some records or ask the administrator to raise the limit.</value>
+  </data>
+  <data name="InstanceQuotaExceeded" xml:space="preserve">
+    <value>This upload would exceed the server's storage quota.</value>
+  </data>
   <data name="FailedToUpload" xml:space="preserve">
     <value>Failed to Upload: </value>
   </data>
