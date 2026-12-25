@@ -31,15 +31,28 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
             token.ThrowIfCancellationRequested();
             var bytes = history.MeasureHistoryFileBytes(userId, token);
             if (bytes.HasValue)
-            {
-                db.Database.ExecuteSql($"""
-                    INSERT INTO UserStorageQuotas (UserId, UsedBytes) VALUES ({userId}, {bytes})
-                    ON CONFLICT(UserId) DO UPDATE SET UsedBytes = excluded.UsedBytes
-                    WHERE UserStorageQuotas.UsedBytes IS NULL
-                    """);
-            }
+                db.Database.ExecuteSql(UpsertUsage(userId, bytes.Value, overwrite: false));
         }
     }
+
+    internal async Task<long?> RecalculateUsageAsync(HistoryService history, string userId, CancellationToken token)
+    {
+        if (!await db.Users.AnyAsync(user => user.UserId == userId, token))
+            return null;
+
+        // Manual scans may overlap file changes. A later scan can correct any concurrent deltas.
+        var bytes = history.MeasureHistoryFileBytes(userId, token) ?? throw new IOException("History usage is unavailable.");
+        token.ThrowIfCancellationRequested();
+        var updated = await db.Database.ExecuteSqlAsync(UpsertUsage(userId, bytes, overwrite: true), token);
+        return updated == 1 ? bytes : null;
+    }
+
+    private static FormattableString UpsertUsage(string userId, long bytes, bool overwrite) => $"""
+        INSERT INTO UserStorageQuotas (UserId, UsedBytes)
+        SELECT UserId, {bytes} FROM Users WHERE UserId = {userId}
+        ON CONFLICT(UserId) DO UPDATE SET UsedBytes = excluded.UsedBytes
+        WHERE {overwrite} OR UserStorageQuotas.UsedBytes IS NULL
+        """;
 
     public Task<long?> GetUserUsedBytesAsync(string userId, CancellationToken token) =>
         db.UserStorageQuotas.Where(q => q.UserId == userId).Select(q => q.UsedBytes).SingleOrDefaultAsync(token);

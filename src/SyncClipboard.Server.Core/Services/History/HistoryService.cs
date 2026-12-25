@@ -801,6 +801,14 @@ public class HistoryService(ServerDbContext dbContext,
 
     internal long? MeasureHistoryFileBytes(string userId, CancellationToken token) => _usage.MeasureUser(userId, token);
 
+    internal Task<long> CountActiveAsync(string? userId, CancellationToken token)
+    {
+        var records = userId is null
+            ? _dbContext.HistoryRecords.Where(r => _dbContext.Users.Any(u => u.UserId == r.UserId))
+            : RecordsFor(userId);
+        return records.LongCountAsync(r => !r.IsDeleted, token);
+    }
+
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
         // Display only. Concurrent changes may occur between the database query and the directory scan.
