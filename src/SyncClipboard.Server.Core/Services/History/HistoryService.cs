@@ -9,42 +9,27 @@ using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Exceptions;
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 
 namespace SyncClipboard.Server.Core.Services.History;
 
-public class HistoryService
+public class HistoryService(ServerDbContext dbContext,
+    IProfileEnv profileEnv,
+    IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
+    ILogger<HistoryService>? logger = null,
+    PendingUploadStore? uploads = null,
+    CurrentClipboardStore? clipboard = null)
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
-    private readonly ILogger<HistoryService>? _logger;
-    private readonly PendingUploadStore _uploads;
-    private readonly CurrentClipboardStore? _clipboard;
-    private readonly ServerDbContext _dbContext;
-    private readonly IProfileEnv _profileEnv;
-    private readonly HistoryStorageUsage _usage;
-    private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext;
+    private readonly ILogger<HistoryService>? _logger = logger;
+    private readonly PendingUploadStore _uploads = uploads ?? new PendingUploadStore(profileEnv);
+    private readonly CurrentClipboardStore? _clipboard = clipboard;
+    private readonly ServerDbContext _dbContext = dbContext;
+    private readonly IProfileEnv _profileEnv = profileEnv;
+    private readonly HistoryStorageUsage _usage = new(dbContext, profileEnv, logger);
+    private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext = hubContext;
 
-    // IProfileEnv is a singleton per host. Only requests for the same account share history files and versions.
-    private static readonly ConditionalWeakTable<IProfileEnv, ConcurrentDictionary<string, SemaphoreSlim>> _changeLocks = [];
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges;
-
-    public HistoryService(ServerDbContext dbContext,
-        IProfileEnv profileEnv,
-        IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
-        ILogger<HistoryService>? logger = null,
-        PendingUploadStore? uploads = null,
-        CurrentClipboardStore? clipboard = null)
-    {
-        _clipboard = clipboard;
-        _uploads = uploads ?? new PendingUploadStore(profileEnv);
-        _logger = logger;
-        _dbContext = dbContext;
-        _profileEnv = profileEnv;
-        _usage = new HistoryStorageUsage(dbContext, profileEnv, logger);
-        _userChanges = _changeLocks.GetValue(_profileEnv, static _ => new(StringComparer.Ordinal));
-        _hubContext = hubContext;
-    }
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
 
     // Match the lock order of PUT SyncClipboard.json so a concurrent upload cannot
     // republish a deleted attachment between the history write and the JSON replacement.

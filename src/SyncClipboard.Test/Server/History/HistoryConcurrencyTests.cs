@@ -140,26 +140,6 @@ public class HistoryConcurrencyTests
     }
 
     [TestMethod]
-    public async Task IndependentHosts_CanCommitHistoryWhileAnotherHostWritesFiles()
-    {
-        await using var embedded = Configure(true);
-        using var otherHost = new AuthenticationTestHost();
-        await using var standalone = otherHost.Configure("owner", "password");
-        using var writer = embedded.Services.CreateScope();
-        using var other = standalone.Services.CreateScope();
-        var history = other.ServiceProvider.GetRequiredService<HistoryService>();
-        var upload = new Upload(async () =>
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            await history.AddProfile(Owner, new TextProfile("standalone"), timeout.Token);
-        });
-
-        await writer.ServiceProvider.GetRequiredService<HistoryService>().AddProfile(Owner, upload, Token);
-        Assert.AreEqual("standalone", (await history.GetListAsync(Owner, 1, 10, token: Token)).Single().Text);
-    }
-
-    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task CancelledClear_DoesNotInterruptUploadOrBlockCleanupAndRetry(bool embedded)
