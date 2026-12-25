@@ -5,6 +5,7 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using System.Data.Common;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
@@ -83,21 +84,21 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             return await quotas.SaveOverridesAsync(userId, overrides, token) ? Ok(overrides) : NotFound();
         });
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record RecalculateRequest;
+
     [HttpPost(Account + "/recalculate")]
-    public Task<IActionResult> RecalculateAccount([FromBody] JsonElement body, CancellationToken token) =>
-        RecalculateAsync(User.GetUserId(), body, token);
+    public Task<IActionResult> RecalculateAccount([FromBody] RecalculateRequest _, CancellationToken token) =>
+        RecalculateAsync(User.GetUserId(), token);
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPost(Target + "/recalculate")]
-    public Task<IActionResult> RecalculateUser(string userId, [FromBody] JsonElement body, CancellationToken token) =>
-        RecalculateAsync(userId, body, token);
+    public Task<IActionResult> RecalculateUser([FromRoute] string userId, [FromBody] RecalculateRequest _,
+        CancellationToken token) => RecalculateAsync(userId, token);
 
-    private Task<IActionResult> RecalculateAsync(string userId, JsonElement body, CancellationToken token) =>
+    private Task<IActionResult> RecalculateAsync(string userId, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
-            if (body.ValueKind != JsonValueKind.Object || body.EnumerateObject().Any())
-                return BadRequest();
-
             var bytes = await history.RecalculateUsageAsync(userId, token);
             return bytes is null ? NotFound() : Ok(new { usage = await UsageAsync(userId, bytes.Value, token) });
         });
