@@ -159,7 +159,8 @@ public static class NetworkRuleMatcher
         }
 
         var parts = value.Split('/', 2, StringSplitOptions.TrimEntries);
-        if (!IPAddress.TryParse(parts[0], out var address))
+        if (!IPAddress.TryParse(parts[0], out var address)
+            || (address.AddressFamily == AddressFamily.InterNetwork && parts[0].Count(c => c == '.') != 3))
         {
             return false;
         }

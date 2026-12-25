@@ -57,6 +57,9 @@ public class NetworkRuleMatcherTests
     [DataRow("192.168.1.1/33")]
     [DataRow("2001:db8::1/129")]
     [DataRow("not-an-address")]
+    [DataRow("192.168.1/24")]
+    [DataRow("192.168.1")]
+    [DataRow("3232235777")]
     [DataRow("")]
     public void NormalizeRange_RejectsInvalidValues(string value)
     {
