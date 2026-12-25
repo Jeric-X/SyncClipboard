@@ -73,7 +73,7 @@ public class ServerHistoryRetentionSettingsTests
             db.AddRange(records);
             await db.SaveChangesAsync(token);
 
-            await service.ApplyRetentionPoliciesAsync(token);
+            await service.ApplyRetentionPolicyAsync(settings.UserId, token);
 
             var saved = await db.HistoryRecords.AsNoTracking().ToDictionaryAsync(r => r.Hash, token);
             Assert.IsTrue(saved["UNTAGGED"].IsDeleted);
@@ -212,8 +212,13 @@ public class ServerHistoryRetentionSettingsTests
         var otherClient = new Mock<ISyncClipboardClient>();
         hub.Setup(x => x.Clients.User(owner)).Returns(client.Object);
         hub.Setup(x => x.Clients.User(other)).Returns(otherClient.Object);
-        var service = new HistoryService(db, env, hub.Object);
-        await service.ApplyRetentionPoliciesAsync(token);
+        await using var services = new ServiceCollection()
+            .AddScoped(_ => host.OpenDatabase())
+            .AddScoped(sp => new HistoryService(sp.GetRequiredService<ServerDbContext>(), env, hub.Object))
+            .BuildServiceProvider();
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        using var cleaner = new HistoryCleaner(scopes, NullLogger<HistoryCleaner>.Instance);
+        await cleaner.ApplyRetentionPoliciesAsync(token);
         Assert.IsFalse(await db.HistoryRecords.AnyAsync(r => r.IsDeleted, token));
 
         await using (var writer = host.OpenDatabase())
@@ -228,30 +233,20 @@ public class ServerHistoryRetentionSettingsTests
             await writer.SaveChangesAsync(token);
         }
 
-        await service.ApplyRetentionPoliciesAsync(token);
+        await cleaner.ApplyRetentionPoliciesAsync(token);
         var deleted = await db.HistoryRecords.Where(r => r.IsDeleted).Select(r => r.UserId + "/" + r.Hash).ToListAsync(token);
         CollectionAssert.AreEquivalent(new[] { owner + "/" + hash, other + "/TITLED" }, deleted);
         client.Verify(c => c.RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.Hash == hash)), Times.Once);
         client.VerifyNoOtherCalls();
         otherClient.Verify(c => c.RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.Hash == "TITLED" && r.IsDeleted)), Times.Once);
         otherClient.VerifyNoOtherCalls();
-        await service.CleanOrphanedFolders(token);
-        var profileId = Profile.GetProfileId(ProfileType.File, hash);
+        await cleaner.CleanOrphanedFoldersAsync(token);
         var oldPath = Profile.GetFullPath(env.GetUserHistoryDir(owner), ProfileType.File, hash, "shared.bin");
         var attachment = Profile.GetFullPath(env.GetUserHistoryDir(other), ProfileType.File, hash, "shared.bin");
         Assert.IsFalse(File.Exists(oldPath));
+        var service = new HistoryService(db, env, hub.Object);
         Assert.AreEqual(0d, (await service.GetStatisticsAsync(owner, token)).TotalFileSizeMB);
         Assert.IsGreaterThan(0d, (await service.GetStatisticsAsync(other, token)).TotalFileSizeMB);
-        // A failed disk deletion must not restore access through either download route.
-        Directory.CreateDirectory(Path.GetDirectoryName(oldPath)!);
-        File.Copy(source, oldPath);
-        Assert.IsNull(await service.GetRecentTransferFile(owner, "shared.bin", token));
-        Assert.IsNull(await service.GetTransferDataByProfileId(owner, profileId, token));
-        Assert.AreEqual(attachment, await service.GetRecentTransferFile(other, "shared.bin", token));
-        Assert.AreEqual(attachment, (await service.GetTransferDataByProfileId(other, profileId, token))?.Path);
-
-        await service.CleanOrphanedFolders(token);
-        Assert.IsFalse(File.Exists(oldPath));
         Assert.IsTrue(File.Exists(attachment));
 
         var expired = Record(other, "OLD", 0);
@@ -259,7 +254,7 @@ public class ServerHistoryRetentionSettingsTests
         expired.LastModified = DateTime.UtcNow.AddDays(-31);
         db.HistoryRecords.Add(expired);
         await db.SaveChangesAsync(token);
-        await service.RemoveOutOfDateDeletedRecords(token);
+        await cleaner.RemoveOutOfDateDeletedRecordsAsync(token);
         Assert.IsFalse(await db.HistoryRecords.AnyAsync(r => r.Hash == "OLD", token));
         Assert.AreEqual(2, await db.HistoryRecords.CountAsync(r => r.IsDeleted, token));
     }

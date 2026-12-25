@@ -1,8 +1,11 @@
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Server.Core.CredentialChecker;
@@ -20,7 +23,7 @@ using System.Text.Json;
 namespace SyncClipboard.Test.Server.Authentication;
 
 [TestClass]
-public class UserDeletionTests
+public class UserStateTests
 {
     private const string Member = "member";
     private const string Owner = HistoryService.HARD_CODED_USER_ID;
@@ -72,6 +75,11 @@ public class UserDeletionTests
             AddMember(db, Member);
         }
 
+        return LoadAccounts(embedded);
+    }
+
+    private WebApplication LoadAccounts(bool embedded)
+    {
         var app = Configure(embedded);
         using var accounts = _host.OpenDatabase();
         AuthenticationTestHost.Credentials(app).AddAccount(accounts.Users.Single(u => u.UserId == Member));
@@ -79,19 +87,22 @@ public class UserDeletionTests
         return app;
     }
 
-    private async Task<HttpClient> Login(WebApplication app, string userName = "owner")
+    private async Task<HttpClient> Login(WebApplication app, string userName = "owner", string password = "secret")
     {
         var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
-        using var login = await client.PostAsJsonAsync("/api/session", new { userName, password = "secret" }, Token);
+        using var login = await client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
         login.EnsureSuccessStatusCode();
         if (userName == "owner")
             (await client.GetAsync("/actor", Token)).EnsureSuccessStatusCode();
         return client;
     }
 
-    private UserEntity Change(WebApplication app, UserEntity user, UserState state) =>
-        app.Services.GetRequiredService<UserDeletionService>().ChangeState(_actor, user.UserId, user.Revision, state, Token);
+    private static string Version(WebApplication app, string id = Member) =>
+        AuthenticationTestHost.Credentials(app).GetAccountVersion(id) ?? throw new AssertFailedException("Missing account");
+
+    private string Change(WebApplication app, string version, UserState state, string id = Member) =>
+        app.Services.GetRequiredService<UserStateService>().ChangeState(_actor, id, version, state, Token);
 
     private async Task Until(Func<bool> ready)
     {
@@ -110,10 +121,10 @@ public class UserDeletionTests
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var member = await Login(app, Member);
-        using var db = _host.OpenDatabase();
-        var original = db.Users.Single(u => u.UserId == Member);
-        Assert.AreEqual(403, Assert.Throws<UserManagementException>(() => Change(app, _host.Owner(), UserState.Disabled)).Status);
-        Assert.AreEqual(409, Assert.Throws<UserManagementException>(() => Change(app, original, UserState.Deleting)).Status);
+        var original = Version(app);
+        var ownerId = _host.Owner().UserId;
+        Assert.AreEqual(403, Assert.Throws<UserManagementException>(() =>
+            Change(app, Version(app, ownerId), UserState.Disabled, ownerId)).Status);
 
         await using var hub = new HubConnectionBuilder().WithUrl(new Uri(member.BaseAddress!, SignalRConstants.HubPath),
             options => options.Headers["Authorization"] = "Basic " + Convert.ToBase64String("member:secret"u8)).Build();
@@ -134,36 +145,142 @@ public class UserDeletionTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task QuotaWrites_StayClosedAfterDrainUntilCleanupReleasesId(bool embedded)
+    public async Task Disable_AbortsPendingPasswordChangeAndSurvivesRestart(bool embedded)
+    {
+        string beforeRestart;
+        await using (var app = Prepare(embedded))
+        {
+            var editing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            app.Use(async (http, next) =>
+            {
+                if (http.Request.Path == "/api/account/password")
+                {
+                    editing.TrySetResult();
+                    await Task.Delay(Timeout, http.RequestAborted).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    if (http.RequestAborted.IsCancellationRequested)
+                        aborted.TrySetResult();
+                    return;
+                }
+                await next(http);
+            });
+            await app.StartAsync(Token);
+            using var owner = await Login(app);
+            using var member = await Login(app, Member);
+            var original = Version(app);
+            var request = member.PutAsJsonAsync("/api/account/password",
+                new { currentPassword = "secret", newPassword = "new" }, Token);
+            await editing.Task.WaitAsync(Timeout, Token);
+            beforeRestart = Change(app, original, UserState.Disabled);
+            await aborted.Task.WaitAsync(Timeout, Token);
+            await ((Task)request).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        await using var restarted = LoadAccounts(embedded);
+        await restarted.StartAsync(Token);
+        using var admin = await Login(restarted);
+        using var accounts = _host.OpenDatabase();
+        var disabled = accounts.Users.Single(u => u.UserId == Member);
+        Assert.AreEqual(UserState.Disabled, disabled.State);
+        Assert.IsNull(AuthenticationTestHost.Credentials(restarted).Authenticate(null, Member, "secret").Account);
+        Assert.AreEqual(412, Assert.Throws<UserManagementException>(() =>
+            Change(restarted, beforeRestart, UserState.Enabled)).Status);
+        Change(restarted, Version(restarted), UserState.Enabled);
+        using var fresh = await Login(restarted, Member);
+        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RenameAfterPasswordRequestAuthenticated_ReturnsUnauthorizedWithoutDisconnecting(bool embedded)
+    {
+        await using var app = Prepare(embedded);
+        var authenticated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
+        var events = options.Get(WebAuthentication.Cookie).Events;
+        var validate = events.OnValidatePrincipal;
+        events.OnValidatePrincipal = async context =>
+        {
+            await validate(context);
+            if (context.Request.Path == "/api/account/password")
+            {
+                authenticated.TrySetResult();
+                await resume.Task.WaitAsync(Timeout, Token);
+            }
+        };
+
+        await app.StartAsync(Token);
+        using var member = await Login(app, Member);
+        using var other = await Login(app, Member);
+        var password = member.PutAsJsonAsync("/api/account/password",
+            new { currentPassword = "secret", newPassword = "changed" }, Token);
+        await authenticated.Task.WaitAsync(Timeout, Token);
+        using var rename = await other.PutAsJsonAsync("/api/account/username", new { userName = "renamed" }, Token);
+        resume.TrySetResult();
+        rename.EnsureSuccessStatusCode();
+        using var response = await password.WaitAsync(Timeout, Token);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PasswordChange_RejectsStaleDisableAndLogoutRevokesManagementAccess(bool embedded)
+    {
+        await using var app = Prepare(embedded);
+        await app.StartAsync(Token);
+        using var owner = await Login(app);
+        using var member = await Login(app, Member);
+        var original = Version(app);
+        using var changed = await member.PutAsJsonAsync("/api/account/password",
+            new { currentPassword = "secret", newPassword = "changed" }, Token);
+        changed.EnsureSuccessStatusCode();
+        Assert.AreEqual(412, Assert.Throws<UserManagementException>(() => Change(app, original, UserState.Disabled)).Status);
+
+        using var fresh = await Login(app, Member, "changed");
+        using var logout = await owner.DeleteAsync("/api/session", Token);
+        logout.EnsureSuccessStatusCode();
+        var latest = Version(app);
+        Assert.AreEqual(401, Assert.Throws<UserManagementException>(() => Change(app, latest, UserState.Disabled)).Status);
+        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FailedDeletion_BlocksQuotaAndRestoreUntilRetryReleasesId(bool embedded)
     {
         await using var app = Prepare(embedded);
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var db = _host.OpenDatabase();
-        Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
-        var lifetimes = app.Services.GetRequiredService<UserLifetimeRegistry>();
+        Assert.AreEqual(409, Assert.Throws<UserManagementException>(() =>
+            Change(app, Version(app), UserState.Deleting)).Status);
+        db.Database.ExecuteSqlRaw("""
+            CREATE TRIGGER fail_delete BEFORE DELETE ON Users WHEN OLD.UserId = 'member'
+            BEGIN SELECT RAISE(ABORT, 'blocked'); END;
+            """);
+        var disabled = Change(app, Version(app), UserState.Disabled);
+        var pending = Change(app, disabled, UserState.Deleting);
+        await Until(() => Version(app) != pending);
+        Assert.AreEqual(UserState.DeletionFailed, db.Users.Single(u => u.UserId == Member).State);
+        Assert.AreEqual(409, Assert.Throws<UserManagementException>(() =>
+            Change(app, Version(app), UserState.Enabled)).Status);
+
         var limits = new UserQuotaOverrides(2048, 10);
+        using var update = await owner.PutAsJsonAsync(Target, limits, Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, update.StatusCode);
+        using var scan = await owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, scan.StatusCode);
+        Assert.IsNull(db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
+        using var other = await owner.PutAsJsonAsync("/api/admin/storage/users/" + Owner, limits, Token);
+        Assert.AreEqual(HttpStatusCode.OK, other.StatusCode);
 
-        // Hold the exact interval between the last operation exiting and cleanup returning.
-        // Use a writable row so a late database state check alone cannot mask admission.
-        var previous = lifetimes.TryTrack(Member, out _);
-        Assert.IsNotNull(previous);
-        using (lifetimes.Close(Member, out var drained))
-        {
-            previous.Dispose();
-            await drained.WaitAsync(Timeout, Token);
-            using var update = await owner.PutAsJsonAsync(Target, limits, Token);
-            Assert.AreEqual(HttpStatusCode.Conflict, update.StatusCode);
-            using var scan = await owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
-            Assert.AreEqual(HttpStatusCode.Conflict, scan.StatusCode);
-            Assert.IsNull(db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
-            using var other = await owner.PutAsJsonAsync("/api/admin/storage/users/" + Owner, limits, Token);
-            Assert.AreEqual(HttpStatusCode.OK, other.StatusCode);
-        }
-
-        using var accepted = await owner.PutAsJsonAsync(Target, limits, Token);
-        Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode);
-        Assert.AreEqual(2048L, db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
+        db.Database.ExecuteSqlRaw("DROP TRIGGER fail_delete");
+        Change(app, Version(app), UserState.Deleting);
+        await Until(() => !db.Users.Any(u => u.UserId == Member));
     }
 
     [TestMethod]
@@ -221,7 +338,7 @@ public class UserDeletionTests
             await revoked.Task.WaitAsync(Timeout, Token);
 
             // Owner operations follow the target across credential changes and disable.
-            var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+            var disabled = Change(app, Version(app), UserState.Disabled);
             Assert.AreEqual(0, Volatile.Read(ref aborted));
             Change(app, disabled, UserState.Deleting);
             await cancelled.Task.WaitAsync(Timeout, Token);
@@ -255,9 +372,9 @@ public class UserDeletionTests
         using var owner = await Login(app);
         using var db = _host.OpenDatabase();
         var service = app.Services.GetRequiredService<UserDeletionService>();
-        var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+        var disabled = Change(app, Version(app), UserState.Disabled);
         var pending = Change(app, disabled, UserState.Deleting);
-        await service.ScheduleAsync(Member, pending.Revision).WaitAsync(Timeout, Token);
+        await service.ScheduleAsync(Member, pending).WaitAsync(Timeout, Token);
 
         db.ChangeTracker.Clear();
         AuthenticationTestHost.Credentials(app).AddAccount(AddMember(db, Member));
@@ -267,7 +384,7 @@ public class UserDeletionTests
         await hub.StartAsync(Token);
 
         // Resume an old request that had already committed but had not yet scheduled cleanup.
-        await service.ScheduleAsync(Member, pending.Revision).WaitAsync(Timeout, Token);
+        await service.ScheduleAsync(Member, pending).WaitAsync(Timeout, Token);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
         Assert.AreEqual(HttpStatusCode.OK, (await member.GetAsync("/api/account", Token)).StatusCode);
     }
@@ -353,7 +470,7 @@ public class UserDeletionTests
         var env = app.Services.GetRequiredService<ServerEnvProvider>();
         var directory = env.GetUserDir(Member);
         using var db = _host.OpenDatabase();
-        var original = db.Users.Single(u => u.UserId == Member);
+        var original = Version(app);
         var limiter = app.Services.GetRequiredService<AuthenticationFailureLimiter>();
         var text = new string('x', 12000);
         foreach (var id in new[] { Owner, Member })
@@ -381,7 +498,7 @@ public class UserDeletionTests
                 limiter.Verify(null, Member, () => false);
             Assert.IsGreaterThan(TimeSpan.Zero, limiter.GetRetryAfter(null, Member));
             var pending = Change(app, disabled, UserState.Deleting);
-            Assert.AreEqual(pending.Revision, Change(app, pending, UserState.Deleting).Revision);
+            Assert.AreEqual(pending, Change(app, pending, UserState.Deleting));
             Assert.AreEqual(409, Assert.Throws<UserManagementException>(() => Change(app, pending, UserState.Enabled)).Status);
             using var save = await owner.PutAsJsonAsync(Target, new UserQuotaOverrides(0, 0), Token);
             Assert.AreEqual(HttpStatusCode.Conflict, save.StatusCode);
@@ -428,15 +545,14 @@ public class UserDeletionTests
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var db = _host.OpenDatabase();
-        var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+        var disabled = Change(app, Version(app), UserState.Disabled);
         db.UserHistorySettings.Single(s => s.UserId == Member).HistoryRetentionMinutes = 1;
         var old = DateTime.UtcNow.AddDays(-1);
         db.HistoryRecords.AddRange(new() { UserId = Member, LastModified = old, LastAccessed = old },
             new() { UserId = Member, LastModified = old, LastAccessed = old, Stared = true });
         await db.SaveChangesAsync(Token);
 
-        using var scope = app.Services.CreateScope();
-        var cleaner = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var cleaner = app.Services.GetServices<IHostedService>().OfType<HistoryCleaner>().Single();
         var cleanup = cleaner.ApplyRetentionPoliciesAsync(Token);
         await Until(() => db.HistoryRecords.Any(r => r.UserId == Member && r.IsDeleted && !r.Stared));
         Assert.IsFalse(db.HistoryRecords.AsNoTracking().Single(r => r.Stared).IsDeleted);
@@ -467,7 +583,7 @@ public class UserDeletionTests
                 BEGIN SELECT RAISE(ABORT, 'blocked'); END;
                 CREATE TRIGGER fail_delete BEFORE DELETE ON Users WHEN OLD.UserId IN ('member', 'blocked')
                 BEGIN SELECT RAISE(ABORT, 'blocked'); END;
-                CREATE TRIGGER fail_mark BEFORE UPDATE OF DeletionFailed ON Users WHEN OLD.UserId = 'blocked'
+                CREATE TRIGGER fail_mark BEFORE UPDATE OF State ON Users WHEN OLD.UserId = 'blocked'
                 BEGIN SELECT RAISE(ABORT, 'blocked'); END;
                 """);
             var clipboard = app.Services.GetRequiredService<CurrentClipboardStore>();
@@ -480,7 +596,7 @@ public class UserDeletionTests
         {
             await app.StartAsync(Token);
             var env = app.Services.GetRequiredService<ServerEnvProvider>();
-            await Until(() => db.Users.Any(u => u.UserId == Member && u.DeletionFailed)
+            await Until(() => db.Users.Any(u => u.UserId == Member && u.State == UserState.DeletionFailed)
                 && !db.Users.Any(u => u.UserId == "healthy") && !Directory.Exists(env.GetUserDir("blocked")));
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
             client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
@@ -489,7 +605,6 @@ public class UserDeletionTests
             await app.StopAsync(Token);
             var failed = db.Users.AsNoTracking().Single(u => u.UserId == "blocked");
             Assert.AreEqual(UserState.Deleting, failed.State);
-            Assert.IsFalse(failed.DeletionFailed);
             Assert.AreEqual(2, db.HistoryRecords.Count());
             Assert.AreEqual(3, db.UserHistorySettings.Count());
             Assert.AreEqual(2, db.UserStorageQuotas.Count());

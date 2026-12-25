@@ -10,7 +10,8 @@ public enum UserState
 {
     Enabled,
     Disabled,
-    Deleting
+    Deleting,
+    DeletionFailed
 }
 
 public sealed class UserEntity
@@ -20,8 +21,6 @@ public sealed class UserEntity
     public required string PasswordHash { get; set; }
     public UserRole Role { get; init; } = UserRole.User;
     public UserState State { get; set; }
-    public bool DeletionFailed { get; set; }
-    public string Revision { get; set; } = Guid.NewGuid().ToString("N");
     public string? Group { get; init; }
     public bool AllowSyncBeforePasswordChange { get; set; }
     public required bool PasswordChangeRequired { get; set; }

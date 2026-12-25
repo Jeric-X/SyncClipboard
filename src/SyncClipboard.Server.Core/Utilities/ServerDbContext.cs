@@ -27,9 +27,6 @@ public class ServerDbContext : DbContext
     internal DbSet<UserStorageQuotaEntity> UserStorageQuotas => Set<UserStorageQuotaEntity>();
     public DbSet<HistoryRecordEntity> HistoryRecords { get; set; } = null!;
 
-    internal Task<UserState?> GetUserStateAsync(string userId, CancellationToken token) =>
-        Users.Where(u => u.UserId == userId).Select(u => (UserState?)u.State).SingleOrDefaultAsync(token);
-
     protected override void OnConfiguring(DbContextOptionsBuilder options)
     {
         if (!options.IsConfigured)
@@ -43,8 +40,6 @@ public class ServerDbContext : DbContext
         var users = modelBuilder.Entity<UserEntity>();
         users.HasKey(user => user.UserId);
         users.Property(user => user.State).HasConversion<string>().HasDefaultValue(UserState.Enabled);
-        users.Property(user => user.DeletionFailed).HasDefaultValue(false);
-        users.Property(user => user.Revision).HasDefaultValueSql("lower(hex(randomblob(16)))").IsConcurrencyToken();
         users.HasIndex(user => user.UserName).IsUnique();
         users.Property(user => user.Role).HasConversion<string>().HasDefaultValue(UserRole.User);
         users.ToTable(table => table.HasCheckConstraint("CK_Users_Role", "Role IN ('User', 'Owner')"));

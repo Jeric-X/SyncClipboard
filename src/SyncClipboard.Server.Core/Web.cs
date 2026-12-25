@@ -73,10 +73,7 @@ public class Web
         services.AddSingleton(provider =>
             new AuthenticationFailureLimiter(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton<ServerSettingsStore>();
-        services.AddSingleton(sp => sp.GetRequiredService<DatabaseCredentialChecker>().Lifetimes);
-        services.AddSingleton<UserRequestTracker>();
-        services.AddSingleton<UserDeletionService>();
-        services.AddHostedService(sp => sp.GetRequiredService<UserDeletionService>());
+        services.AddSingleton<UserStateService>();
         services.AddScoped<StorageQuotaService>();
         services.AddScoped<UserHistorySettingsService>();
     }
@@ -118,6 +115,8 @@ public class Web
         services.AddServerProfileEnvProvider();
         services.AddSingleton<CurrentClipboardStore>();
         services.AddSingleton<PendingUploadStore>();
+        services.AddSingleton<UserDeletionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<UserDeletionService>());
         services.AddHostedService<PendingUploadCleaner>();
         services.AddHostedService<HistoryCleaner>();
 
@@ -163,7 +162,7 @@ public class Web
 
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseMiddleware<UserRequestTracker>();
+        app.Use(UserOperations.TrackRequestAsync);
         app.MapControllers();
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 

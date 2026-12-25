@@ -119,11 +119,6 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.Property<bool>("AllowSyncBeforePasswordChange")
                         .HasColumnType("INTEGER");
 
-                    b.Property<bool>("DeletionFailed")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER")
-                        .HasDefaultValue(false);
-
                     b.Property<string>("Group")
                         .HasColumnType("TEXT");
 
@@ -133,13 +128,6 @@ namespace SyncClipboard.Server.Core.Migrations
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("TEXT");
-
-                    b.Property<string>("Revision")
-                        .IsRequired()
-                        .IsConcurrencyToken()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("TEXT")
-                        .HasDefaultValueSql("lower(hex(randomblob(16)))");
 
                     b.Property<string>("Role")
                         .IsRequired()

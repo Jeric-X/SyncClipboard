@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Utilities;
@@ -228,7 +227,7 @@ public sealed class PendingUploadStore(
 }
 
 internal sealed class PendingUploadCleaner(
-    IServiceScopeFactory scopes, PendingUploadStore uploads, UserLifetimeRegistry lifetimes,
+    IServiceScopeFactory scopes, PendingUploadStore uploads,
     ILogger<PendingUploadCleaner> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -245,10 +244,10 @@ internal sealed class PendingUploadCleaner(
                 {
                     try
                     {
-                        await lifetimes.RunBackgroundAsync(userId, async token =>
+                        await UserOperations.RunBackgroundAsync(scope.ServiceProvider, userId, token =>
                         {
-                            if (await db.Users.AnyAsync(u => u.UserId == userId && u.State != UserState.Deleting, token))
-                                uploads.CleanExpired(userId, token);
+                            uploads.CleanExpired(userId, token);
+                            return Task.CompletedTask;
                         }, stoppingToken);
                     }
                     catch (InvalidDataException ex)

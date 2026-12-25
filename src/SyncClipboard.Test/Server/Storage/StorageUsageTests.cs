@@ -81,7 +81,7 @@ public class StorageUsageTests
             Assert.AreEqual(4L, await quotas.GetUserUsedBytesAsync(Member, Token));
             Assert.AreEqual(new UserQuotaOverrides(1234, 12), (await quotas.GetUserAsync(Member, Token))?.Overrides);
             Assert.AreEqual(7L, await quotas.GetInstanceUsedBytesAsync(Token));
-            await history.CleanOrphanedFolders(Token);
+            await history.CleanOrphanedFolders(Owner, Token);
             Assert.AreEqual(4L, await quotas.GetInstanceUsedBytesAsync(Token));
         }
 
@@ -173,7 +173,7 @@ public class StorageUsageTests
         Assert.AreEqual(12000L, history.GetHistoryFileBytes(Owner, Token));
         Assert.AreEqual(12000L, await quotas.GetInstanceUsedBytesAsync(Token));
 
-        await history.CleanOrphanedFolders(Token);
+        await history.CleanOrphanedFolders(Owner, Token);
         Assert.AreEqual(0L, await quotas.GetInstanceUsedBytesAsync(Token));
     }
 

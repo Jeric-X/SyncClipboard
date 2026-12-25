@@ -27,6 +27,48 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     // Leave room for Base64 expansion and other headers in subsequent Basic requests.
     private const int MaxCredentialBytes = 16 * 1024;
 
+    private sealed record WebSession(string Id, DateTimeOffset ExpiresUtc);
+
+    // Retention or a quota request may be the first operation after startup,
+    // before login credentials for this account are loaded.
+    private sealed class Account
+    {
+        public CredentialVersion? Version { get; set; }
+        public UserOperations Operations { get; } = new();
+    }
+
+    private sealed class CredentialVersion(string userId, string userName, string passwordHash,
+        UserRole role, bool passwordChangeRequired, bool allowSyncBeforePasswordChange = false,
+        UserState state = UserState.Enabled, CancellationTokenSource? disabled = null)
+    {
+        public Lock Gate { get; } = new();
+        public string UserId { get; } = userId;
+        public UserRole Role { get; } = role;
+        public UserState State { get; } = state;
+        public bool IsOwner => Role == UserRole.Owner;
+        public string UserName { get; } = userName;
+        public string PasswordHash { get; } = passwordHash;
+        public bool PasswordChangeRequired { get; } = passwordChangeRequired;
+        public bool AllowSyncBeforePasswordChange { get; } = allowSyncBeforePasswordChange;
+
+        public CredentialVersion WithCredentials(string name, string hash, bool requiresChange = false) =>
+            new(UserId, name, hash, Role, requiresChange, disabled: Disabled);
+
+        public CredentialVersion WithState(UserState next) =>
+            new(UserId, UserName, PasswordHash, Role, PasswordChangeRequired, AllowSyncBeforePasswordChange, next);
+
+        public int MaxUserNameBytes { get; set; }
+        public List<WebSession> WebSessions { get; } = [];
+        public bool HasSession(string? sessionId, DateTimeOffset now) =>
+            WebSessions.Exists(s => s.Id == sessionId && s.ExpiresUtc > now);
+
+        public volatile BasicPasswordCache? BasicCache;
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public CancellationTokenSource Revoked { get; } = new();
+        // A credential edit must survive its own commit, but never an account disable.
+        public CancellationTokenSource Disabled { get; } = disabled ?? new();
+    }
+
     private static readonly PasswordHasher<string> Hasher = new(Options.Create(new PasswordHasherOptions
     {
         IterationCount = 100_000
@@ -34,7 +76,10 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private readonly AuthenticationFailureLimiter _limiter;
     private readonly IPasswordHasher<string> _passwordHasher;
     private readonly TimeProvider _clock;
-    internal UserLifetimeRegistry Lifetimes { get; } = new();
+    // Never wait for an account or perform database work while holding the index lock.
+    private readonly Lock _indexGate = new();
+    private readonly Dictionary<string, Account> _byId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CredentialVersion> _byName = new(StringComparer.Ordinal);
 
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
         IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null)
@@ -47,27 +92,53 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
     internal void AddAccount(UserEntity user)
     {
-        if (user.State != UserState.Enabled)
-            return;
+        var version = new CredentialVersion(user.UserId, user.UserName, user.PasswordHash,
+            user.Role, user.PasswordChangeRequired, user.AllowSyncBeforePasswordChange, user.State);
+        lock (_indexGate)
+        {
+            var account = _byId.GetValueOrDefault(user.UserId);
+            if (!ValidName(user.UserName) || _byName.ContainsKey(user.UserName)
+                || account?.Version is { State: not UserState.Deleting })
+                throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
-        if (!ValidName(user.UserName))
-            throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
-
-        Lifetimes.Add(FromUser(user));
+            // A new row may reuse the ID before the old deletion worker returns.
+            if (account is null || account.Version is not null)
+                _byId[user.UserId] = account = new Account();
+            account.Version = version;
+            if (version.State == UserState.Enabled)
+                _byName.Add(version.UserName, version);
+        }
     }
 
-    private UserCredentials? GetVersion(string? userId, string? versionId)
+    private CredentialVersion? FindAccount(string userId)
     {
-        var version = userId is null ? null : Lifetimes.FindById(userId);
-        return version?.Id == versionId ? version : null;
+        lock (_indexGate)
+            return _byId.GetValueOrDefault(userId)?.Version;
+    }
+
+    // Disabled accounts still have a management version, but cannot authenticate.
+    internal string? GetAccountVersion(string userId) => FindAccount(userId)?.Id;
+
+    private CredentialVersion? GetVersion(string? userId, string? versionId)
+    {
+        var version = userId is null ? null : FindAccount(userId);
+        return version?.State == UserState.Enabled && version.Id == versionId ? version : null;
     }
 
     // The account may have changed while we were verifying a password or waiting for its lock.
-    private bool IsCurrent(UserCredentials version) => Lifetimes.FindById(version.UserId) == version;
+    private bool IsCurrent(CredentialVersion version) => FindAccount(version.UserId) == version;
 
     // The desktop host watches only its local owner's credentials.
-    private UserCredentials Owner => Lifetimes.Owner.Credentials;
-    public CancellationToken CredentialsChanged => Lifetimes.Owner.Changed;
+    private CredentialVersion Owner
+    {
+        get
+        {
+            lock (_indexGate)
+                return _byId.Values.Single(account => account.Version?.IsOwner == true).Version!;
+        }
+    }
+
+    public CancellationToken CredentialsChanged => Owner.Revoked.Token;
     public bool PasswordChangeRequired => Owner.PasswordChangeRequired;
 
     // Local checks (including password generation during a reset) are independent of network attempts.
@@ -77,7 +148,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return name == version.UserName && VerifyPassword(version, password) && version == Owner;
     }
 
-    private bool VerifyPassword(UserCredentials version, string password)
+    private bool VerifyPassword(CredentialVersion version, string password)
     {
         if (string.IsNullOrEmpty(version.PasswordHash))
             return false;
@@ -107,7 +178,9 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (retryAfter > TimeSpan.Zero)
             return (null, retryAfter);
 
-        var version = Lifetimes.FindByName(name);
+        CredentialVersion? version;
+        lock (_indexGate)
+            version = _byName.GetValueOrDefault(name);
 
         var (verified, delay) = _limiter.Verify(source, version?.UserId,
             () => version is null ? null : VerifyCurrent(version, password, useBasicCache: useBasicCache));
@@ -117,7 +190,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return (new(version.UserId, version.UserName, version.Id, version.PasswordChangeRequired, version.IsOwner), delay);
     }
 
-    private bool? VerifyCurrent(UserCredentials version, string password, string? sessionId = null,
+    private bool? VerifyCurrent(CredentialVersion version, string password, string? sessionId = null,
         bool useBasicCache = false)
     {
         var cached = useBasicCache && version.BasicCache?.Matches(password) == true;
@@ -145,7 +218,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     }
 
     internal CancellationToken GetCredentialRevocation(string? userId, string? versionId) =>
-        Lifetimes.CredentialsChanged(userId, versionId);
+        GetVersion(userId, versionId)?.Revoked.Token ?? new CancellationToken(canceled: true);
 
     internal string? StartWebSession(AuthenticatedAccount account, string? previousUserId, string? previousId,
         DateTimeOffset now, DateTimeOffset expiresUtc, int passwordBytes, CancellationToken token)
@@ -153,7 +226,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (GetVersion(account.UserId, account.VersionId) is not { } version)
             return null;
 
-        var previous = previousUserId is null ? null : Lifetimes.FindById(previousUserId);
+        var previous = previousUserId is null ? null : FindAccount(previousUserId);
         return WithAccountLocks(version, previous, StartSession, token);
 
         string? StartSession()
@@ -179,7 +252,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    private static T WithAccountLocks<T>(UserCredentials version, UserCredentials? previous,
+    private static T WithAccountLocks<T>(CredentialVersion version, CredentialVersion? previous,
         Func<T> action, CancellationToken token)
     {
         if (previous is null || previous == version)
@@ -214,19 +287,24 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal CancellationToken GetWebSessionRevocation(string? userId, string? versionId, string? sessionId, DateTimeOffset now)
+    internal CancellationToken GetWebSessionRevocation(string? userId, string? versionId, string? sessionId,
+        DateTimeOffset now, bool changesCredentials = false)
     {
         if (GetVersion(userId, versionId) is not { } version)
             return new CancellationToken(canceled: true);
 
         lock (version.Gate)
-            return IsCurrent(version) && version.HasSession(sessionId, now)
-                ? GetCredentialRevocation(userId, versionId) : new CancellationToken(canceled: true);
+        {
+            if (!IsCurrent(version) || !version.HasSession(sessionId, now))
+                return new CancellationToken(canceled: true);
+
+            return changesCredentials ? version.Disabled.Token : version.Revoked.Token;
+        }
     }
 
     internal void EndWebSession(string userId, string sessionId)
     {
-        if (Lifetimes.FindById(userId) is { } version)
+        if (FindAccount(userId) is { } version)
         {
             lock (version.Gate)
                 version.WebSessions.RemoveAll(s => s.Id == sessionId);
@@ -257,9 +335,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
         token.ThrowIfCancellationRequested();
         var updated = version.WithCredentials(userName, Hasher.HashPassword(userName, newPassword));
-        var revision = Guid.NewGuid().ToString("N");
         var result = CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
-            .SetProperty(user => user.Revision, revision)
             .SetProperty(user => user.UserName, userName)
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
             .SetProperty(user => user.PasswordChangeRequired, false)
@@ -293,9 +369,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
         token.ThrowIfCancellationRequested();
         var updated = version.WithCredentials(name, Hasher.HashPassword(name, newPassword));
-        var revision = Guid.NewGuid().ToString("N");
         var result = CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
-            .SetProperty(user => user.Revision, revision)
             .SetProperty(user => user.PasswordHash, updated.PasswordHash)
             .SetProperty(user => user.PasswordChangeRequired, false)
             .SetProperty(user => user.AllowSyncBeforePasswordChange, false)), token);
@@ -311,13 +385,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
         ValidateNewName(version, userName, version.MaxUserNameBytes);
         var updated = version.WithCredentials(userName, version.PasswordHash);
-        var revision = Guid.NewGuid().ToString("N");
         return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
-            .SetProperty(user => user.Revision, revision)
             .SetProperty(user => user.UserName, userName)), token);
     }
 
-    private static void ValidateNewName(UserCredentials version, string userName, int maxBytes)
+    private static void ValidateNewName(CredentialVersion version, string userName, int maxBytes)
     {
         if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
             IsUserNameTooLong(userName) || Encoding.UTF8.GetByteCount(userName) > maxBytes)
@@ -328,23 +400,21 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     {
         var version = Owner;
         (string UserName, string Password, string Hash) reset;
-        Action? revoke;
         lock (version.Gate)
         {
-            if (!IsCurrent(version) || CredentialsChanged != expectedVersion)
+            if (!IsCurrent(version) || version.Revoked.Token != expectedVersion)
                 throw new InvalidOperationException("The server owner credentials have changed.");
 
             reset = ServerAccountInitializer.ResetOwner(db, (version.UserId, version.UserName, version.PasswordHash));
-            revoke = ReplaceVersion(version, version.WithCredentials(reset.UserName, reset.Hash, requiresChange: true));
+            ReplaceVersion(version, version.WithCredentials(reset.UserName, reset.Hash, requiresChange: true));
         }
-        revoke?.Invoke();
+        Revoke(version);
         return (reset.UserName, reset.Password);
     }
 
-    private CredentialChangeResult CommitChange(ServerDbContext db, UserCredentials version, string? webSessionId,
-        UserCredentials updated, Func<IQueryable<UserEntity>, int> save, CancellationToken token)
+    private CredentialChangeResult CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,
+        CredentialVersion updated, Func<IQueryable<UserEntity>, int> save, CancellationToken token)
     {
-        Action? revoke;
         lock (version.Gate)
         {
             if (!IsCurrent(version) || !version.HasSession(webSessionId, _clock.GetUtcNow()))
@@ -365,58 +435,140 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
                 throw new ArgumentException("The username is already in use.", nameof(updated), ex);
             }
 
-            revoke = ReplaceVersion(version, updated);
+            ReplaceVersion(version, updated);
         }
-        revoke?.Invoke();
+        Revoke(version);
         return CredentialChangeResult.Success;
     }
 
-    private static UserCredentials FromUser(UserEntity user) =>
-        new(user.UserId, user.UserName, user.PasswordHash, user.Role, user.PasswordChangeRequired,
-            user.AllowSyncBeforePasswordChange);
-
-    // Keep both the authorizing session and the target stable through commit and publication.
-    internal UserEntity? CommitManagementChange(string ownerId, string? versionId, string? sessionId, string targetId,
-        Func<Func<bool>, UserEntity> save, CancellationToken token)
+    // Keep the authorizing session and the target stable through commit and publication.
+    internal string ChangeAccountState(string ownerId, string? versionId, string? sessionId, string targetId,
+        string expectedVersion, UserState state, Action<UserState, Func<bool>> save, CancellationToken token)
     {
         if (GetVersion(ownerId, versionId) is not { IsOwner: true, PasswordChangeRequired: false } owner)
-            return null;
+            throw new UserManagementException(401, "unauthorized");
 
         bool HasSession() => IsCurrent(owner) && owner.HasSession(sessionId, _clock.GetUtcNow());
 
-        while (true)
+        var target = FindAccount(targetId);
+        var updated = WithAccountLocks(owner, target, () =>
         {
             token.ThrowIfCancellationRequested();
-            var target = Lifetimes.FindById(targetId);
-            UserEntity? updated = null;
-            Action? revoke = null;
-            var retry = WithAccountLocks(owner, target, () =>
-            {
-                if (!HasSession())
-                    return false;
-                if (Lifetimes.FindById(targetId) != target)
-                    return true;
+            if (!HasSession())
+                throw new UserManagementException(401, "unauthorized");
+            if (target is null)
+                throw new UserManagementException(404, "user_not_found");
+            if (target.IsOwner)
+                throw new UserManagementException(403, "owner_protected");
+            if (!IsCurrent(target) || target.Id != expectedVersion)
+                throw new UserManagementException(412, "stale_revision");
+            if (target.State == UserState.Deleting && state == UserState.Deleting)
+                return target;
+            if ((target.State, state) is not ((UserState.Enabled, UserState.Disabled)
+                or (UserState.Disabled, UserState.Enabled or UserState.Deleting)
+                or (UserState.DeletionFailed, UserState.Deleting)))
+                throw new UserManagementException(409, "invalid_user_state");
 
-                updated = save(HasSession);
-                revoke = ReplaceVersion(target, updated.State == UserState.Enabled ? FromUser(updated) : null);
-                return false;
-            }, token);
+            var next = target.WithState(state);
+            save(target.State, HasSession);
+            ReplaceVersion(target, next);
+            return next;
+        }, token);
 
-            if (retry)
-                continue;
-            revoke?.Invoke();
-            return updated;
+        if (target?.State == UserState.Enabled)
+        {
+            Revoke(target);
+            Cancel(target.Disabled);
+        }
+        return updated.Id;
+    }
+
+    internal UserOperations? GetOperations(string userId, string versionId)
+    {
+        lock (_indexGate)
+        {
+            var account = _byId.GetValueOrDefault(userId);
+            return account?.Version?.Id == versionId ? account.Operations : null;
         }
     }
 
-    private Action? ReplaceVersion(UserCredentials? previous, UserCredentials? updated)
+    internal async Task<UserOperations?> GetTargetAsync(ServerDbContext db, string userId, CancellationToken token)
     {
-        if (previous is not null && updated is not null && updated.PasswordHash != previous.PasswordHash)
-            _limiter.ClearAfterPasswordChange(previous.UserId);
-        return Lifetimes.Replace(previous, updated);
+        lock (_indexGate)
+        {
+            if (_byId.TryGetValue(userId, out var account))
+                return account.Operations;
+        }
+
+        // Only a real account may occupy a slot. This does not enable login.
+        if (!await db.Users.AnyAsync(u => u.UserId == userId && (u.State == UserState.Enabled || u.State == UserState.Disabled), token))
+            return null;
+
+        lock (_indexGate)
+        {
+            if (!_byId.TryGetValue(userId, out var account))
+                _byId.Add(userId, account = new Account());
+            return account.Operations;
+        }
     }
 
-    internal void ForgetLoginFailures(string userId) => _limiter.ClearAfterPasswordChange(userId);
+    internal UserOperations? GetDeletion(string userId, string revision)
+    {
+        lock (_indexGate)
+        {
+            var account = _byId.GetValueOrDefault(userId);
+            return account?.Version is { State: UserState.Deleting } version && version.Id == revision
+                ? account.Operations : null;
+        }
+    }
+
+    internal void FinishDeletion(string userId, string revision, bool failed)
+    {
+        lock (_indexGate)
+        {
+            if (!_byId.TryGetValue(userId, out var account) || account.Version?.Id != revision)
+                return;
+
+            if (failed)
+                account.Version = account.Version.WithState(UserState.DeletionFailed);
+            else
+                _byId.Remove(userId);
+        }
+    }
+
+    // Called with the old version locked. Publish both indexes before releasing that version.
+    private void ReplaceVersion(CredentialVersion previous, CredentialVersion updated)
+    {
+        if (updated.PasswordHash != previous.PasswordHash)
+            _limiter.ClearAfterPasswordChange(previous.UserId);
+        lock (_indexGate)
+        {
+            // Another account may already have claimed the old name after this database write committed.
+            if (_byName.GetValueOrDefault(previous.UserName) == previous)
+                _byName.Remove(previous.UserName);
+            if (updated.State == UserState.Enabled)
+                _byName[updated.UserName] = updated;
+            _byId[updated.UserId].Version = updated;
+        }
+    }
+
+    private static void Revoke(CredentialVersion version)
+    {
+        version.BasicCache?.Dispose();
+        Cancel(version.Revoked);
+    }
+
+    private static void Cancel(CancellationTokenSource source)
+    {
+        try
+        {
+            source.Cancel();
+        }
+        catch (AggregateException)
+        {
+            // All callbacks ran. A failed disconnect cannot roll back the committed credentials.
+        }
+    }
 
     internal static bool IsUserNameTooLong(string name) => name.EnumerateRunes().Count() > MaxUserNameRunes;
 

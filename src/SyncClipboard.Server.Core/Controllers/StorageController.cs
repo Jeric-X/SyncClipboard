@@ -120,10 +120,6 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         {
             return await operation();
         }
-        catch (UserDeletingException)
-        {
-            return Conflict();
-        }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
             return BadRequest();

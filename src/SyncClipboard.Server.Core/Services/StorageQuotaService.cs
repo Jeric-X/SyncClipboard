@@ -5,8 +5,6 @@ using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services;
 
-internal sealed class UserDeletingException : Exception;
-
 public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore store)
 {
     private const string Section = "storageQuota";
@@ -37,21 +35,18 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
                 if (bytes.HasValue)
                     db.Database.ExecuteSql(UpsertUsage(userId, bytes.Value, overwrite: false));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException
-                && db.Users.Any(u => u.UserId == userId && u.State == UserState.Deleting))
+            catch (Exception ex) when (ex is not OperationCanceledException && db.Users.Any(u => u.UserId == userId
+                && (u.State == UserState.Deleting || u.State == UserState.DeletionFailed)))
             {
-                // Missing usage remains unavailable. Do not prevent the deletion worker from starting.
+                // A failed usage repair must not prevent the deletion worker from starting.
             }
         }
     }
 
     internal async Task<long?> RecalculateUsageAsync(HistoryService history, string userId, CancellationToken token)
     {
-        var state = await db.GetUserStateAsync(userId, token);
-        if (state is null)
+        if (!await db.Users.AnyAsync(user => user.UserId == userId, token))
             return null;
-        if (state == UserState.Deleting)
-            throw new UserDeletingException();
 
         // Manual scans may overlap file changes. A later scan can correct any concurrent deltas.
         var bytes = history.MeasureHistoryFileBytes(userId, token) ?? throw new IOException("History usage is unavailable.");
@@ -131,14 +126,11 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
         var updated = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO UserStorageQuotas (UserId, MaxStorageBytes, MaxHistoryCount)
             SELECT UserId, {overrides.StorageBytes}, {overrides.HistoryCount} FROM Users
-            WHERE UserId = {userId} AND State <> 'Deleting'
+            WHERE UserId = {userId} AND State NOT IN ('Deleting', 'DeletionFailed')
             ON CONFLICT(UserId) DO UPDATE SET
                 MaxStorageBytes = excluded.MaxStorageBytes,
                 MaxHistoryCount = excluded.MaxHistoryCount
             """, token);
-        if (updated == 0 && await db.Users.AnyAsync(u => u.UserId == userId && u.State == UserState.Deleting, token))
-            throw new UserDeletingException();
-
         return updated == 1;
     }
 }
