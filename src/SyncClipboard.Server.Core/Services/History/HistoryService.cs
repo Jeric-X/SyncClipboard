@@ -32,11 +32,13 @@ public class HistoryService(ServerDbContext dbContext,
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
 
+    internal static void ForgetDirectory(string directory) => _userChanges.TryRemove(directory, out _);
+
     // Match the lock order of PUT SyncClipboard.json so a concurrent upload cannot
     // republish a deleted attachment between the history write and the JSON replacement.
     private async Task<ScopeGuard> LockHistoryChangeAsync(string userId, bool mayDelete, CancellationToken token)
     {
-        var changes = _userChanges.GetOrAdd(userId, static _ => new SemaphoreSlim(1, 1));
+        var changes = _userChanges.GetOrAdd(_profileEnv.GetUserDir(userId), static _ => new SemaphoreSlim(1, 1));
         var update = mayDelete && _clipboard is not null ? await _clipboard.LockUpdateAsync(userId, token) : null;
         try
         {

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services.History;
@@ -26,10 +27,7 @@ internal sealed class HistoryCleaner(IServiceScopeFactory scopes, ILogger<Histor
         var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
         var users = await db.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
-        {
-            token.ThrowIfCancellationRequested();
-            await clean(service, userId, token);
-        }
+            await UserOperations.RunBackgroundAsync(scope.ServiceProvider, userId, ct => clean(service, userId, ct), token);
     }
 
     private async Task RunAsync(TimeSpan interval, string operation, Func<CancellationToken, Task> clean,

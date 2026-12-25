@@ -9,6 +9,7 @@ using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
 using System.Globalization;
@@ -115,6 +116,8 @@ public class Web
         services.AddServerProfileEnvProvider();
         services.AddSingleton<CurrentClipboardStore>();
         services.AddSingleton<PendingUploadStore>();
+        services.AddSingleton<UserDeletionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<UserDeletionService>());
         services.AddHostedService<PendingUploadCleaner>();
         services.AddHostedService<HistoryCleaner>();
 
@@ -143,6 +146,12 @@ public class Web
             throw;
         }
 
+        app.Use(async (http, next) =>
+        {
+            using var registration = app.Lifetime.ApplicationStopping.Register(http.Abort);
+            await next(http);
+        });
+
         if (app.Environment.IsDevelopment() || useSwagger)
         {
             app.UseSwagger();
@@ -154,6 +163,7 @@ public class Web
 
         app.UseAuthentication();
         app.UseAuthorization();
+        app.Use(UserOperations.TrackRequestAsync);
         app.MapControllers();
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 

@@ -29,9 +29,17 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
         foreach (var userId in missing)
         {
             token.ThrowIfCancellationRequested();
-            var bytes = history.MeasureHistoryFileBytes(userId, token);
-            if (bytes.HasValue)
-                db.Database.ExecuteSql(UpsertUsage(userId, bytes.Value, overwrite: false));
+            try
+            {
+                var bytes = history.MeasureHistoryFileBytes(userId, token);
+                if (bytes.HasValue)
+                    db.Database.ExecuteSql(UpsertUsage(userId, bytes.Value, overwrite: false));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && db.Users.Any(u => u.UserId == userId
+                && (u.State == UserState.Deleting || u.State == UserState.DeletionFailed)))
+            {
+                // A failed usage repair must not prevent the deletion worker from starting.
+            }
         }
     }
 
@@ -117,7 +125,8 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
         // Check the account and replace both fields in one statement, including the first override.
         var updated = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO UserStorageQuotas (UserId, MaxStorageBytes, MaxHistoryCount)
-            SELECT UserId, {overrides.StorageBytes}, {overrides.HistoryCount} FROM Users WHERE UserId = {userId}
+            SELECT UserId, {overrides.StorageBytes}, {overrides.HistoryCount} FROM Users
+            WHERE UserId = {userId} AND State NOT IN ('Deleting', 'DeletionFailed')
             ON CONFLICT(UserId) DO UPDATE SET
                 MaxStorageBytes = excluded.MaxStorageBytes,
                 MaxHistoryCount = excluded.MaxHistoryCount

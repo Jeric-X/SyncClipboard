@@ -4,7 +4,7 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using System.Security.Claims;
 
-namespace SyncClipboard.Server.Core.Services;
+namespace SyncClipboard.Server.Core.Services.User;
 
 internal sealed class UserManagementException(int status, string code) : Exception(code)
 {
@@ -12,13 +12,17 @@ internal sealed class UserManagementException(int status, string code) : Excepti
     public string Code { get; } = code;
 }
 
-internal sealed class UserStateService(IServiceScopeFactory scopes, DatabaseCredentialChecker credentials)
+internal sealed class UserStateService(
+    IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, UserDeletionService deletions)
 {
     public string ChangeState(ClaimsPrincipal actor, string id, string revision, UserState state, CancellationToken token)
     {
-        return credentials.ChangeAccountState(actor.GetUserId(),
+        var updated = credentials.ChangeAccountState(actor.GetUserId(),
             actor.FindFirstValue(WebAuthentication.CredentialVersionClaim), actor.FindFirstValue(ClaimTypes.Sid),
             id, revision, state, Save, token);
+        if (state == UserState.Deleting)
+            _ = deletions.ScheduleAsync(id, updated);
+        return updated;
 
         void Save(UserState previous, Func<bool> hasSession)
         {

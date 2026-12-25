@@ -9,7 +9,9 @@ public enum UserRole
 public enum UserState
 {
     Enabled,
-    Disabled
+    Disabled,
+    Deleting,
+    DeletionFailed
 }
 
 public sealed class UserEntity

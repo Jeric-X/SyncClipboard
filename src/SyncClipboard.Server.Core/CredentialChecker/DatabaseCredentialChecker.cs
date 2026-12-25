@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.Models;
-using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
@@ -28,6 +28,14 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private const int MaxCredentialBytes = 16 * 1024;
 
     private sealed record WebSession(string Id, DateTimeOffset ExpiresUtc);
+
+    // Retention or a quota request may be the first operation after startup,
+    // before login credentials for this account are loaded.
+    private sealed class Account
+    {
+        public CredentialVersion? Version { get; set; }
+        public UserOperations Operations { get; } = new();
+    }
 
     private sealed class CredentialVersion(string userId, string userName, string passwordHash,
         UserRole role, bool passwordChangeRequired, bool allowSyncBeforePasswordChange = false,
@@ -70,7 +78,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private readonly TimeProvider _clock;
     // Never wait for an account or perform database work while holding the index lock.
     private readonly Lock _indexGate = new();
-    private readonly Dictionary<string, CredentialVersion> _byId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Account> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CredentialVersion> _byName = new(StringComparer.Ordinal);
 
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
@@ -88,10 +96,15 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             user.Role, user.PasswordChangeRequired, user.AllowSyncBeforePasswordChange, user.State);
         lock (_indexGate)
         {
-            if (!ValidName(user.UserName) || _byName.ContainsKey(user.UserName) || _byId.ContainsKey(user.UserId))
+            var account = _byId.GetValueOrDefault(user.UserId);
+            if (!ValidName(user.UserName) || _byName.ContainsKey(user.UserName)
+                || account?.Version is { State: not UserState.Deleting })
                 throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
-            _byId.Add(version.UserId, version);
+            // A new row may reuse the ID before the old deletion worker returns.
+            if (account is null || account.Version is not null)
+                _byId[user.UserId] = account = new Account();
+            account.Version = version;
             if (version.State == UserState.Enabled)
                 _byName.Add(version.UserName, version);
         }
@@ -100,7 +113,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private CredentialVersion? FindAccount(string userId)
     {
         lock (_indexGate)
-            return _byId.GetValueOrDefault(userId);
+            return _byId.GetValueOrDefault(userId)?.Version;
     }
 
     // Disabled accounts still have a management version, but cannot authenticate.
@@ -121,7 +134,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         get
         {
             lock (_indexGate)
-                return _byId.Values.Single(version => version.IsOwner);
+                return _byId.Values.Single(account => account.Version?.IsOwner == true).Version!;
         }
     }
 
@@ -449,7 +462,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
                 throw new UserManagementException(403, "owner_protected");
             if (!IsCurrent(target) || target.Id != expectedVersion)
                 throw new UserManagementException(412, "stale_revision");
-            if ((target.State, state) is not ((UserState.Enabled, UserState.Disabled) or (UserState.Disabled, UserState.Enabled)))
+            if (target.State == UserState.Deleting && state == UserState.Deleting)
+                return target;
+            if ((target.State, state) is not ((UserState.Enabled, UserState.Disabled)
+                or (UserState.Disabled, UserState.Enabled or UserState.Deleting)
+                or (UserState.DeletionFailed, UserState.Deleting)))
                 throw new UserManagementException(409, "invalid_user_state");
 
             var next = target.WithState(state);
@@ -466,6 +483,59 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return updated.Id;
     }
 
+    internal UserOperations? GetOperations(string userId, string versionId)
+    {
+        lock (_indexGate)
+        {
+            var account = _byId.GetValueOrDefault(userId);
+            return account?.Version?.Id == versionId ? account.Operations : null;
+        }
+    }
+
+    internal async Task<UserOperations?> GetTargetAsync(ServerDbContext db, string userId, CancellationToken token)
+    {
+        lock (_indexGate)
+        {
+            if (_byId.TryGetValue(userId, out var account))
+                return account.Operations;
+        }
+
+        // Only a real account may occupy a slot. This does not enable login.
+        if (!await db.Users.AnyAsync(u => u.UserId == userId && (u.State == UserState.Enabled || u.State == UserState.Disabled), token))
+            return null;
+
+        lock (_indexGate)
+        {
+            if (!_byId.TryGetValue(userId, out var account))
+                _byId.Add(userId, account = new Account());
+            return account.Operations;
+        }
+    }
+
+    internal UserOperations? GetDeletion(string userId, string revision)
+    {
+        lock (_indexGate)
+        {
+            var account = _byId.GetValueOrDefault(userId);
+            return account?.Version is { State: UserState.Deleting } version && version.Id == revision
+                ? account.Operations : null;
+        }
+    }
+
+    internal void FinishDeletion(string userId, string revision, bool failed)
+    {
+        lock (_indexGate)
+        {
+            if (!_byId.TryGetValue(userId, out var account) || account.Version?.Id != revision)
+                return;
+
+            if (failed)
+                account.Version = account.Version.WithState(UserState.DeletionFailed);
+            else
+                _byId.Remove(userId);
+        }
+    }
+
     // Called with the old version locked. Publish both indexes before releasing that version.
     private void ReplaceVersion(CredentialVersion previous, CredentialVersion updated)
     {
@@ -478,7 +548,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
                 _byName.Remove(previous.UserName);
             if (updated.State == UserState.Enabled)
                 _byName[updated.UserName] = updated;
-            _byId[updated.UserId] = updated;
+            _byId[updated.UserId].Version = updated;
         }
     }
 
