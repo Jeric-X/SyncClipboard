@@ -89,8 +89,11 @@ public class UserStateTests
         return client;
     }
 
-    private UserEntity Change(WebApplication app, UserEntity user, UserState state) =>
-        app.Services.GetRequiredService<UserStateService>().ChangeState(_actor, user.UserId, user.Revision, state, Token);
+    private static string Version(WebApplication app, string id = Member) =>
+        AuthenticationTestHost.Credentials(app).GetAccountVersion(id) ?? throw new AssertFailedException("Missing account");
+
+    private string Change(WebApplication app, string version, UserState state, string id = Member) =>
+        app.Services.GetRequiredService<UserStateService>().ChangeState(_actor, id, version, state, Token);
 
     private async Task Until(Func<bool> ready)
     {
@@ -109,9 +112,10 @@ public class UserStateTests
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var member = await Login(app, Member);
-        using var db = _host.OpenDatabase();
-        var original = db.Users.Single(u => u.UserId == Member);
-        Assert.AreEqual(403, Assert.Throws<UserManagementException>(() => Change(app, _host.Owner(), UserState.Disabled)).Status);
+        var original = Version(app);
+        var ownerId = _host.Owner().UserId;
+        Assert.AreEqual(403, Assert.Throws<UserManagementException>(() =>
+            Change(app, Version(app, ownerId), UserState.Disabled, ownerId)).Status);
 
         await using var hub = new HubConnectionBuilder().WithUrl(new Uri(member.BaseAddress!, SignalRConstants.HubPath),
             options => options.Headers["Authorization"] = "Basic " + Convert.ToBase64String("member:secret"u8)).Build();
@@ -134,6 +138,7 @@ public class UserStateTests
     [DataRow(true)]
     public async Task Disable_AbortsPendingPasswordChangeAndSurvivesRestart(bool embedded)
     {
+        string beforeRestart;
         await using (var app = Prepare(embedded))
         {
             var editing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -153,12 +158,11 @@ public class UserStateTests
             await app.StartAsync(Token);
             using var owner = await Login(app);
             using var member = await Login(app, Member);
-            using var db = _host.OpenDatabase();
-            var user = db.Users.Single(u => u.UserId == Member);
+            var original = Version(app);
             var request = member.PutAsJsonAsync("/api/account/password",
                 new { currentPassword = "secret", newPassword = "new" }, Token);
             await editing.Task.WaitAsync(Timeout, Token);
-            Change(app, user, UserState.Disabled);
+            beforeRestart = Change(app, original, UserState.Disabled);
             await aborted.Task.WaitAsync(Timeout, Token);
             await ((Task)request).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
@@ -170,7 +174,9 @@ public class UserStateTests
         var disabled = accounts.Users.Single(u => u.UserId == Member);
         Assert.AreEqual(UserState.Disabled, disabled.State);
         Assert.IsNull(AuthenticationTestHost.Credentials(restarted).Authenticate(null, Member, "secret").Account);
-        Change(restarted, disabled, UserState.Enabled);
+        Assert.AreEqual(412, Assert.Throws<UserManagementException>(() =>
+            Change(restarted, beforeRestart, UserState.Enabled)).Status);
+        Change(restarted, Version(restarted), UserState.Enabled);
         using var fresh = await Login(restarted, Member);
         Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
     }
@@ -218,8 +224,7 @@ public class UserStateTests
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var member = await Login(app, Member);
-        using var db = _host.OpenDatabase();
-        var original = db.Users.AsNoTracking().Single(u => u.UserId == Member);
+        var original = Version(app);
         using var changed = await member.PutAsJsonAsync("/api/account/password",
             new { currentPassword = "secret", newPassword = "changed" }, Token);
         changed.EnsureSuccessStatusCode();
@@ -228,7 +233,7 @@ public class UserStateTests
         using var fresh = await Login(app, Member, "changed");
         using var logout = await owner.DeleteAsync("/api/session", Token);
         logout.EnsureSuccessStatusCode();
-        var latest = db.Users.AsNoTracking().Single(u => u.UserId == Member);
+        var latest = Version(app);
         Assert.AreEqual(401, Assert.Throws<UserManagementException>(() => Change(app, latest, UserState.Disabled)).Status);
         Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
     }
