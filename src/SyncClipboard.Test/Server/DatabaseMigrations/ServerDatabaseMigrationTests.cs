@@ -251,7 +251,7 @@ public class ServerDatabaseMigrationTests
         var dbContext = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
         Assert.AreEqual(12u, dbContext.UserHistorySettings.Single().MaxSavedHistoryCount);
         var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
-        await service.CleanOrphanedFolders(token);
+        await service.CleanOrphanedFolders(HistoryService.HARD_CODED_USER_ID, token);
         var data = await service.GetTransferDataByProfileId("default_user", Profile.GetProfileId(entity.Type, entity.Hash), token);
         Assert.IsNotNull(data);
         Assert.AreEqual(Path.Combine(target, relative), data.Path);

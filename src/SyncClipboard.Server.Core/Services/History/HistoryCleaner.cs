@@ -1,17 +1,39 @@
+using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Utilities;
+
 namespace SyncClipboard.Server.Core.Services.History;
 
 internal sealed class HistoryCleaner(IServiceScopeFactory scopes, ILogger<HistoryCleaner> logger) : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
-        RunAsync(TimeSpan.FromHours(12), "deleted records",
-            (service, token) => service.RemoveOutOfDateDeletedRecords(token), stoppingToken),
-        RunAsync(TimeSpan.FromMinutes(10), "retention policies",
-            (service, token) => service.ApplyRetentionPoliciesAsync(token), stoppingToken),
-        RunAsync(TimeSpan.FromHours(12), "orphaned folders",
-            (service, token) => service.CleanOrphanedFolders(token), stoppingToken));
+        RunAsync(TimeSpan.FromHours(12), "deleted records", RemoveOutOfDateDeletedRecordsAsync, stoppingToken),
+        RunAsync(TimeSpan.FromMinutes(10), "retention policies", ApplyRetentionPoliciesAsync, stoppingToken),
+        RunAsync(TimeSpan.FromHours(12), "orphaned folders", CleanOrphanedFoldersAsync, stoppingToken));
 
-    private async Task RunAsync(TimeSpan interval, string operation,
-        Func<HistoryService, CancellationToken, Task> clean, CancellationToken stoppingToken)
+    internal Task RemoveOutOfDateDeletedRecordsAsync(CancellationToken token) =>
+        ForEachUserAsync((service, id, ct) => service.RemoveOutOfDateDeletedRecords(id, ct), token);
+
+    internal Task ApplyRetentionPoliciesAsync(CancellationToken token) =>
+        ForEachUserAsync((service, id, ct) => service.ApplyRetentionPolicyAsync(id, ct), token);
+
+    internal Task CleanOrphanedFoldersAsync(CancellationToken token) =>
+        ForEachUserAsync((service, id, ct) => service.CleanOrphanedFolders(id, ct), token);
+
+    private async Task ForEachUserAsync(Func<HistoryService, string, CancellationToken, Task> clean, CancellationToken token)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+        var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var users = await db.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
+        foreach (var userId in users)
+        {
+            token.ThrowIfCancellationRequested();
+            await clean(service, userId, token);
+        }
+    }
+
+    private async Task RunAsync(TimeSpan interval, string operation, Func<CancellationToken, Task> clean,
+        CancellationToken stoppingToken)
     {
         // SQLite can complete synchronously. Let all three loops start independently.
         await Task.Yield();
@@ -19,9 +41,7 @@ internal sealed class HistoryCleaner(IServiceScopeFactory scopes, ILogger<Histor
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                await clean(service, stoppingToken);
+                await clean(stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
