@@ -18,6 +18,7 @@ namespace SyncClipboard.Server.Core.Migrations
                     UserName = table.Column<string>(type: "TEXT", nullable: false),
                     PasswordHash = table.Column<string>(type: "TEXT", nullable: false),
                     Role = table.Column<string>(type: "TEXT", nullable: false, defaultValue: "User"),
+                    State = table.Column<string>(type: "TEXT", nullable: false, defaultValue: "Enabled"),
                     Group = table.Column<string>(type: "TEXT", nullable: true),
                     PasswordChangeRequired = table.Column<bool>(type: "INTEGER", nullable: false)
                 },

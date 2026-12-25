@@ -135,7 +135,8 @@ internal static class WebAuthentication
         var sessionId = context.Principal?.FindFirstValue(ClaimTypes.Sid);
         var now = (context.Options.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
-        var revoked = credentials.GetWebSessionRevocation(userId, versionId, sessionId, now);
+        var changesCredentials = http.GetEndpoint()?.Metadata.GetMetadata<ChangesCredentialsAttribute>() is not null;
+        var revoked = credentials.GetWebSessionRevocation(userId, versionId, sessionId, now, changesCredentials);
         if (revoked.IsCancellationRequested)
         {
             context.RejectPrincipal();
@@ -149,9 +150,12 @@ internal static class WebAuthentication
 
     public static void RegisterRevocation(HttpContext http, CancellationToken revoked)
     {
-        // Credential changes check the credential version again at commit and must return their own response.
-        if (http.GetEndpoint()?.Metadata.GetMetadata<ChangesCredentialsAttribute>() is null)
-            http.Response.RegisterForDispose(revoked.Register(http.Abort));
+        // Login reads the old cookie only to replace it. It must not be tied to the previous account.
+        var metadata = http.GetEndpoint()?.Metadata;
+        if (metadata?.GetMetadata<ChangesCredentialsAttribute>() is not null && metadata.GetMetadata<IAuthorizeData>() is null)
+            return;
+
+        http.Response.RegisterForDispose(revoked.Register(http.Abort));
     }
 
     private static Task Status(RedirectContext<CookieAuthenticationOptions> context, int status)

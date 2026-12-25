@@ -39,6 +39,7 @@ public class ServerDbContext : DbContext
     {
         var users = modelBuilder.Entity<UserEntity>();
         users.HasKey(user => user.UserId);
+        users.Property(user => user.State).HasConversion<string>().HasDefaultValue(UserState.Enabled);
         users.HasIndex(user => user.UserName).IsUnique();
         users.Property(user => user.Role).HasConversion<string>().HasDefaultValue(UserRole.User);
         users.ToTable(table => table.HasCheckConstraint("CK_Users_Role", "Role IN ('User', 'Owner')"));

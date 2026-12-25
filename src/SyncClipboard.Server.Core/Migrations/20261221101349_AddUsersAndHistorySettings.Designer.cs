@@ -132,6 +132,12 @@ namespace SyncClipboard.Server.Core.Migrations
                         .HasColumnType("TEXT")
                         .HasDefaultValue("User");
 
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Enabled");
+
                     b.Property<string>("UserName")
                         .IsRequired()
                         .HasColumnType("TEXT");
