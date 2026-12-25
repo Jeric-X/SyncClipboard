@@ -7,49 +7,39 @@ using SyncClipboard.Shared.Utilities;
 using Microsoft.AspNetCore.SignalR;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Exceptions;
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 
 namespace SyncClipboard.Server.Core.Services.History;
 
-public class HistoryService
+public class HistoryService(ServerDbContext dbContext,
+    IProfileEnv profileEnv,
+    IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
+    ILogger<HistoryService>? logger = null,
+    PendingUploadStore? uploads = null,
+    CurrentClipboardStore? clipboard = null)
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
-    private readonly ILogger<HistoryService>? _logger;
-    private readonly PendingUploadStore _uploads;
-    private readonly CurrentClipboardStore? _clipboard;
-    private readonly ServerDbContext _dbContext;
-    private readonly IProfileEnv _profileEnv;
-    private readonly HistoryStorageUsage _usage;
-    private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext;
-    private static readonly SemaphoreSlim _processSem = new(1, 1);
-    private readonly SemaphoreSlim _sem;
+    private readonly ILogger<HistoryService>? _logger = logger;
+    private readonly PendingUploadStore _uploads = uploads ?? new PendingUploadStore(profileEnv);
+    private readonly CurrentClipboardStore? _clipboard = clipboard;
+    private readonly ServerDbContext _dbContext = dbContext;
+    private readonly IProfileEnv _profileEnv = profileEnv;
+    private readonly HistoryStorageUsage _usage = new(dbContext, profileEnv, logger);
+    private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext = hubContext;
 
-    public HistoryService(ServerDbContext dbContext,
-        IProfileEnv profileEnv,
-        IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
-        ILogger<HistoryService>? logger = null,
-        PendingUploadStore? uploads = null,
-        CurrentClipboardStore? clipboard = null)
-    {
-        _clipboard = clipboard;
-        _uploads = uploads ?? new PendingUploadStore(profileEnv);
-        _logger = logger;
-        _dbContext = dbContext;
-        _profileEnv = profileEnv;
-        _usage = new HistoryStorageUsage(dbContext, profileEnv, logger);
-        _sem = _dbContext.Database.IsSqlite() ? _processSem : new SemaphoreSlim(1, 1);
-        _hubContext = hubContext;
-    }
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
 
     // Match the lock order of PUT SyncClipboard.json so a concurrent upload cannot
     // republish a deleted attachment between the history write and the JSON replacement.
     private async Task<ScopeGuard> LockHistoryChangeAsync(string userId, bool mayDelete, CancellationToken token)
     {
+        var changes = _userChanges.GetOrAdd(userId, static _ => new SemaphoreSlim(1, 1));
         var update = mayDelete && _clipboard is not null ? await _clipboard.LockUpdateAsync(userId, token) : null;
         try
         {
-            await _sem.WaitAsync(token);
+            await changes.WaitAsync(token);
         }
         catch
         {
@@ -59,7 +49,7 @@ public class HistoryService
 
         return new ScopeGuard(() =>
         {
-            _sem.Release();
+            changes.Release();
             update?.Dispose();
         });
     }
@@ -176,10 +166,8 @@ public class HistoryService
         ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
 
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
-        var query = ApplyTagFilter(RecordsFor(userId), tags, onlyUntagged);
+        token.ThrowIfCancellationRequested();
+        var query = ApplyTagFilter(RecordsFor(userId).AsNoTracking(), tags, onlyUntagged);
 
         if (after.HasValue)
         {
@@ -271,12 +259,11 @@ public class HistoryService
         using var extraction = transferData is not null && profile is GroupProfile group
             ? new ScopeGuard(group.DiscardPendingExtraction) : null;
 
-        // Orphan cleanup must not see the new directory before the record is saved.
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
         var type = profile.Type;
         var hash = await profile.GetHash(token);
+
+        // Orphan cleanup must not see the new directory before the record is saved.
+        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
         HistoryRecordEntity entity;
         using (profile.HasTransferData ? _usage.Track(userId, Profile.QueryGetWorkingDir(historyDir, type, hash), token) : null)
         {
@@ -315,22 +302,25 @@ public class HistoryService
 
     public async Task<string?> GetRecentTransferFile(string userId, string fileName, CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
         if (string.IsNullOrEmpty(fileName))
         {
             return null;
         }
 
         var directory = _profileEnv.GetUserHistoryDir(userId);
-        return RecordsFor(userId)
-            .Where(r => !r.IsDeleted)
-            .OrderByDescending(r => r.LastAccessed)
-            .AsEnumerable()
-            .Where(r => Path.GetFileName(r.TransferDataFile) == fileName && AttachmentPathsAreLocal(r))
-            .Select(r => Profile.GetFullPath(directory, r.Type, r.Hash, r.TransferDataFile))
-            .FirstOrDefault(File.Exists);
+        var records = RecordsFor(userId).AsNoTracking()
+            .Where(r => !r.IsDeleted && r.TransferDataFile != string.Empty)
+            .OrderByDescending(r => r.LastAccessed);
+        await foreach (var record in records.AsAsyncEnumerable().WithCancellation(token))
+        {
+            if (Path.GetFileName(record.TransferDataFile) != fileName || !AttachmentPathsAreLocal(record))
+                continue;
+
+            var path = Profile.GetFullPath(directory, record.Type, record.Hash, record.TransferDataFile);
+            if (File.Exists(path))
+                return path;
+        }
+        return null;
     }
 
     public async Task<FileHashInfo?> GetTransferDataByProfileId(
@@ -341,8 +331,7 @@ public class HistoryService
             return null;
         }
 
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
+        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
 
         var entity = await Query(userId, type, hash, token);
         if (entity is null || entity.IsDeleted || !AttachmentPathsAreLocal(entity))
@@ -381,9 +370,14 @@ public class HistoryService
     private IQueryable<HistoryRecordEntity> RecordsFor(string userId) =>
         _dbContext.HistoryRecords.Where(r => r.UserId == userId);
 
-    private Task<HistoryRecordEntity?> Query(string userId, ProfileType type, string hash, CancellationToken token) =>
-        RecordsFor(userId).FirstOrDefaultAsync(
-            r => r.Type == type && EF.Functions.Collate(r.Hash, "NOCASE") == hash, token);
+    private Task<HistoryRecordEntity?> Query(string userId, ProfileType type, string hash, CancellationToken token, bool track = true)
+    {
+        var records = RecordsFor(userId);
+        if (!track)
+            records = records.AsNoTracking();
+
+        return records.FirstOrDefaultAsync(r => r.Type == type && EF.Functions.Collate(r.Hash, "NOCASE") == hash, token);
+    }
 
     private bool AttachmentPathsAreLocal(HistoryRecordEntity entity)
     {
@@ -400,10 +394,7 @@ public class HistoryService
 
     public async Task<HistoryRecordDto?> GetByTypeAndHashAsync(string userId, ProfileType type, string hash, CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
-        var entity = await Query(userId, type, hash, token);
+        var entity = await Query(userId, type, hash, token, track: false);
         if (entity is null)
         {
             return null;
@@ -414,8 +405,7 @@ public class HistoryService
 
     public async Task<Profile?> GetExistingProfileAsync(string userId, ProfileType type, string hash, CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
+        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
 
         var entity = await Query(userId, type, hash, token);
         if (entity is null || entity.IsDeleted || !AttachmentPathsAreLocal(entity))
@@ -632,32 +622,18 @@ public class HistoryService
         }, token);
     }
 
-    // public async Task Remove(string userId, ProfileType type, string hash, CancellationToken token = default)
-    // {
-    //     await _sem.WaitAsync(token);
-    //     using var guard = new ScopeGuard(() => _sem.Release());
-
-    //     var existing = await Query(userId, type, hash, token);
-    //     if (existing is null)
-    //     {
-    //         return;
-    //     }
-
-    //     existing.IsDeleted = true;
-    //     _dbContext.HistoryRecords.Remove(existing);
-    //     await _dbContext.SaveChangesAsync(token);
-    //     await DeleteProfileData(existing, token);
-    // }
-
     public async Task RemoveOutOfDateDeletedRecords(CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
         var cutoff = DateTime.UtcNow.AddDays(-30);
-        var expired = _dbContext.HistoryRecords.Where(r => r.IsDeleted && r.LastModified < cutoff);
-        expired = expired.Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId));
-        await expired.ExecuteDeleteAsync(token);
+        var expired = _dbContext.HistoryRecords.Where(r => r.IsDeleted && r.LastModified < cutoff)
+            .Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId));
+        var users = await expired.Select(r => r.UserId).Distinct().ToListAsync(token);
+        foreach (var userId in users)
+        {
+            // Recheck eligibility after any in-flight restore has finished.
+            using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+            await expired.Where(r => r.UserId == userId).ExecuteDeleteAsync(token);
+        }
     }
 
     public async Task ApplyRetentionPoliciesAsync(CancellationToken token = default)
@@ -811,14 +787,14 @@ public class HistoryService
 
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
-        await _sem.WaitAsync(token);
-        using var guard = new ScopeGuard(() => _sem.Release());
-
-        var records = await RecordsFor(userId).Select(r => new { r.Stared, r.IsDeleted }).ToListAsync(token);
-        var totalCount = records.Count;
-        var starredCount = records.Count(r => r.Stared);
-        var deletedCount = records.Count(r => r.IsDeleted);
-        var activeCount = totalCount - deletedCount;
+        // Display only. Concurrent changes may occur between the database query and the directory scan.
+        var statistics = await RecordsFor(userId).GroupBy(r => r.UserId)
+            .Select(group => new HistoryStatisticsDto
+            {
+                TotalCount = group.Count(),
+                StarredCount = group.Count(r => r.Stared),
+                DeletedCount = group.Count(r => r.IsDeleted)
+            }).SingleOrDefaultAsync(token) ?? new HistoryStatisticsDto();
         var totalFileSizeBytes = GetHistoryFileBytes(userId, token);
 
         // 转换为MB，保留两位小数
@@ -831,14 +807,9 @@ public class HistoryService
             totalFileSizeMB = 0.01;
         }
 
-        return new HistoryStatisticsDto
-        {
-            TotalCount = totalCount,
-            StarredCount = starredCount,
-            DeletedCount = deletedCount,
-            ActiveCount = activeCount,
-            TotalFileSizeMB = totalFileSizeMB
-        };
+        statistics.ActiveCount = statistics.TotalCount - statistics.DeletedCount;
+        statistics.TotalFileSizeMB = totalFileSizeMB;
+        return statistics;
     }
 
     public async Task CleanOrphanedFolders(CancellationToken token = default)
@@ -851,8 +822,7 @@ public class HistoryService
             if (!Directory.Exists(root))
                 continue;
 
-            await _sem.WaitAsync(token);
-            using var guard = new ScopeGuard(() => _sem.Release());
+            using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
             var active = await RecordsFor(userId)
                 .Where(r => !r.IsDeleted)
                 .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
