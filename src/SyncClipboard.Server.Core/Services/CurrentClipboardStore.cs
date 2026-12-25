@@ -22,6 +22,16 @@ public sealed class CurrentClipboardStore(ServerEnvProvider env, IMemoryCache ca
     internal Task<ScopeGuard> LockUpdateAsync(string userId, CancellationToken token) =>
         LockAsync(env.GetUserDir(userId), token);
 
+    // No request or retention job may still hold this account when it is purged.
+    internal void Forget(string userId)
+    {
+        var directory = env.GetUserDir(userId);
+        var path = Path.Combine(directory, FileName);
+        cache.Remove(path);
+        _locks.TryRemove(path, out _);
+        _locks.TryRemove(directory, out _);
+    }
+
     public async Task<ProfileDto> ReadAsync(string userId, CancellationToken token)
     {
         var path = Path.Combine(env.GetUserDir(userId), FileName);

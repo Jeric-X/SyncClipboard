@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Utilities;
@@ -20,6 +21,8 @@ public sealed class PendingUploadStore(
     private readonly ConcurrentDictionary<string, HashSet<string>> _active = new();
 
     private string Root(string userId) => Path.Combine(env.GetUserDir(userId), "uploads");
+
+    internal void Forget(string userId) => _active.TryRemove(Root(userId), out _);
 
     internal void EnsureFolder(string userId) => Directory.CreateDirectory(Root(userId));
 
@@ -225,7 +228,8 @@ public sealed class PendingUploadStore(
 }
 
 internal sealed class PendingUploadCleaner(
-    IServiceScopeFactory scopes, PendingUploadStore uploads, ILogger<PendingUploadCleaner> logger) : BackgroundService
+    IServiceScopeFactory scopes, PendingUploadStore uploads, UserRequestTracker tracker,
+    ILogger<PendingUploadCleaner> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -242,7 +246,9 @@ internal sealed class PendingUploadCleaner(
                     stoppingToken.ThrowIfCancellationRequested();
                     try
                     {
-                        uploads.CleanExpired(userId, stoppingToken);
+                        using var work = tracker.Track(userId);
+                        if (await db.Users.AnyAsync(u => u.UserId == userId && u.State != UserState.Deleting, stoppingToken))
+                            uploads.CleanExpired(userId, stoppingToken);
                     }
                     catch (InvalidDataException ex)
                     {

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
@@ -73,6 +74,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
     });
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [TrackStorageTarget]
     [HttpPut(Target)]
     public Task<IActionResult> SaveOverrides(string userId, [FromBody] JsonElement body, CancellationToken token) =>
         ExecuteAsync(async () =>
@@ -92,6 +94,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         RecalculateAsync(User.GetUserId(), token);
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [TrackStorageTarget]
     [HttpPost(Target + "/recalculate")]
     public Task<IActionResult> RecalculateUser([FromRoute] string userId, [FromBody] RecalculateRequest _,
         CancellationToken token) => RecalculateAsync(userId, token);
@@ -102,6 +105,40 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             var bytes = await quotas.RecalculateUsageAsync(history, userId, token);
             return bytes is null ? NotFound() : Ok(new { usage = await UsageAsync(userId, bytes.Value, token) });
         });
+
+    // Track the target before MVC reads the body. A slow administrator request must
+    // not deliver an old quota to an account created later with the same ID.
+    [AttributeUsage(AttributeTargets.Method)]
+    private sealed class TrackStorageTargetAttribute : Attribute, IAsyncResourceFilter
+    {
+        public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
+        {
+            var http = context.HttpContext;
+            var id = (string)context.RouteData.Values["userId"]!;
+            using var work = http.RequestServices.GetRequiredService<UserRequestTracker>().Track(id);
+            var service = http.RequestServices.GetRequiredService<StorageQuotaService>();
+            http.Response.Headers.CacheControl = "no-store";
+            try
+            {
+                var state = await service.GetStateAsync(id, http.RequestAborted);
+                if (state is null or UserState.Deleting)
+                {
+                    context.Result = state is null ? new NotFoundResult() : new ConflictResult();
+                    return;
+                }
+            }
+            catch (DbException)
+            {
+                context.Result = new ObjectResult(new ProblemDetails
+                {
+                    Status = StatusCodes.Status503ServiceUnavailable,
+                    Extensions = { ["code"] = "storage_unavailable" }
+                });
+                return;
+            }
+            await next();
+        }
+    }
 
     private sealed record Usage(long UsedBytes, long ActiveHistoryCount, DateTimeOffset MeasuredAt, string State);
 
@@ -119,6 +156,10 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         try
         {
             return await operation();
+        }
+        catch (UserDeletingException)
+        {
+            return Conflict();
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {

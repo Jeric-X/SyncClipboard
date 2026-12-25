@@ -73,6 +73,9 @@ public class Web
         services.AddSingleton(provider =>
             new AuthenticationFailureLimiter(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton<ServerSettingsStore>();
+        services.AddSingleton<UserRequestTracker>();
+        services.AddSingleton<UserDeletionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<UserDeletionService>());
         services.AddScoped<StorageQuotaService>();
         services.AddScoped<UserHistorySettingsService>();
     }
@@ -142,6 +145,12 @@ public class Web
             throw;
         }
 
+        app.Use(async (http, next) =>
+        {
+            using var registration = app.Lifetime.ApplicationStopping.Register(http.Abort);
+            await next(http);
+        });
+
         if (app.Environment.IsDevelopment() || useSwagger)
         {
             app.UseSwagger();
@@ -153,6 +162,7 @@ public class Web
 
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseMiddleware<UserRequestTracker>();
         app.MapControllers();
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 

@@ -18,7 +18,8 @@ public class HistoryService(ServerDbContext dbContext,
     ILogger<HistoryService>? logger = null,
     PendingUploadStore? uploads = null,
     CurrentClipboardStore? clipboard = null,
-    StorageQuotaService? quotas = null)
+    StorageQuotaService? quotas = null,
+    UserRequestTracker? tracker = null)
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
@@ -32,11 +33,13 @@ public class HistoryService(ServerDbContext dbContext,
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
 
+    internal static void ForgetDirectory(string directory) => _userChanges.TryRemove(directory, out _);
+
     // Match the lock order of PUT SyncClipboard.json so a concurrent upload cannot
     // republish a deleted attachment between the history write and the JSON replacement.
     private async Task<ScopeGuard> LockHistoryChangeAsync(string userId, bool mayDelete, CancellationToken token)
     {
-        var changes = _userChanges.GetOrAdd(userId, static _ => new SemaphoreSlim(1, 1));
+        var changes = _userChanges.GetOrAdd(_profileEnv.GetUserDir(userId), static _ => new SemaphoreSlim(1, 1));
         var update = mayDelete && _clipboard is not null ? await _clipboard.LockUpdateAsync(userId, token) : null;
         try
         {
@@ -646,18 +649,31 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await expired.Select(r => r.UserId).Distinct().ToListAsync(token);
         foreach (var userId in users)
         {
+            using var work = tracker?.Track(userId);
+            if (!await CanCleanAsync(userId, token))
+                continue;
+
             // Recheck eligibility after any in-flight restore has finished.
             using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
             await expired.Where(r => r.UserId == userId).ExecuteDeleteAsync(token);
         }
     }
 
+    private Task<bool> CanCleanAsync(string userId, CancellationToken token) =>
+        _dbContext.Users.AnyAsync(u => u.UserId == userId && u.State != UserState.Deleting, token);
+
     public async Task ApplyRetentionPoliciesAsync(CancellationToken token = default)
     {
-        var policies = await _dbContext.UserHistorySettings.AsNoTracking().ToListAsync(token);
-
-        foreach (var policy in policies)
+        var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
+        foreach (var userId in users)
         {
+            using var work = tracker?.Track(userId);
+            // Read the policy inside the tracked operation. The ID may have been reused since enumeration.
+            var policy = await _dbContext.UserHistorySettings.AsNoTracking().SingleOrDefaultAsync(row =>
+                row.UserId == userId && _dbContext.Users.Any(u => u.UserId == row.UserId && u.State != UserState.Deleting), token);
+            if (policy is null)
+                continue;
+
             var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
             // A legacy retention period can extend beyond the earliest representable timestamp.
             if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
@@ -841,7 +857,10 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            token.ThrowIfCancellationRequested();
+            using var work = tracker?.Track(userId);
+            if (!await CanCleanAsync(userId, token))
+                continue;
+
             var root = _profileEnv.GetUserHistoryDir(userId);
             if (!Directory.Exists(root))
                 continue;

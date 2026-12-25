@@ -15,7 +15,7 @@ public sealed class AuthenticationFailureLimiter(TimeProvider clock)
     private readonly long _start = clock.GetTimestamp();
     private readonly Dictionary<string, Failures> _sources = [];
     private readonly Dictionary<string, Failures> _accounts = [];
-    private readonly Dictionary<string, long> _passwordVersions = [];
+    private readonly Dictionary<string, object> _passwordVersions = [];
     private TimeSpan _nextCleanup = Window;
     private readonly Failures _overflow = new();
     private TimeSpan _nextEviction;
@@ -74,7 +74,7 @@ public sealed class AuthenticationFailureLimiter(TimeProvider clock)
         lock (_gate)
         {
             _accounts.Remove(userId);
-            _passwordVersions[userId] = _passwordVersions.GetValueOrDefault(userId) + 1;
+            _passwordVersions.Remove(userId);
         }
     }
 
@@ -98,13 +98,15 @@ public sealed class AuthenticationFailureLimiter(TimeProvider clock)
         Func<bool?> verifyPassword)
     {
         var key = SourceKey(address);
-        long passwordVersion;
+        object? passwordVersion = null;
         lock (_gate)
         {
             var retryAfter = GetRetryAfter(key, userId, Now());
             if (retryAfter > TimeSpan.Zero)
                 return (null, retryAfter);
-            passwordVersion = userId is null ? 0 : _passwordVersions.GetValueOrDefault(userId);
+            // Distinct lifetimes let us forget a deleted ID without accepting a late result after reuse.
+            if (userId is not null && !_passwordVersions.TryGetValue(userId, out passwordVersion))
+                _passwordVersions[userId] = passwordVersion = new object();
         }
 
         // Password verification can be expensive and must not serialize independent requests.
