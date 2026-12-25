@@ -33,7 +33,7 @@ public class HistoryTransferDataHashTests
 
         public override Task<ProfilePersistentInfo> Persist(string persistentDir, CancellationToken token)
         {
-            Cleanup = service.CleanOrphanedFolders(token);
+            Cleanup = service.CleanOrphanedFolders(HistoryService.HARD_CODED_USER_ID, token);
             return base.Persist(persistentDir, token);
         }
     }
@@ -119,7 +119,7 @@ public class HistoryTransferDataHashTests
         try
         {
             File.SetUnixFileMode(blocked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            await service.CleanOrphanedFolders(token);
+            await service.CleanOrphanedFolders(user, token);
             if (!Directory.Exists(blocked))
                 Assert.Inconclusive("Process can bypass directory permissions.");
             Assert.IsFalse(Directory.Exists(other));

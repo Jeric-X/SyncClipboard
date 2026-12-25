@@ -100,7 +100,7 @@ public class HistoryConcurrencyTests
         Task cleanup = Task.CompletedTask;
         var upload = new Upload(async () =>
         {
-            cleanup = cleaner.ServiceProvider.GetRequiredService<HistoryService>().RemoveOutOfDateDeletedRecords(token);
+            cleanup = cleaner.ServiceProvider.GetRequiredService<HistoryService>().RemoveOutOfDateDeletedRecords(Owner, token);
             using var other = app.Services.CreateScope();
             var history = other.ServiceProvider.GetRequiredService<HistoryService>();
             await history.AddProfile(Member, new TextProfile(new string('m', 15000)), token);
@@ -158,7 +158,7 @@ public class HistoryConcurrencyTests
             var clear = request.ServiceProvider.GetRequiredService<HistoryService>().ClearAllAsync(Owner, cancel.Token);
             cancel.Cancel();
             await Assert.ThrowsAsync<OperationCanceledException>(() => clear);
-            cleanup = cleaner.ServiceProvider.GetRequiredService<HistoryService>().CleanOrphanedFolders(token);
+            cleanup = cleaner.ServiceProvider.GetRequiredService<HistoryService>().CleanOrphanedFolders(Owner, token);
         });
         await writer.ServiceProvider.GetRequiredService<HistoryService>().AddProfile(Owner, upload, token);
         await cleanup;

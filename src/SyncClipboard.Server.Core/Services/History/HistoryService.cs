@@ -638,32 +638,29 @@ public class HistoryService(ServerDbContext dbContext,
         }, token);
     }
 
-    public async Task RemoveOutOfDateDeletedRecords(CancellationToken token = default)
+    internal async Task RemoveOutOfDateDeletedRecords(string userId, CancellationToken token)
     {
         var cutoff = DateTime.UtcNow.AddDays(-30);
-        var expired = _dbContext.HistoryRecords.Where(r => r.IsDeleted && r.LastModified < cutoff)
-            .Where(r => _dbContext.UserHistorySettings.Any(s => s.UserId == r.UserId));
-        var users = await expired.Select(r => r.UserId).Distinct().ToListAsync(token);
-        foreach (var userId in users)
-        {
-            // Recheck eligibility after any in-flight restore has finished.
-            using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
-            await expired.Where(r => r.UserId == userId).ExecuteDeleteAsync(token);
-        }
+        var expired = RecordsFor(userId).Where(r => r.IsDeleted && r.LastModified < cutoff);
+        if (!await expired.AnyAsync(token))
+            return;
+
+        // Recheck eligibility after any in-flight restore has finished.
+        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+        await expired.ExecuteDeleteAsync(token);
     }
 
-    public async Task ApplyRetentionPoliciesAsync(CancellationToken token = default)
+    internal async Task ApplyRetentionPolicyAsync(string userId, CancellationToken token)
     {
-        var policies = await _dbContext.UserHistorySettings.AsNoTracking().ToListAsync(token);
+        var policy = await _dbContext.UserHistorySettings.AsNoTracking().SingleOrDefaultAsync(s => s.UserId == userId, token);
+        if (policy is null)
+            return;
 
-        foreach (var policy in policies)
-        {
-            var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
-            // A legacy retention period can extend beyond the earliest representable timestamp.
-            if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
-                await cleanup.RemoveExpiredInBatchesAsync(token);
-            await cleanup.SetRecordsMaxCount(policy.MaxSavedHistoryCount, token);
-        }
+        var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
+        // A legacy retention period can extend beyond the earliest representable timestamp.
+        if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
+            await cleanup.RemoveExpiredInBatchesAsync(token);
+        await cleanup.SetRecordsMaxCount(policy.MaxSavedHistoryCount, token);
     }
 
     public async Task<int> ClearAllAsync(string userId, CancellationToken token = default)
@@ -836,39 +833,35 @@ public class HistoryService(ServerDbContext dbContext,
         return statistics;
     }
 
-    public async Task CleanOrphanedFolders(CancellationToken token = default)
+    internal async Task CleanOrphanedFolders(string userId, CancellationToken token)
     {
-        var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
-        foreach (var userId in users)
-        {
-            token.ThrowIfCancellationRequested();
-            var root = _profileEnv.GetUserHistoryDir(userId);
-            if (!Directory.Exists(root))
-                continue;
+        token.ThrowIfCancellationRequested();
+        var root = _profileEnv.GetUserHistoryDir(userId);
+        if (!Directory.Exists(root))
+            return;
 
-            using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
-            var active = await RecordsFor(userId)
-                .Where(r => !r.IsDeleted)
-                .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
-                .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
-            try
+        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+        var active = await RecordsFor(userId)
+            .Where(r => !r.IsDeleted)
+            .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
+            .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
+        try
+        {
+            foreach (var directory in Directory.EnumerateDirectories(root))
             {
-                foreach (var directory in Directory.EnumerateDirectories(root))
+                token.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(directory);
+                var parts = name.Split('_', 2);
+                if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
                 {
-                    token.ThrowIfCancellationRequested();
-                    var name = Path.GetFileName(directory);
-                    var parts = name.Split('_', 2);
-                    if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
-                    {
-                        using var change = _usage.Track(userId, directory, token);
-                        DeleteOrphanedFolder(directory);
-                    }
+                    using var change = _usage.Track(userId, directory, token);
+                    DeleteOrphanedFolder(directory);
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger?.LogWarning(ex, "Cannot enumerate history directories under {Root}.", root);
-            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "Cannot enumerate history directories under {Root}.", root);
         }
     }
 
