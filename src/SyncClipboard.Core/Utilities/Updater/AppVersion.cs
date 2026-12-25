@@ -19,7 +19,7 @@ public class AppVersion : IComparable<AppVersion>
 
     public static bool TryParse(string versionStr, [NotNullWhen(true)] out AppVersion? appVersion)
     {
-        var expression = @"^v?(?'verNum'\d+\.\d+\.\d+(\.\d)?)(-beta(?'betaNum'\d+))?$";
+        var expression = @"^v?(?'verNum'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(\.[0-9])?)(-beta(?'betaNum'[0-9]{1,9}))?$";
         var match = Regex.Match(versionStr, expression);
         if (match.Success)
         {
