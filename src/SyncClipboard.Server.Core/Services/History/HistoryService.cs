@@ -19,11 +19,11 @@ public class HistoryService(ServerDbContext dbContext,
     PendingUploadStore? uploads = null,
     CurrentClipboardStore? clipboard = null,
     StorageQuotaService? quotas = null,
-    UserRequestTracker? tracker = null)
+    UserLifetimeRegistry? lifetimes = null)
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
-    private readonly UserRequestTracker _tracker = tracker ?? new();
+    private readonly UserLifetimeRegistry _lifetimes = lifetimes ?? new();
     private readonly ILogger<HistoryService>? _logger = logger;
     private readonly PendingUploadStore _uploads = uploads ?? new PendingUploadStore(profileEnv);
     private readonly CurrentClipboardStore? _clipboard = clipboard;
@@ -650,7 +650,7 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await expired.Select(r => r.UserId).Distinct().ToListAsync(token);
         foreach (var userId in users)
         {
-            await _tracker.RunBackgroundAsync(userId, async token =>
+            await _lifetimes.RunBackgroundAsync(userId, async token =>
             {
                 if (!await CanCleanAsync(userId, token))
                     return;
@@ -670,7 +670,7 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            await _tracker.RunBackgroundAsync(userId, async token =>
+            await _lifetimes.RunBackgroundAsync(userId, async token =>
             {
                 // Read the policy inside the tracked operation. The ID may have been reused since enumeration.
                 var policy = await _dbContext.UserHistorySettings.AsNoTracking().SingleOrDefaultAsync(row =>
@@ -862,7 +862,7 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            await _tracker.RunBackgroundAsync(userId, async token =>
+            await _lifetimes.RunBackgroundAsync(userId, async token =>
             {
                 if (!await CanCleanAsync(userId, token))
                     return;

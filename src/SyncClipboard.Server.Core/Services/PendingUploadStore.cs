@@ -228,7 +228,7 @@ public sealed class PendingUploadStore(
 }
 
 internal sealed class PendingUploadCleaner(
-    IServiceScopeFactory scopes, PendingUploadStore uploads, UserRequestTracker tracker,
+    IServiceScopeFactory scopes, PendingUploadStore uploads, UserLifetimeRegistry lifetimes,
     ILogger<PendingUploadCleaner> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -245,7 +245,7 @@ internal sealed class PendingUploadCleaner(
                 {
                     try
                     {
-                        await tracker.RunBackgroundAsync(userId, async token =>
+                        await lifetimes.RunBackgroundAsync(userId, async token =>
                         {
                             if (await db.Users.AnyAsync(u => u.UserId == userId && u.State != UserState.Deleting, token))
                                 uploads.CleanExpired(userId, token);

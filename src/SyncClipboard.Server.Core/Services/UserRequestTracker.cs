@@ -1,113 +1,13 @@
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
-using SyncClipboard.Shared.Utilities;
 using System.Data.Common;
 using System.Security.Claims;
 
 namespace SyncClipboard.Server.Core.Services;
 
-public sealed class UserRequestTracker : IMiddleware
+internal sealed class UserRequestTracker : IMiddleware
 {
-    // Overlapping operations share a lifetime even when the account is disabled.
-    // Once all references are gone the ID can acquire a fresh, independent version.
-    private sealed class UserVersion
-    {
-        public readonly CancellationTokenSource Deleted = new();
-        public int Count;
-        public int Closures;
-        public TaskCompletionSource? Drained;
-    }
-
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, UserVersion> _versions = new(StringComparer.Ordinal);
-
-    private void Release(string userId, UserVersion version)
-    {
-        if (version.Count != 0)
-            return;
-
-        version.Drained?.TrySetResult();
-        if (version.Closures == 0)
-        {
-            _versions.Remove(userId);
-            version.Deleted.Dispose();
-        }
-    }
-
-    private UserVersion GetUserVersion(string userId)
-    {
-        if (!_versions.TryGetValue(userId, out var version))
-            _versions.Add(userId, version = new UserVersion());
-        return version;
-    }
-
-    internal ScopeGuard? TryTrack(string userId, out CancellationToken deleted)
-    {
-        UserVersion version;
-        lock (_gate)
-        {
-            version = GetUserVersion(userId);
-            deleted = version.Deleted.Token;
-            if (deleted.IsCancellationRequested)
-                return null;
-
-            version.Count++;
-        }
-
-        return new ScopeGuard(() =>
-        {
-            lock (_gate)
-            {
-                version.Count--;
-                Release(userId, version);
-            }
-        });
-    }
-
-    // Close admission and observe outstanding work atomically. Keep the ID closed
-    // through file removal and commit, even if there was nothing to wait for.
-    internal ScopeGuard Close(string userId, out Task drained)
-    {
-        UserVersion version;
-        lock (_gate)
-        {
-            version = GetUserVersion(userId);
-            version.Closures++;
-            var cancellation = version.Deleted.CancelAsync();
-            drained = version.Count == 0 ? cancellation : Task.WhenAll(cancellation,
-                (version.Drained ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task);
-        }
-
-        return new ScopeGuard(() =>
-        {
-            lock (_gate)
-            {
-                // A retry with a new revision can overlap the previous job's exit.
-                version.Closures--;
-                Release(userId, version);
-            }
-        });
-    }
-
-    internal async Task RunBackgroundAsync(string userId, Func<CancellationToken, Task> action, CancellationToken stopping)
-    {
-        stopping.ThrowIfCancellationRequested();
-        using var work = TryTrack(userId, out var deleted);
-        if (work is null)
-            return;
-
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, deleted);
-        try
-        {
-            await action(linked.Token);
-        }
-        catch (OperationCanceledException) when (deleted.IsCancellationRequested && !stopping.IsCancellationRequested)
-        {
-            // The caller can continue cleaning other accounts.
-        }
-    }
-
     public async Task InvokeAsync(HttpContext http, RequestDelegate next)
     {
         if (http.User.Identity?.IsAuthenticated != true)
@@ -116,11 +16,10 @@ public sealed class UserRequestTracker : IMiddleware
             return;
         }
 
-        var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
+        var lifetimes = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>().Lifetimes;
         var id = http.User.GetUserId();
-        using var request = TryTrack(id, out var deleted);
         var version = http.User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
-        var disabled = credentials.GetAccountDisabled(id, version);
+        using var request = lifetimes.TryTrackRequest(id, version, out var disabled, out var deleted);
         if (request is null || disabled.IsCancellationRequested)
         {
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -140,13 +39,14 @@ public sealed class UserRequestTracker : IMiddleware
             return;
         }
 
-        await InvokeForTargetAsync(http, targetId, next);
+        await InvokeForTargetAsync(lifetimes, http, targetId, next);
     }
 
-    private async Task InvokeForTargetAsync(HttpContext http, string targetId, RequestDelegate next)
+    private static async Task InvokeForTargetAsync(UserLifetimeRegistry lifetimes, HttpContext http, string targetId,
+        RequestDelegate next)
     {
         http.Response.Headers.CacheControl = "no-store";
-        using var target = TryTrack(targetId, out var targetDeleted);
+        using var target = lifetimes.TryTrack(targetId, out var targetDeleted);
         if (target is null)
         {
             http.Response.StatusCode = StatusCodes.Status409Conflict;

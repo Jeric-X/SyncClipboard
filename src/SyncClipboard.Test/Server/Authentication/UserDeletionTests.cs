@@ -140,14 +140,15 @@ public class UserDeletionTests
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var db = _host.OpenDatabase();
-        var tracker = app.Services.GetRequiredService<UserRequestTracker>();
+        Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+        var lifetimes = app.Services.GetRequiredService<UserLifetimeRegistry>();
         var limits = new UserQuotaOverrides(2048, 10);
 
         // Hold the exact interval between the last operation exiting and cleanup returning.
         // Use a writable row so a late database state check alone cannot mask admission.
-        var previous = tracker.TryTrack(Member, out _);
+        var previous = lifetimes.TryTrack(Member, out _);
         Assert.IsNotNull(previous);
-        using (tracker.Close(Member, out var drained))
+        using (lifetimes.Close(Member, out var drained))
         {
             previous.Dispose();
             await drained.WaitAsync(Timeout, Token);
@@ -176,6 +177,14 @@ public class UserDeletionTests
         var release = Signal();
         var active = 0;
         var aborted = 0;
+        var reading = Signal();
+        var revoked = Signal();
+        app.MapGet("/member-read", async (CancellationToken token) =>
+        {
+            using var registration = token.Register(() => revoked.TrySetResult());
+            reading.TrySetResult();
+            await release.Task.WaitAsync(Timeout, Token);
+        }).RequireAuthorization(WebAuthentication.Cookie);
         app.Use(async (http, next) =>
         {
             if (http.Request.Headers.ContainsKey("Hold-Request"))
@@ -196,7 +205,8 @@ public class UserDeletionTests
         await app.StartAsync(Token);
         using var owner = await Login(app);
         using var db = _host.OpenDatabase();
-        var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+        using var member = await Login(app, Member);
+        var memberRead = member.GetAsync("/member-read", Token);
         owner.DefaultRequestHeaders.Add("Hold-Request", "1");
         var read = owner.GetAsync(Target, Token);
         var write = owner.PutAsJsonAsync(Target, new UserQuotaOverrides(2048, 10), Token);
@@ -204,7 +214,15 @@ public class UserDeletionTests
         owner.DefaultRequestHeaders.Remove("Hold-Request");
         try
         {
-            await entered.Task.WaitAsync(Timeout, Token);
+            await Task.WhenAll(entered.Task, reading.Task).WaitAsync(Timeout, Token);
+            using var change = await member.PutAsJsonAsync("/api/account/password",
+                new { currentPassword = "secret", newPassword = "updated" }, Token);
+            Assert.AreEqual(HttpStatusCode.NoContent, change.StatusCode);
+            await revoked.Task.WaitAsync(Timeout, Token);
+
+            // Owner operations follow the target across credential changes and disable.
+            var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+            Assert.AreEqual(0, Volatile.Read(ref aborted));
             Change(app, disabled, UserState.Deleting);
             await cancelled.Task.WaitAsync(Timeout, Token);
             Assert.IsTrue(db.Users.Any(u => u.UserId == Member));
@@ -216,7 +234,7 @@ public class UserDeletionTests
             release.TrySetResult();
         }
 
-        Task requests = Task.WhenAll(read, write, scan);
+        Task requests = Task.WhenAll(memberRead, read, write, scan);
         await requests.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await Until(() => !db.Users.Any(u => u.UserId == Member));
         db.ChangeTracker.Clear();

@@ -73,6 +73,7 @@ public class Web
         services.AddSingleton(provider =>
             new AuthenticationFailureLimiter(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton<ServerSettingsStore>();
+        services.AddSingleton(sp => sp.GetRequiredService<DatabaseCredentialChecker>().Lifetimes);
         services.AddSingleton<UserRequestTracker>();
         services.AddSingleton<UserDeletionService>();
         services.AddHostedService(sp => sp.GetRequiredService<UserDeletionService>());

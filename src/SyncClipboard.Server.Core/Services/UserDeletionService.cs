@@ -14,7 +14,7 @@ internal sealed class UserManagementException(int status, string code) : Excepti
 }
 
 internal sealed class UserDeletionService(
-    IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, UserRequestTracker tracker,
+    IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, UserLifetimeRegistry lifetimes,
     ServerEnvProvider env, CurrentClipboardStore clipboard, PendingUploadStore uploads,
     IHostApplicationLifetime lifetime, ILogger<UserDeletionService> logger) : IHostedService
 {
@@ -127,7 +127,7 @@ internal sealed class UserDeletionService(
         if (!await pending.AnyAsync(stopping))
             return;
 
-        using var closure = tracker.Close(id, out var drained);
+        using var closure = lifetimes.Close(id, out var drained);
         await drained.WaitAsync(stopping);
         if (!await pending.AnyAsync(stopping))
             return;
