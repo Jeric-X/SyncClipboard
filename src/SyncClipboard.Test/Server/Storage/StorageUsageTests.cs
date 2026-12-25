@@ -112,9 +112,11 @@ public class StorageUsageTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task InstanceUsage_RemainsReadableDuringUpload(bool embedded)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task InstanceUsage_RemainsReadableDuringUpload(bool embedded, bool recalculate)
     {
         await using var app = Configure(embedded);
         using var writerScope = app.Services.CreateScope();
@@ -125,12 +127,15 @@ public class StorageUsageTests
 
         var profile = new PausedText(new string('b', 15000));
         var upload = writer.AddProfile(Owner, profile, Token);
+        var history = readerScope.ServiceProvider.GetRequiredService<HistoryService>();
         try
         {
             await Task.WhenAny(profile.Written.Task, upload).WaitAsync(Token);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             Assert.AreEqual(12000L, await reader.GetInstanceUsedBytesAsync(timeout.Token));
+            if (recalculate)
+                Assert.IsNotNull(await history.RecalculateUsageAsync(Owner, timeout.Token));
         }
         finally
         {
@@ -138,6 +143,9 @@ public class StorageUsageTests
             await upload;
         }
 
+        // Concurrent changes can skew a scan. A repeat after the upload must reflect the settled files.
+        if (recalculate)
+            Assert.AreEqual(27000L, await history.RecalculateUsageAsync(Owner, Token));
         Assert.AreEqual(27000L, await reader.GetInstanceUsedBytesAsync(Token));
     }
 

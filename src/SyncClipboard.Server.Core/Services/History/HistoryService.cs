@@ -801,6 +801,30 @@ public class HistoryService(ServerDbContext dbContext,
 
     internal long? MeasureHistoryFileBytes(string userId, CancellationToken token) => _usage.MeasureUser(userId, token);
 
+    internal async Task<long?> RecalculateUsageAsync(string userId, CancellationToken token)
+    {
+        if (!await _dbContext.Users.AnyAsync(user => user.UserId == userId, token))
+            return null;
+
+        // Manual scans may overlap file changes. A later scan can correct any concurrent deltas.
+        var bytes = MeasureHistoryFileBytes(userId, token) ?? throw new IOException("History usage is unavailable.");
+        token.ThrowIfCancellationRequested();
+        var updated = await _dbContext.Database.ExecuteSqlAsync($"""
+            INSERT INTO UserStorageQuotas (UserId, UsedBytes)
+            SELECT UserId, {bytes} FROM Users WHERE UserId = {userId}
+            ON CONFLICT(UserId) DO UPDATE SET UsedBytes = excluded.UsedBytes
+            """, token);
+        return updated == 1 ? bytes : null;
+    }
+
+    internal Task<long> CountActiveAsync(string? userId, CancellationToken token)
+    {
+        var records = userId is null
+            ? _dbContext.HistoryRecords.Where(r => _dbContext.Users.Any(u => u.UserId == r.UserId))
+            : RecordsFor(userId);
+        return records.LongCountAsync(r => !r.IsDeleted, token);
+    }
+
     public async Task<HistoryStatisticsDto> GetStatisticsAsync(string userId, CancellationToken token = default)
     {
         // Display only. Concurrent changes may occur between the database query and the directory scan.

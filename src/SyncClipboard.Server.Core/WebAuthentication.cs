@@ -13,6 +13,7 @@ internal static class WebAuthentication
     private const string Basic = "BasicAuthentication";
     public const string OwnerRole = "Owner";
     public const string Cookie = "WebCookie";
+    public const string CookieOnly = "WebCookieOnly";
     public const string Session = "WebSession";
     public const string Shared = "BasicOrWebCookie";
     public const string CredentialVersionClaim = "credential_version";
@@ -65,6 +66,12 @@ internal static class WebAuthentication
         });
         authorization.AddPolicy(Session, policy => RequireWebUser(policy, Cookie, allowInitialPassword: true))
             .AddPolicy(Cookie, policy => RequireWebUser(policy, Cookie, allowInitialPassword: false))
+            .AddPolicy(CookieOnly, policy =>
+            {
+                RequireWebUser(policy, Cookie, allowInitialPassword: false);
+                policy.RequireAssertion(context => context.Resource is HttpContext http &&
+                    !http.Request.Headers.ContainsKey("Authorization"));
+            })
             .AddPolicy(Shared, policy => RequireWebUser(policy, Shared, allowInitialPassword: false));
     }
 
@@ -149,6 +156,7 @@ internal static class WebAuthentication
 
     private static Task Status(RedirectContext<CookieAuthenticationOptions> context, int status)
     {
+        context.Response.Headers.CacheControl = "no-store";
         context.Response.StatusCode = status;
         return Task.CompletedTask;
     }
