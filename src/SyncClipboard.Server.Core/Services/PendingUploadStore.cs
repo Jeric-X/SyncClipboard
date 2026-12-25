@@ -243,13 +243,13 @@ internal sealed class PendingUploadCleaner(
                 var users = await db.Users.Select(user => user.UserId).ToListAsync(stoppingToken);
                 foreach (var userId in users)
                 {
-                    stoppingToken.ThrowIfCancellationRequested();
                     try
                     {
-                        using var work = tracker.TryTrack(userId);
-                        if (work is not null && await db.Users.AnyAsync(
-                            u => u.UserId == userId && u.State != UserState.Deleting, stoppingToken))
-                            uploads.CleanExpired(userId, stoppingToken);
+                        await tracker.RunBackgroundAsync(userId, async token =>
+                        {
+                            if (await db.Users.AnyAsync(u => u.UserId == userId && u.State != UserState.Deleting, token))
+                                uploads.CleanExpired(userId, token);
+                        }, stoppingToken);
                     }
                     catch (InvalidDataException ex)
                     {

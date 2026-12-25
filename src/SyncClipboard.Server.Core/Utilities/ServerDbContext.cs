@@ -27,6 +27,9 @@ public class ServerDbContext : DbContext
     internal DbSet<UserStorageQuotaEntity> UserStorageQuotas => Set<UserStorageQuotaEntity>();
     public DbSet<HistoryRecordEntity> HistoryRecords { get; set; } = null!;
 
+    internal Task<UserState?> GetUserStateAsync(string userId, CancellationToken token) =>
+        Users.Where(u => u.UserId == userId).Select(u => (UserState?)u.State).SingleOrDefaultAsync(token);
+
     protected override void OnConfiguring(DbContextOptionsBuilder options)
     {
         if (!options.IsConfigured)

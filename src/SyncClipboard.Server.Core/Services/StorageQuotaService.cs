@@ -45,12 +45,9 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
         }
     }
 
-    internal Task<UserState?> GetStateAsync(string userId, CancellationToken token) =>
-        db.Users.Where(u => u.UserId == userId).Select(u => (UserState?)u.State).SingleOrDefaultAsync(token);
-
     internal async Task<long?> RecalculateUsageAsync(HistoryService history, string userId, CancellationToken token)
     {
-        var state = await GetStateAsync(userId, token);
+        var state = await db.GetUserStateAsync(userId, token);
         if (state is null)
             return null;
         if (state == UserState.Deleting)

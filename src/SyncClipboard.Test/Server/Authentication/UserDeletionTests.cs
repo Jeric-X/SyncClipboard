@@ -15,6 +15,7 @@ using SyncClipboard.Shared.Profiles;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace SyncClipboard.Test.Server.Authentication;
 
@@ -144,7 +145,7 @@ public class UserDeletionTests
 
         // Hold the exact interval between the last operation exiting and cleanup returning.
         // Use a writable row so a late database state check alone cannot mask admission.
-        var previous = tracker.TryTrack(Member);
+        var previous = tracker.TryTrack(Member, out _);
         Assert.IsNotNull(previous);
         using (tracker.Close(Member, out var drained))
         {
@@ -162,6 +163,68 @@ public class UserDeletionTests
         using var accepted = await owner.PutAsJsonAsync(Target, limits, Token);
         Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode);
         Assert.AreEqual(2048L, db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Delete_CancelsOwnerOperationsOnTargetAndWaitsForExit(bool embedded)
+    {
+        await using var app = Prepare(embedded);
+        var entered = Signal();
+        var cancelled = Signal();
+        var release = Signal();
+        var active = 0;
+        var aborted = 0;
+        app.Use(async (http, next) =>
+        {
+            if (http.Request.Headers.ContainsKey("Hold-Request"))
+            {
+                // Hold the requests before model binding, as if their bodies were still arriving.
+                using var registration = http.RequestAborted.Register(() =>
+                {
+                    if (Interlocked.Increment(ref aborted) == 3)
+                        cancelled.TrySetResult();
+                });
+                if (Interlocked.Increment(ref active) == 3)
+                    entered.TrySetResult();
+                await release.Task.WaitAsync(Timeout, Token);
+            }
+            await next(http);
+        });
+
+        await app.StartAsync(Token);
+        using var owner = await Login(app);
+        using var db = _host.OpenDatabase();
+        var disabled = Change(app, db.Users.Single(u => u.UserId == Member), UserState.Disabled);
+        owner.DefaultRequestHeaders.Add("Hold-Request", "1");
+        var read = owner.GetAsync(Target, Token);
+        var write = owner.PutAsJsonAsync(Target, new UserQuotaOverrides(2048, 10), Token);
+        var scan = owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
+        owner.DefaultRequestHeaders.Remove("Hold-Request");
+        try
+        {
+            await entered.Task.WaitAsync(Timeout, Token);
+            Change(app, disabled, UserState.Deleting);
+            await cancelled.Task.WaitAsync(Timeout, Token);
+            Assert.IsTrue(db.Users.Any(u => u.UserId == Member));
+            Assert.AreEqual(HttpStatusCode.Conflict, (await owner.GetAsync(Target, Token)).StatusCode);
+            Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync("/api/account/storage", Token)).StatusCode);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        Task requests = Task.WhenAll(read, write, scan);
+        await requests.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await Until(() => !db.Users.Any(u => u.UserId == Member));
+        db.ChangeTracker.Clear();
+        AuthenticationTestHost.Credentials(app).AddAccount(AddMember(db, Member));
+        var replacement = await owner.GetFromJsonAsync<JsonElement>(Target, Token);
+        var overrides = replacement.GetProperty("overrides");
+        Assert.AreEqual(JsonValueKind.Null, overrides.GetProperty("storageBytes").ValueKind);
+        Assert.AreEqual(JsonValueKind.Null, overrides.GetProperty("historyCount").ValueKind);
     }
 
     [TestMethod]
@@ -341,7 +404,7 @@ public class UserDeletionTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task DisabledAccount_StillCleansHistory_DeletionWaitsForRetention(bool embedded)
+    public async Task DisabledAccount_StillCleansHistory_DeletionCancelsRetention(bool embedded)
     {
         await using var app = Prepare(embedded);
         await app.StartAsync(Token);
@@ -360,8 +423,8 @@ public class UserDeletionTests
         await Until(() => db.HistoryRecords.Any(r => r.UserId == Member && r.IsDeleted && !r.Stared));
         Assert.IsFalse(db.HistoryRecords.AsNoTracking().Single(r => r.Stared).IsDeleted);
         Change(app, disabled, UserState.Deleting);
-        Assert.IsTrue(db.UserHistorySettings.Any(s => s.UserId == Member));
-        await cleanup.WaitAsync(Timeout, Token);
+        // Cancellation must interrupt the ten-second delay between retention batches.
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(5), Token);
         await Until(() => !db.Users.Any(u => u.UserId == Member));
         Assert.IsFalse(db.HistoryRecords.Any(r => r.UserId == Member));
     }

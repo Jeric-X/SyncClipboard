@@ -650,13 +650,15 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await expired.Select(r => r.UserId).Distinct().ToListAsync(token);
         foreach (var userId in users)
         {
-            using var work = _tracker.TryTrack(userId);
-            if (work is null || !await CanCleanAsync(userId, token))
-                continue;
+            await _tracker.RunBackgroundAsync(userId, async token =>
+            {
+                if (!await CanCleanAsync(userId, token))
+                    return;
 
-            // Recheck eligibility after any in-flight restore has finished.
-            using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
-            await expired.Where(r => r.UserId == userId).ExecuteDeleteAsync(token);
+                // Recheck eligibility after any in-flight restore has finished.
+                using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+                await expired.Where(r => r.UserId == userId).ExecuteDeleteAsync(token);
+            }, token);
         }
     }
 
@@ -668,21 +670,20 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            using var work = _tracker.TryTrack(userId);
-            if (work is null)
-                continue;
+            await _tracker.RunBackgroundAsync(userId, async token =>
+            {
+                // Read the policy inside the tracked operation. The ID may have been reused since enumeration.
+                var policy = await _dbContext.UserHistorySettings.AsNoTracking().SingleOrDefaultAsync(row =>
+                    row.UserId == userId && _dbContext.Users.Any(u => u.UserId == row.UserId && u.State != UserState.Deleting), token);
+                if (policy is null)
+                    return;
 
-            // Read the policy inside the tracked operation. The ID may have been reused since enumeration.
-            var policy = await _dbContext.UserHistorySettings.AsNoTracking().SingleOrDefaultAsync(row =>
-                row.UserId == userId && _dbContext.Users.Any(u => u.UserId == row.UserId && u.State != UserState.Deleting), token);
-            if (policy is null)
-                continue;
-
-            var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
-            // A legacy retention period can extend beyond the earliest representable timestamp.
-            if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
-                await cleanup.RemoveExpiredInBatchesAsync(token);
-            await cleanup.SetRecordsMaxCount(policy.MaxSavedHistoryCount, token);
+                var cleanup = new HistoryManagerHelper<HistoryRecordEntity, DateTime>(new CleanupRepository(this, policy));
+                // A legacy retention period can extend beyond the earliest representable timestamp.
+                if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
+                    await cleanup.RemoveExpiredInBatchesAsync(token);
+                await cleanup.SetRecordsMaxCount(policy.MaxSavedHistoryCount, token);
+            }, token);
         }
     }
 
@@ -861,37 +862,39 @@ public class HistoryService(ServerDbContext dbContext,
         var users = await _dbContext.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
         foreach (var userId in users)
         {
-            using var work = _tracker.TryTrack(userId);
-            if (work is null || !await CanCleanAsync(userId, token))
-                continue;
-
-            var root = _profileEnv.GetUserHistoryDir(userId);
-            if (!Directory.Exists(root))
-                continue;
-
-            using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
-            var active = await RecordsFor(userId)
-                .Where(r => !r.IsDeleted)
-                .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
-                .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
-            try
+            await _tracker.RunBackgroundAsync(userId, async token =>
             {
-                foreach (var directory in Directory.EnumerateDirectories(root))
+                if (!await CanCleanAsync(userId, token))
+                    return;
+
+                var root = _profileEnv.GetUserHistoryDir(userId);
+                if (!Directory.Exists(root))
+                    return;
+
+                using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+                var active = await RecordsFor(userId)
+                    .Where(r => !r.IsDeleted)
+                    .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
+                    .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
+                try
                 {
-                    token.ThrowIfCancellationRequested();
-                    var name = Path.GetFileName(directory);
-                    var parts = name.Split('_', 2);
-                    if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
+                    foreach (var directory in Directory.EnumerateDirectories(root))
                     {
-                        using var change = _usage.Track(userId, directory, token);
-                        DeleteOrphanedFolder(directory);
+                        token.ThrowIfCancellationRequested();
+                        var name = Path.GetFileName(directory);
+                        var parts = name.Split('_', 2);
+                        if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
+                        {
+                            using var change = _usage.Track(userId, directory, token);
+                            DeleteOrphanedFolder(directory);
+                        }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger?.LogWarning(ex, "Cannot enumerate history directories under {Root}.", root);
-            }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger?.LogWarning(ex, "Cannot enumerate history directories under {Root}.", root);
+                }
+            }, token);
         }
     }
 
