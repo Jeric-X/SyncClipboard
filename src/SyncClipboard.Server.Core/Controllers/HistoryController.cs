@@ -212,6 +212,10 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             problem.Extensions["code"] = "history_data_invalid";
             return UnprocessableEntity(problem);
         }
+        catch (HistoryQuotaException ex)
+        {
+            return ex.ToResult();
+        }
         catch (Exception ex) when (token.IsCancellationRequested == false)
         {
             return StatusCode(500, $"Internal server error: {ex.Message}");
@@ -351,21 +355,19 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             return BadRequest(ex.Message);
         }
 
-        var (updated, server) = await _historyService.Update(User.GetUserId(), type, hash, dto, token);
-
-        if (updated is null)
+        try
         {
-            return NotFound();
+            var (updated, server) = await _historyService.Update(User.GetUserId(), type, hash, dto, token);
+            if (updated is null)
+                return NotFound();
+
+            var payload = server?.ToUpdateDto();
+            return updated.Value ? Ok(payload) : Conflict(payload);
         }
-
-        var payload = server?.ToUpdateDto();
-
-        if (updated.Value)
+        catch (HistoryQuotaException ex)
         {
-            return Ok(payload);
+            return ex.ToResult();
         }
-
-        return Conflict(payload);
     }
 
     // GET api/history/statistics

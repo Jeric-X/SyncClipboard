@@ -19,6 +19,7 @@ public class GroupProfile : Profile
     private string? _transferDataName = null;
     private string? _transferDataPath;
     private string? _pendingExtraction;
+    public string? PendingExtractionDirectory => _pendingExtraction;
     private string[]? _files;
     public string[] Files => _files ?? [];
 

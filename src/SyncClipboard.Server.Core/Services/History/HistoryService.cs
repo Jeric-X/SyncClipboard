@@ -17,7 +17,8 @@ public class HistoryService(ServerDbContext dbContext,
     IHubContext<SyncClipboardHub, ISyncClipboardClient> hubContext,
     ILogger<HistoryService>? logger = null,
     PendingUploadStore? uploads = null,
-    CurrentClipboardStore? clipboard = null)
+    CurrentClipboardStore? clipboard = null,
+    StorageQuotaService? quotas = null)
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
@@ -26,7 +27,7 @@ public class HistoryService(ServerDbContext dbContext,
     private readonly CurrentClipboardStore? _clipboard = clipboard;
     private readonly ServerDbContext _dbContext = dbContext;
     private readonly IProfileEnv _profileEnv = profileEnv;
-    private readonly HistoryStorageUsage _usage = new(dbContext, profileEnv, logger);
+    private readonly HistoryStorageUsage _usage = new(dbContext, profileEnv, logger, quotas);
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext = hubContext;
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
@@ -97,10 +98,14 @@ public class HistoryService(ServerDbContext dbContext,
             new DateTimeOffset(existing.LastModified), dto.LastModified.Value))
             return false;
 
-        if (existing.IsDeleted && dto.IsDelete is false
-            && (!AttachmentPathsAreLocal(existing)
-                || !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token)))
-            return null;
+        if (existing.IsDeleted && dto.IsDelete is false)
+        {
+            if (!AttachmentPathsAreLocal(existing)
+                || !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token))
+                return null;
+
+            await _usage.CheckAsync(existing.UserId, true, 0, token);
+        }
 
         existing.LastModified = ResolveModificationTime(existing, dto.IsDelete, dto.LastModified.Value.UtcDateTime);
         ApplyOptionalUpdateFields(existing, dto);
@@ -264,8 +269,13 @@ public class HistoryService(ServerDbContext dbContext,
 
         // Orphan cleanup must not see the new directory before the record is saved.
         using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+        var directory = Profile.QueryGetWorkingDir(historyDir, type, hash);
+        var active = await RecordsFor(userId).AnyAsync(r => !r.IsDeleted && r.Type == type
+            && EF.Functions.Collate(r.Hash, "NOCASE") == hash, token);
+        await _usage.CheckUploadAsync(userId, profile, directory, transferData?.Path, !active, token);
+
         HistoryRecordEntity entity;
-        using (profile.HasTransferData ? _usage.Track(userId, Profile.QueryGetWorkingDir(historyDir, type, hash), token) : null)
+        using (profile.HasTransferData ? _usage.Track(userId, directory, token) : null)
         {
             try
             {
@@ -496,7 +506,7 @@ public class HistoryService(ServerDbContext dbContext,
 
         if (transferFileStream is not null)
         {
-            await SaveTransferDataAsync(existing, incomingTransferDataHash, transferFileStream, token);
+            await SaveTransferDataAsync(existing, incomingTransferDataHash, transferFileStream, addsRecord: true, token);
             return;
         }
 
@@ -505,6 +515,7 @@ public class HistoryService(ServerDbContext dbContext,
         {
             throw new ArgumentException("Needs tranfer data.");
         }
+        await _usage.CheckAsync(existing.UserId, true, 0, token);
     }
 
     private async Task<HistoryRecordDto> AddNewRecordDto(
@@ -515,7 +526,7 @@ public class HistoryService(ServerDbContext dbContext,
 
         if (transferFileStream != null)
         {
-            await SaveTransferDataAsync(entity, declaredTransferDataHash, transferFileStream, token);
+            await SaveTransferDataAsync(entity, declaredTransferDataHash, transferFileStream, !entity.IsDeleted, token);
         }
         else
         {
@@ -525,6 +536,7 @@ public class HistoryService(ServerDbContext dbContext,
             {
                 throw new ArgumentException("Local data is missing or does not match the profile hash.");
             }
+            await _usage.CheckAsync(userId, !entity.IsDeleted, 0, token);
         }
 
         await _dbContext.HistoryRecords.AddAsync(entity, token);
@@ -557,7 +569,7 @@ public class HistoryService(ServerDbContext dbContext,
 
     private async Task SaveTransferDataAsync(
         HistoryRecordEntity entity, string? declaredTransferDataHash,
-        Stream transferFileStream, CancellationToken token)
+        Stream transferFileStream, bool addsRecord, CancellationToken token)
     {
         var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
         var profile = entity.ToProfile(historyDir);
@@ -580,7 +592,11 @@ public class HistoryService(ServerDbContext dbContext,
             await profile.SetTransferData(new FileHashInfo(path, hash), true, token);
             var verifiedHash = profile.TransferDataHash
                 ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
+
             var directory = Profile.QueryGetWorkingDir(historyDir, profile.Type, await profile.GetHash(token));
+            if (addsRecord)
+                await _usage.CheckUploadAsync(entity.UserId, profile, directory, path, true, token);
+
             using var change = _usage.Track(entity.UserId, directory, token);
             profile.MoveTransferData(historyDir);
             var persistentInfo = await profile.Persist(historyDir, token);

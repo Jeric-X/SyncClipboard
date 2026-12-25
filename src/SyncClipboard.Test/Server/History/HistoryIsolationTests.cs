@@ -39,6 +39,7 @@ public class HistoryIsolationTests
         _env = _scope.ServiceProvider.GetRequiredService<ServerEnvProvider>();
         _db.Users.Add(new() { UserId = Member, UserName = Owner, PasswordHash = "unused", PasswordChangeRequired = false });
         _db.UserHistorySettings.Add(new() { UserId = Member });
+        _db.UserStorageQuotas.Add(new() { UserId = Member, UsedBytes = 0 });
         await _db.SaveChangesAsync(Token);
     }
 

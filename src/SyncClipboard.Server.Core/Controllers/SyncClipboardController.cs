@@ -184,6 +184,10 @@ public class SyncClipboardController(
             {
                 await _historyService.AddProfile(userId, newProfile, token, upload?.File);
             }
+            catch (HistoryQuotaException ex)
+            {
+                return ex.ToResult();
+            }
             catch (HistoryTransferDataException ex)
             {
                 return BadRequest(ex.Message);
