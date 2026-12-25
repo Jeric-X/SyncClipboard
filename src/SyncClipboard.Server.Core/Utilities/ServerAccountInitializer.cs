@@ -57,9 +57,11 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
                 continue;
 
             var hash = DatabaseCredentialChecker.HashInitialPassword(name, password);
+            var revision = Guid.NewGuid().ToString("N");
             var count = db.Users.Where(user => user.Role == UserRole.Owner && user.UserId == owner.UserId &&
                 user.UserName == owner.UserName && user.PasswordHash == owner.PasswordHash)
                 .ExecuteUpdate(setters => setters
+                    .SetProperty(user => user.Revision, revision)
                     .SetProperty(user => user.UserName, name)
                     .SetProperty(user => user.PasswordHash, hash)
                     .SetProperty(user => user.PasswordChangeRequired, true)
