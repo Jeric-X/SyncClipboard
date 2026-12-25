@@ -135,7 +135,7 @@ public class StorageUsageTests
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             Assert.AreEqual(12000L, await reader.GetInstanceUsedBytesAsync(timeout.Token));
             if (recalculate)
-                Assert.IsNotNull(await history.RecalculateUsageAsync(Owner, timeout.Token));
+                Assert.IsNotNull(await reader.RecalculateUsageAsync(history, Owner, timeout.Token));
         }
         finally
         {
@@ -145,7 +145,7 @@ public class StorageUsageTests
 
         // Concurrent changes can skew a scan. A repeat after the upload must reflect the settled files.
         if (recalculate)
-            Assert.AreEqual(27000L, await history.RecalculateUsageAsync(Owner, Token));
+            Assert.AreEqual(27000L, await reader.RecalculateUsageAsync(history, Owner, Token));
         Assert.AreEqual(27000L, await reader.GetInstanceUsedBytesAsync(Token));
     }
 
