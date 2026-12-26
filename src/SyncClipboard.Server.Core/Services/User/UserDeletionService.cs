@@ -7,7 +7,7 @@ using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services.User;
 
-internal sealed class UserDeletionService(
+public sealed class UserDeletionService(
     IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, AuthenticationFailureLimiter limiter,
     ServerEnvProvider env, CurrentClipboardStore clipboard, PendingUploadStore uploads,
     IHostApplicationLifetime lifetime, ILogger<UserDeletionService> logger) : IHostedService

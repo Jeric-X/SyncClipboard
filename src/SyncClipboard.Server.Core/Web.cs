@@ -101,8 +101,7 @@ public class Web
             {
                 o.JsonSerializerOptions.Encoder = JavaScriptEncoder.Create(UnicodeRanges.All);
             })
-            .AddApplicationPart(typeof(SyncClipboardController).Assembly)
-            .ConfigureApplicationPartManager(parts => parts.FeatureProviders.Add(new UserManagementFeature()));
+            .AddApplicationPart(typeof(SyncClipboardController).Assembly);
 
         services.AddMemoryCache();
         services.AddSignalR();

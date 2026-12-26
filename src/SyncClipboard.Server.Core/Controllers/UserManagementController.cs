@@ -1,29 +1,19 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.ApplicationParts;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.User;
 using System.Data.Common;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
-// MVC discovers public controllers by default. Keep the management services internal.
-internal sealed class UserManagementFeature : IApplicationFeatureProvider<ControllerFeature>
-{
-    public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
-        feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
-}
-
 [ApiController]
 [Route("api/admin/users")]
 [Authorize(Policy = WebAuthentication.CookieOnly, Roles = WebAuthentication.OwnerRole)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
-internal sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
+public sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
 {
     private static readonly JsonSerializerOptions Input = new()
     {
