@@ -87,6 +87,7 @@ public class Web
     {
         var services = builder.Services;
         var standalone = initializeEmbedded is null;
+        builder.AddServerLogging(standalone);
         AddManagementServices(services);
 
         services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = int.MaxValue);
@@ -155,6 +156,10 @@ public class Web
             await next(http);
         });
 
+        // Include rejected requests and WebUI requests handled before authorization.
+        app.UseWhen(ShouldLogRequest, branch =>
+            branch.UseRequestLogging(values => values["id"] as string ?? values["userId"] as string));
+
         if (app.Environment.IsDevelopment() || useSwagger)
         {
             app.UseSwagger();
@@ -164,18 +169,6 @@ public class Web
         if (!WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
 
-        // Register before authorization so rejected requests are logged too.
-        app.UseWhen(http =>
-        {
-            var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-            return action?.ControllerTypeInfo.AsType() == typeof(UserManagementController);
-        }, branch => branch.UseMiddleware<RequestLoggingMiddleware>("id"));
-        app.UseWhen(http =>
-        {
-            var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-            return action?.ControllerTypeInfo.AsType() == typeof(StorageController) &&
-                action.MethodInfo.Name is nameof(StorageController.SaveLimits) or nameof(StorageController.SaveOverrides);
-        }, branch => branch.UseMiddleware<RequestLoggingMiddleware>("userId"));
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(UserOperations.TrackRequestAsync);
@@ -183,6 +176,26 @@ public class Web
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 
         return app;
+    }
+
+    private static bool ShouldLogRequest(HttpContext http)
+    {
+        var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+        if (action is null)
+            return true;
+
+        var controller = action.ControllerTypeInfo.AsType();
+        if (controller == typeof(SyncClipboardController))
+        {
+            // Clipboard JSON and the WebDAV file transfers belong to the same sync operation.
+            return action.MethodInfo.Name is not (nameof(SyncClipboardController.GetSyncProfile)
+                or nameof(SyncClipboardController.PutSyncProfile) or nameof(SyncClipboardController.PropfindRoot)
+                or nameof(SyncClipboardController.FileFolderEnsure) or nameof(SyncClipboardController.DeleteFileFolder)
+                or nameof(SyncClipboardController.GetFileFromFolder) or nameof(SyncClipboardController.PutFileToFolder));
+        }
+        return controller != typeof(HistoryController) || action.MethodInfo.Name is not (
+            nameof(HistoryController.Get) or nameof(HistoryController.GetTransferData) or nameof(HistoryController.QueryHistory)
+            or nameof(HistoryController.Put) or nameof(HistoryController.Update));
     }
 
     public static WebApplication ConfigureEmbedded(ServerPara serverConfig, Action<ServerDbContext> initialize,

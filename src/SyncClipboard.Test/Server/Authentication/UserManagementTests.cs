@@ -7,16 +7,12 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Controllers;
-using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
-using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -41,38 +37,20 @@ public class UserManagementTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
-    private sealed class TestLogger : ILogger<RequestLoggingMiddleware>, ILogger<UserAccountService>
-    {
-        public ConcurrentQueue<string> Messages { get; } = new();
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            Messages.Enqueue($"{formatter(state, exception)} {exception}");
-            if (state is IEnumerable<KeyValuePair<string, object?>> fields)
-                Messages.Enqueue(string.Join(" ", fields));
-        }
-    }
-
     private sealed class ManagementFeature : IApplicationFeatureProvider<ControllerFeature>
     {
         public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
             feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
     }
 
-    private WebApplication Configure(bool embedded, TestLogger? logger = null)
+    private WebApplication Configure(bool embedded, bool verboseRequests = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection();
+        if (verboseRequests)
+            builder.Configuration["Logging:Serilog:LogLevel:Microsoft.AspNetCore"] = "Information";
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        if (logger is not null)
-        {
-            builder.Services.AddSingleton<ILogger<RequestLoggingMiddleware>>(logger);
-            builder.Services.AddSingleton<ILogger<UserAccountService>>(logger);
-        }
         builder.Services.AddControllers().ConfigureApplicationPartManager(parts =>
             parts.FeatureProviders.Add(new ManagementFeature()));
         if (embedded)
@@ -144,34 +122,38 @@ public class UserManagementTests
     [DataRow(true)]
     public async Task AccountLogs_ExcludeCredentialsAndClipboardContent(bool embedded)
     {
-        var logger = new TestLogger();
-        await using var app = Configure(embedded, logger);
-        await app.StartAsync(Token);
-        var cookies = new CookieContainer();
-        using var owner = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
+        string[] secrets;
+        await using (var app = Configure(embedded, verboseRequests: true))
         {
-            BaseAddress = new Uri(app.Urls.Single())
-        };
-        owner.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
-        await InitializeOwner(owner);
-        var ticket = cookies.GetCookies(owner.BaseAddress)[0].Value;
-        using var sync = Client(app);
-        var basic = Convert.ToBase64String("owner:ready"u8);
-        sync.DefaultRequestHeaders.Authorization = new("Basic", basic);
-        (await sync.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "clipboard-marker" }, Token))
-            .EnsureSuccessStatusCode();
-        using var denied = await sync.GetAsync(Users, Token);
-        var invalid = new { userName = "private-name", password = "private-password" };
-        using var rejected = await owner.PostAsJsonAsync(Users, invalid, Token);
-        var (user, password) = await Create(owner, "成员/Member");
-        using var reset = await Change(owner, user, "/reset-password", HttpStatusCode.OK);
-        var issued = await reset.Content.ReadFromJsonAsync<Issued>(Token);
-        await app.StopAsync(Token);
+            await app.StartAsync(Token);
+            var cookies = new CookieContainer();
+            using var owner = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
+            {
+                BaseAddress = new Uri(app.Urls.Single())
+            };
+            owner.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+            await InitializeOwner(owner);
+            var ticket = cookies.GetCookies(owner.BaseAddress)[0].Value;
+            using var sync = Client(app);
+            var basic = Convert.ToBase64String("owner:ready"u8);
+            sync.DefaultRequestHeaders.Authorization = new("Basic", basic);
+            (await sync.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "clipboard-marker" }, Token))
+                .EnsureSuccessStatusCode();
+            using var denied = await sync.GetAsync(Users + "?token=private-query", Token);
+            var invalid = new { userName = "private-name", password = "private-password" };
+            using var rejected = await owner.PostAsJsonAsync(Users, invalid, Token);
+            var (user, password) = await Create(owner, "成员/Member");
+            using var reset = await Change(owner, user, "/reset-password", HttpStatusCode.OK);
+            var issued = await reset.Content.ReadFromJsonAsync<Issued>(Token);
+            await app.StopAsync(Token);
+            secrets = [ticket, basic, password, issued!.TemporaryPassword, _host.Owner().PasswordHash,
+                user.Revision, user.UserName, invalid.userName, invalid.password, "private-query", "clipboard-marker"];
+        }
 
-        var log = string.Join(Environment.NewLine, logger.Messages);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(log));
-        string[] secrets = [ticket, basic, password, issued!.TemporaryPassword, _host.Owner().PasswordHash,
-            user.Revision, user.UserName, invalid.userName, invalid.password, "clipboard-marker"];
+        var directory = Path.Combine(_host.Root, "server", "logs");
+        var log = string.Join(Environment.NewLine, Directory.GetFiles(directory, "*.log").Select(File.ReadAllText));
+        Assert.Contains("api/admin/users", log);
+        Assert.Contains("create_user", log);
         foreach (var secret in secrets)
             Assert.DoesNotContain(secret, log);
     }

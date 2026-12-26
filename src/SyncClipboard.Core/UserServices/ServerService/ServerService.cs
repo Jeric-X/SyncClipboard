@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
@@ -10,6 +11,7 @@ using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Utilities;
 using System.Net;
+using ILogger = SyncClipboard.Core.Interfaces.ILogger;
 
 namespace SyncClipboard.Core.UserServices.ServerService;
 
@@ -221,14 +223,14 @@ public class ServerService : Service
                 return checker.ResetOwner(scope.ServiceProvider.GetRequiredService<ServerDbContext>(), expectedVersion);
             });
             committed = true;
-            _logger.Write(LOG_TAG, "Local server owner credentials reset successfully.");
+            app.Logger.LogInformation("Local server owner credentials reset successfully.");
             WatchCredentials(checker);
             Changed?.Invoke();
             return string.Empty;
         }
         catch (Exception ex)
         {
-            _logger.Write(LOG_TAG, ex.GetType().Name);
+            Application?.Logger.LogError("Local server owner reset failed ({ExceptionType}).", ex.GetType().Name);
             return committed ? Strings.ServerResetDisplayFailed : Strings.ServerResetFailed;
         }
         finally

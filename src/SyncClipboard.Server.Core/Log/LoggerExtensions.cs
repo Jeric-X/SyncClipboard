@@ -18,6 +18,6 @@ internal static class LoggerExtensions
         }
     }
 
-    private static string? ValidId(string? id) =>
+    internal static string? ValidId(string? id) =>
         id is { Length: > 0 and <= 255 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? id : null;
 }
