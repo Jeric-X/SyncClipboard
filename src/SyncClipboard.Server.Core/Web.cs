@@ -187,6 +187,20 @@ public class Web
             }
         );
 
+        try
+        {
+            ConfigureEmbeddedEndpoints(builder, serverConfig);
+            return Configure(builder, serverConfig.DiagnoseMode, webRoot, initialize);
+        }
+        catch (Exception ex)
+        {
+            ServerLogging.LogStartupFailure(builder.Environment.ContentRootPath, ex);
+            throw;
+        }
+    }
+
+    private static void ConfigureEmbeddedEndpoints(WebApplicationBuilder builder, ServerPara serverConfig)
+    {
         if (serverConfig.EnableCustomConfigurationFile)
         {
             var configFile = serverConfig.CustomConfigurationFilePath;
@@ -220,7 +234,5 @@ public class Web
                 serverOptions.ListenAnyIP(serverConfig.Port, OptionAction);
             });
         }
-
-        return Configure(builder, serverConfig.DiagnoseMode, webRoot, initialize);
     }
 }
