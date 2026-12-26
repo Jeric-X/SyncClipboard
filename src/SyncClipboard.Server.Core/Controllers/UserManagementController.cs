@@ -16,8 +16,6 @@ namespace SyncClipboard.Server.Core.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
 internal sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
 {
-    internal static readonly object CreatedUserId = new();
-
     private static readonly JsonSerializerOptions Input = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -47,7 +45,6 @@ internal sealed class UserManagementController(UserAccountService accounts, User
     {
         var request = body.Deserialize<CreateRequest>(Input);
         var (user, temporaryPassword) = accounts.Create(User, request?.UserName, token);
-        HttpContext.Items[CreatedUserId] = user.UserId;
         return StatusCode(201, new { user = ToSummary(user), temporaryPassword });
     });
 

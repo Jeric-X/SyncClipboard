@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Hubs;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
@@ -16,7 +17,6 @@ using SyncClipboard.Server.Core.Utilities;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
@@ -164,7 +164,18 @@ public class Web
         if (!WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
 
-        app.Use(LogManagementRequestAsync);
+        // Register before authorization so rejected requests are logged too.
+        app.UseWhen(http =>
+        {
+            var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+            return action?.ControllerTypeInfo.AsType() == typeof(UserManagementController);
+        }, branch => branch.UseMiddleware<RequestLoggingMiddleware>("id"));
+        app.UseWhen(http =>
+        {
+            var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+            return action?.ControllerTypeInfo.AsType() == typeof(StorageController) &&
+                action.MethodInfo.Name is nameof(StorageController.SaveLimits) or nameof(StorageController.SaveOverrides);
+        }, branch => branch.UseMiddleware<RequestLoggingMiddleware>("userId"));
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(UserOperations.TrackRequestAsync);
@@ -172,59 +183,6 @@ public class Web
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 
         return app;
-    }
-
-    // Authorization and request validation can reject a call before the controller runs.
-    private static async Task LogManagementRequestAsync(HttpContext http, RequestDelegate next)
-    {
-        var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-        ILogger logger;
-        if (action?.ControllerTypeInfo.AsType() == typeof(UserManagementController))
-            logger = http.RequestServices.GetRequiredService<ILogger<UserManagementController>>();
-        else if (action?.ControllerTypeInfo.AsType() == typeof(StorageController) &&
-            action.MethodInfo.Name is nameof(StorageController.SaveLimits) or nameof(StorageController.SaveOverrides))
-            logger = http.RequestServices.GetRequiredService<ILogger<StorageController>>();
-        else
-        {
-            await next(http);
-            return;
-        }
-
-        var status = StatusCodes.Status500InternalServerError;
-        string? exceptionType = null;
-        try
-        {
-            await next(http);
-            status = http.Response.StatusCode;
-        }
-        catch (Microsoft.AspNetCore.Http.BadHttpRequestException ex)
-        {
-            // Kestrel may reject the body before setting the response status.
-            status = ex.StatusCode;
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // Exception messages may contain request data.
-            exceptionType = ex.GetType().Name;
-            throw;
-        }
-        finally
-        {
-            var result = status switch
-            {
-                >= 200 and < 300 => "success",
-                >= 400 and < 500 => "denied",
-                _ => "failed"
-            };
-            var actor = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var target = http.Items[UserManagementController.CreatedUserId] as string;
-            if (status is not (401 or 403 or 404))
-                target ??= http.Request.RouteValues["id"] as string ?? http.Request.RouteValues["userId"] as string;
-
-            logger.LogAccountOperation(actor, target,
-                $"{action.ControllerTypeInfo.Name}.{action.MethodInfo.Name}", result, exceptionType ?? $"http_{status}");
-        }
     }
 
     public static WebApplication ConfigureEmbedded(ServerPara serverConfig, Action<ServerDbContext> initialize,

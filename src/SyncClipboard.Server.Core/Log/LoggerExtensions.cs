@@ -1,13 +1,13 @@
-namespace SyncClipboard.Server.Core;
+namespace SyncClipboard.Server.Core.Log;
 
 internal static class LoggerExtensions
 {
-    internal static void LogAccountOperation(this ILogger logger, string? actor, string? target, string operation,
+    internal static void LogOperation(this ILogger logger, string? actor, string? target, string operation,
         string result, string reason = "ok")
     {
         try
         {
-            logger.LogWarning("Account operation {TimestampUtc:O} actor={Actor} target={TargetId} " +
+            logger.LogWarning("Operation {TimestampUtc:O} actor={Actor} target={TargetId} " +
                 "operation={Operation} result={Result} reason={Reason}",
                 DateTimeOffset.UtcNow, actor is "@system" or "@local" ? actor : ValidId(actor) ?? "@anonymous",
                 ValidId(target), operation, result, reason);

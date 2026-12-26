@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Utilities;
@@ -10,10 +11,12 @@ namespace SyncClipboard.Server.Core.Services.User;
 internal sealed record UserSummary(string UserId, string UserName, bool IsOwner, UserState State,
     bool PasswordChangeRequired, string Revision);
 
-internal sealed class UserAccountService(IServiceScopeFactory scopes, DatabaseCredentialChecker credentials)
+internal sealed class UserAccountService(
+    IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, ILogger<UserAccountService> logger)
 {
-    public (UserSummary User, string TemporaryPassword) Create(ClaimsPrincipal actor, string? name, CancellationToken token) =>
-        credentials.WithManager(actor, check =>
+    public (UserSummary User, string TemporaryPassword) Create(ClaimsPrincipal actor, string? name, CancellationToken token)
+    {
+        var (account, temporaryPassword) = credentials.WithManager(actor, check =>
         {
             if (!UserNameValidator.IsValidNewName(name))
                 throw new UserManagementException(400, "invalid_username");
@@ -46,6 +49,10 @@ internal sealed class UserAccountService(IServiceScopeFactory scopes, DatabaseCr
             transaction.Commit();
             return (credentials.AddAccount(user, created: true), password);
         }, token);
+
+        logger.LogOperation(actor.GetUserId(), account.UserId, "create_user", "success");
+        return (account, temporaryPassword);
+    }
 
     private static string AllocateId(string name, HashSet<string> occupied, CancellationToken token)
     {

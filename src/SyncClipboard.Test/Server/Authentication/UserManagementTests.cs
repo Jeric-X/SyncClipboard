@@ -10,8 +10,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SyncClipboard.Server.Core;
 using SyncClipboard.Server.Core.Controllers;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using System.Collections.Concurrent;
@@ -39,7 +41,7 @@ public class UserManagementTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
-    private sealed class TestLogger : ILogger<UserManagementController>
+    private sealed class TestLogger : ILogger<RequestLoggingMiddleware>, ILogger<UserAccountService>
     {
         public ConcurrentQueue<string> Messages { get; } = new();
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -60,14 +62,17 @@ public class UserManagementTests
             feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
     }
 
-    private WebApplication Configure(bool embedded, ILogger<UserManagementController>? logger = null)
+    private WebApplication Configure(bool embedded, TestLogger? logger = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         if (logger is not null)
-            builder.Services.AddSingleton(logger);
+        {
+            builder.Services.AddSingleton<ILogger<RequestLoggingMiddleware>>(logger);
+            builder.Services.AddSingleton<ILogger<UserAccountService>>(logger);
+        }
         builder.Services.AddControllers().ConfigureApplicationPartManager(parts =>
             parts.FeatureProviders.Add(new ManagementFeature()));
         if (embedded)
