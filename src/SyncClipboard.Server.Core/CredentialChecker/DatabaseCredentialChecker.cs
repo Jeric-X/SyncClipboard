@@ -6,7 +6,6 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Text;
@@ -24,7 +23,6 @@ internal enum CredentialChangeResult
 public sealed class DatabaseCredentialChecker : ICredentialChecker
 {
     private const int MaxWebSessions = 32;
-    private const int MaxUserNameRunes = 64;
 
     // Leave room for Base64 expansion and other headers in subsequent Basic requests.
     private const int MaxCredentialBytes = 16 * 1024;
@@ -103,7 +101,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         lock (_indexGate)
         {
             var account = _byId.GetValueOrDefault(user.UserId);
-            if (!ValidName(user.UserName) || (!created && _byName.ContainsKey(user.UserName))
+            if (!UserNameValidator.IsValidExistingName(user.UserName)
+                || (!created && _byName.ContainsKey(user.UserName))
                 || account?.Version is { State: not UserState.Deleting })
                 throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
@@ -346,7 +345,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             return (CredentialChangeResult.Unauthorized, retryAfter);
 
         if (userName != version.UserName)
-            ValidateNewName(version, userName, MaxCredentialBytes);
+            UserNameValidator.ValidateRename(version.UserName, userName, MaxCredentialBytes);
         if (string.IsNullOrWhiteSpace(newPassword) ||
             Encoding.UTF8.GetByteCount(userName) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes ||
             VerifyPassword(version, newPassword))
@@ -402,49 +401,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (version is null || version.PasswordChangeRequired)
             return CredentialChangeResult.Unauthorized;
 
-        ValidateNewName(version, userName, version.MaxUserNameBytes);
+        UserNameValidator.ValidateRename(version.UserName, userName, version.MaxUserNameBytes);
         var updated = version.WithCredentials(userName, version.PasswordHash);
         return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.UserName, userName)), token);
     }
-
-    private static void ValidateNewName(CredentialVersion version, string userName, int maxBytes)
-    {
-        if (!IsValidNewName(userName) || userName == version.UserName || Encoding.UTF8.GetByteCount(userName) > maxBytes)
-            throw new ArgumentException("Choose a different, valid username that fits in the Basic header.", nameof(userName));
-    }
-
-    internal static bool IsValidNewName([NotNullWhen(true)] string? name) =>
-        GetNewNameError(name) is null;
-
-    internal static string? GetNewNameError(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return "must not be empty.";
-        if (char.IsWhiteSpace(name[0]) || char.IsWhiteSpace(name[^1]))
-            return "does not support leading or trailing whitespace.";
-        if (IsUserNameTooLong(name))
-            return $"must not exceed {MaxUserNameRunes} characters.";
-
-        foreach (var rune in name.EnumerateRunes())
-        {
-            if (rune.Value == ':' || IsInvisible(rune))
-            {
-                var character = rune.Value == ':' ? "':' (U+003A)" : $"U+{rune.Value:X4}";
-                return $"does not support {character}.";
-            }
-        }
-        return null;
-    }
-
-    // Include Braille Pattern Blank and Default_Ignorable_Code_Point ranges not covered by Format
-    // (Unicode DerivedCoreProperties.txt).
-    private static bool IsInvisible(Rune rune) =>
-        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format ||
-        rune.Value == 0x2800 ||
-        rune.Value is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or
-            0x2065 or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or
-            (>= 0xE0000 and <= 0xE0FFF);
 
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
     {
@@ -665,17 +626,12 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal static bool IsUserNameTooLong(string name) => name.EnumerateRunes().Count() > MaxUserNameRunes;
-
     internal static string HashInitialPassword([NotNull] string? name, string? password)
     {
-        if (!ValidName(name) || string.IsNullOrWhiteSpace(password))
+        if (!UserNameValidator.IsValidExistingName(name) || string.IsNullOrWhiteSpace(password))
             throw new InvalidDataException(
                 "Check SYNCCLIPBOARD_USERNAME (non-blank, without ':') and SYNCCLIPBOARD_PASSWORD (non-blank).");
 
         return Hasher.HashPassword(name, password);
     }
-
-    private static bool ValidName([NotNullWhen(true)] string? name) =>
-        !string.IsNullOrWhiteSpace(name) && !name.Contains(':');
 }

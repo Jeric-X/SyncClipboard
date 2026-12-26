@@ -15,7 +15,7 @@ internal sealed class UserAccountService(IServiceScopeFactory scopes, DatabaseCr
     public (UserSummary User, string TemporaryPassword) Create(ClaimsPrincipal actor, string? name, CancellationToken token) =>
         credentials.WithManager(actor, check =>
         {
-            if (!DatabaseCredentialChecker.IsValidNewName(name))
+            if (!UserNameValidator.IsValidNewName(name))
                 throw new UserManagementException(400, "invalid_username");
 
             using var scope = scopes.CreateScope();

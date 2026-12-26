@@ -11,7 +11,7 @@ interface Account {
 // Enable the management routes in production together with the server endpoints.
 export const managementEnabled = import.meta.env.DEV
 
-// Match DatabaseCredentialChecker.IsValidNewName without modifying the submitted name.
+// Match UserNameValidator.IsValidNewName without modifying the submitted name.
 export function validNewUserName(name: string) {
   return (
     name.length > 0 &&
