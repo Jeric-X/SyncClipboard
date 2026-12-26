@@ -108,7 +108,8 @@ const en = {
   source: 'Source code on GitHub',
   issues: 'Report an issue',
   history: 'History',
-  historyHint: 'These rules apply to server history. Each device has its own local settings.',
+  historyHint:
+    'Set up automatic history cleanup. Devices with history sync enabled also delete the corresponding local records.',
   retention: 'Retention rules',
   count: 'Record limit',
   countHint: 'Enter 0 for no limit.',
@@ -281,7 +282,7 @@ const zh: typeof en = {
   source: 'GitHub 源码',
   issues: '反馈问题',
   history: '历史记录',
-  historyHint: '设置服务器的清理规则。各设备的本地保留设置独立生效。',
+  historyHint: '设置历史记录自动清理规则。启用历史同步的设备也会同步删除对应的本地记录。',
   retention: '保留规则',
   count: '记录上限',
   countHint: '设为 0 则不限条数',
