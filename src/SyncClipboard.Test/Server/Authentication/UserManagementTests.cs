@@ -54,9 +54,10 @@ public class UserManagementTests
         }, TextWriter.Null);
     }
 
-    private static HttpClient Client(WebApplication app)
+    private static HttpClient Client(WebApplication app, CookieContainer? cookies = null)
     {
-        var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var handler = new HttpClientHandler { CookieContainer = cookies ?? new() };
+        var client = new HttpClient(handler) { BaseAddress = new Uri(app.Urls.Single()) };
         client.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
         return client;
     }
@@ -138,12 +139,6 @@ public class UserManagementTests
         Assert.AreEqual(HttpStatusCode.Conflict, write.StatusCode);
         using var logout = await browser.DeleteAsync("/api/session", Token);
         Assert.AreEqual(HttpStatusCode.Conflict, logout.StatusCode);
-        var login = new { userName = "owner", password = "ready" };
-        using var replacement = await browser.PostAsJsonAsync("/api/session", login, Token);
-        Assert.AreEqual(HttpStatusCode.Conflict, replacement.StatusCode);
-        Assert.IsFalse(replacement.Headers.TryGetValues("Set-Cookie", out _));
-        using var loginError = await replacement.Content.ReadFromJsonAsync<JsonDocument>(Token);
-        Assert.AreEqual("session_changed", loginError!.RootElement.GetProperty("code").GetString());
 
         browser.DefaultRequestHeaders.Remove(header);
         browser.DefaultRequestHeaders.Add(header, current.Headers.GetValues(header).Single());
@@ -156,6 +151,36 @@ public class UserManagementTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task Login_WithStalePageMarkerReplacesCurrentSessionOnlyOnSuccess(bool embedded)
+    {
+        const string header = "X-SyncClipboard-Session";
+        await using var app = Configure(embedded);
+        await app.StartAsync(Token);
+        var cookies = new CookieContainer();
+        using var browser = Client(app, cookies);
+        await InitializeOwner(browser);
+        var (member, password) = await Create(browser, "member");
+        using var owner = await browser.GetAsync("/api/account", Token);
+        await Login(browser, member.UserName, password);
+
+        using var previous = Client(app);
+        previous.DefaultRequestHeaders.Add("Cookie", cookies.GetCookieHeader(browser.BaseAddress!));
+        browser.DefaultRequestHeaders.Add(header, owner.Headers.GetValues(header).Single());
+        await Login(browser, "owner", "wrong", HttpStatusCode.Unauthorized);
+        using var current = await previous.GetFromJsonAsync<JsonDocument>("/api/account", Token);
+        Assert.AreEqual(member.UserName, current!.RootElement.GetProperty("userName").GetString());
+
+        await Login(browser, "owner", "ready");
+        browser.DefaultRequestHeaders.Remove(header);
+        using var replaced = await previous.GetAsync("/api/account", Token);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, replaced.StatusCode);
+        using var users = await browser.GetAsync(Users, Token);
+        Assert.AreEqual(HttpStatusCode.OK, users.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task AccountLogs_ExcludeCredentialsAndClipboardContent(bool embedded)
     {
         string[] secrets;
@@ -163,14 +188,10 @@ public class UserManagementTests
         {
             await app.StartAsync(Token);
             var cookies = new CookieContainer();
-            using var owner = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
-            {
-                BaseAddress = new Uri(app.Urls.Single())
-            };
-            owner.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+            using var owner = Client(app, cookies);
             await Login(owner, "owner", "initial");
             await Setup(owner, "owner", "private-login-password");
-            var ticket = cookies.GetCookies(owner.BaseAddress)[0].Value;
+            var ticket = cookies.GetCookies(owner.BaseAddress!)[0].Value;
             var change = new { currentPassword = "private-current-password", newPassword = "private-new-password" };
             using var failed = await owner.PutAsJsonAsync("/api/account/password", change, Token);
             Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);

@@ -34,11 +34,6 @@ public class AccountController(DatabaseCredentialChecker credentials,
             return StatusCode(StatusCodes.Status403Forbidden);
 
         token.ThrowIfCancellationRequested();
-        // Login allows anonymous requests, so a rejected cookie alone cannot stop a stale page.
-        var previous = await HttpContext.AuthenticateAsync(WebAuthentication.Cookie);
-        if (Request.Headers.ContainsKey(WebAuthentication.SessionMarker) && !previous.Succeeded)
-            return Conflict(new { code = WebAuthentication.SessionChanged });
-
         var source = AuthenticationSource.GetIpAddress(HttpContext);
         var (account, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
         if (retryAfter > TimeSpan.Zero)
@@ -49,6 +44,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
         if (account is null)
             return Unauthorized();
 
+        var previous = await HttpContext.AuthenticateAsync(WebAuthentication.Cookie);
         var cookie = options.Get(WebAuthentication.Cookie);
         var now = (cookie.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var expires = now + cookie.ExpireTimeSpan;
