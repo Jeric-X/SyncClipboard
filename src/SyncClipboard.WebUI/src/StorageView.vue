@@ -423,6 +423,8 @@ void load(refresh)
                   :id="f.label"
                   v-model="f.input"
                   v-model:unit="f.unit"
+                  :disabled="disabled"
+                  @update:unit="error = undefined"
                   :units="f.capacity && (f.input || server) ? unitOptions : undefined"
                   :unit-label="t('storageUnit', { field: t(f.label) })"
                   :aria-invalid="!!fieldError(f)"

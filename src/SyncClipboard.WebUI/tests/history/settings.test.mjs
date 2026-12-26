@@ -10,7 +10,8 @@ const defaults = {
 }
 
 async function selectUnit(page, label) {
-  await page.getByRole('combobox', { name: 'Time unit' }).selectOption({ label })
+  await page.getByRole('combobox', { name: 'Time unit' }).click()
+  await page.getByRole('option', { name: label, exact: true }).click()
 }
 
 async function historyPage(t, respond) {
@@ -50,7 +51,7 @@ test('Limits, time units and independent protection switches round-trip', async 
   assert.equal(await count.inputValue(), '1000')
   assert.equal(page.url(), origin + 'settings/history')
   assert.equal(await duration.inputValue(), '0')
-  assert.equal(await unit.locator('option:checked').innerText(), 'Days')
+  assert.equal(await unit.innerText(), 'Days')
   assert(await save.isDisabled())
   await count.fill('0')
   await tagged.click()
@@ -69,7 +70,7 @@ test('Limits, time units and independent protection switches round-trip', async 
   await undo.click()
   assert.equal(await count.inputValue(), '0')
   assert.equal(await duration.inputValue(), '7')
-  assert.equal(await unit.locator('option:checked').innerText(), 'Days')
+  assert.equal(await unit.innerText(), 'Days')
   assert.equal(await titled.getAttribute('aria-checked'), 'true')
   assert.equal(await tagged.getAttribute('aria-checked'), 'false')
   await tagged.click()
@@ -84,7 +85,7 @@ test('Limits, time units and independent protection switches round-trip', async 
     await commit(13 * factor)
     await page.reload()
     assert.equal(await duration.inputValue(), '13')
-    assert.equal(await unit.locator('option:checked').innerText(), label)
+    assert.equal(await unit.innerText(), label)
   }
   assert.equal(stored.protectTaggedRecords, true)
   assert.equal(stored.protectTitledRecords, false)
@@ -93,7 +94,7 @@ test('Limits, time units and independent protection switches round-trip', async 
   await commit(4294967295)
   await page.reload()
   assert.equal(await duration.inputValue(), '4294967295')
-  assert.equal(await unit.locator('option:checked').innerText(), 'Minutes')
+  assert.equal(await unit.innerText(), 'Minutes')
   await duration.fill('0')
   await commit(0)
 })

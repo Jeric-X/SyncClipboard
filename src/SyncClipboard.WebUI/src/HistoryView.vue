@@ -139,6 +139,7 @@ void loadHistory()
               v-model="draft.duration"
               v-model:unit="draft.unit"
               :units="units"
+              :disabled="busy"
               :unit-label="t('unit')"
               aria-describedby="duration-hint"
               :aria-invalid="invalidDuration"
