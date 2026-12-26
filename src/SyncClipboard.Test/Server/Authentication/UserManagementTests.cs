@@ -132,10 +132,14 @@ public class UserManagementTests
                 BaseAddress = new Uri(app.Urls.Single())
             };
             owner.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
-            await InitializeOwner(owner);
+            await Login(owner, "owner", "initial");
+            await Setup(owner, "owner", "private-login-password");
             var ticket = cookies.GetCookies(owner.BaseAddress)[0].Value;
+            var change = new { currentPassword = "private-current-password", newPassword = "private-new-password" };
+            using var failed = await owner.PutAsJsonAsync("/api/account/password", change, Token);
+            Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
             using var sync = Client(app);
-            var basic = Convert.ToBase64String("owner:ready"u8);
+            var basic = Convert.ToBase64String("owner:private-login-password"u8);
             sync.DefaultRequestHeaders.Authorization = new("Basic", basic);
             (await sync.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "clipboard-marker" }, Token))
                 .EnsureSuccessStatusCode();
@@ -146,7 +150,8 @@ public class UserManagementTests
             using var reset = await Change(owner, user, "/reset-password", HttpStatusCode.OK);
             var issued = await reset.Content.ReadFromJsonAsync<Issued>(Token);
             await app.StopAsync(Token);
-            secrets = [ticket, basic, password, issued!.TemporaryPassword, _host.Owner().PasswordHash,
+            secrets = [ticket, basic, "private-login-password", change.currentPassword, change.newPassword,
+                password, issued!.TemporaryPassword, _host.Owner().PasswordHash,
                 user.Revision, user.UserName, invalid.userName, invalid.password, "private-query", "clipboard-marker"];
         }
 

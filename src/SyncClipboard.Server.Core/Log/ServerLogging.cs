@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -10,8 +11,9 @@ namespace SyncClipboard.Server.Core.Log;
 
 internal static class ServerLogging
 {
-    // Never render exception messages, request scopes or arbitrary properties into the file.
-    private const string Output = "{Timestamp:O} [{Level:u3}] {SourceContext} {Message:lj} {ExceptionType}{NewLine}";
+    // Omit raw exceptions and scopes. Framework messages may contain their own exception details.
+    private const string Output =
+        "{Timestamp:O} [{Level:u3}] {SourceContext} {Message:lj}{RequestParameters:l} {ExceptionType}{NewLine}";
 
     internal static void AddServerLogging(this WebApplicationBuilder builder, bool standalone)
     {
@@ -48,6 +50,7 @@ internal static class ServerLogging
             }
             return config.CreateLogger();
         });
+        builder.Services.Configure<MvcOptions>(options => options.Filters.Add<RequestParameterFilter>());
         builder.Services.AddSingleton<DiagnosticContext>();
         builder.Services.AddSingleton<ILoggerProvider>(sp => new SerilogLoggerProvider(sp.GetRequiredService<Serilog.ILogger>()));
         builder.Logging.AddFilter<SerilogLoggerProvider>(null, LogLevel.Information);

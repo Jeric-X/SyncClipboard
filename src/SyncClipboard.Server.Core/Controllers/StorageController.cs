@@ -6,7 +6,6 @@ using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Services.User;
 using System.Data.Common;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
@@ -22,11 +21,6 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
     private const string Account = "api/account/storage";
     private const string Admin = "api/admin/storage";
     private const string Target = Admin + "/users/{userId}";
-    private static readonly JsonSerializerOptions Input = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        AllowDuplicateProperties = false
-    };
 
     [HttpGet(Account)]
     public Task<IActionResult> GetAccount(CancellationToken token) => GetUserAsync(User.GetUserId(), false, token);
@@ -64,25 +58,17 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPut(Admin + "/limits")]
-    public Task<IActionResult> SaveLimits([FromBody] JsonElement body, CancellationToken token) => ExecuteAsync(async () =>
+    public Task<IActionResult> SaveLimits([FromBody] InstanceQuota limits, CancellationToken token) => ExecuteAsync(async () =>
     {
-        var limits = body.Deserialize<InstanceQuota>(Input);
-        if (limits is null)
-            return BadRequest();
-
         await quotas.SaveInstanceAsync(limits, token);
         return Ok(limits);
     });
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPut(Target)]
-    public Task<IActionResult> SaveOverrides(string userId, [FromBody] JsonElement body, CancellationToken token) =>
+    public Task<IActionResult> SaveOverrides(string userId, [FromBody] UserQuotaOverrides overrides, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
-            var overrides = body.Deserialize<UserQuotaOverrides>(Input);
-            if (overrides is null)
-                return BadRequest();
-
             // UserOperations holds the target until this request ends, preventing deletion and ID reuse.
             if (Request.RequireUserRevision() != credentials.GetAccountVersion(userId))
                 throw new UserManagementException(412, "stale_revision");
@@ -130,7 +116,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         {
             return StatusCode(ex.Status, new { ex.Code });
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        catch (ArgumentException)
         {
             return BadRequest();
         }
