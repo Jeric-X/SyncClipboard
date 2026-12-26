@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Services.User;
 using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -15,7 +17,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
 [RequestSizeLimit(4096)]
 public sealed class StorageController(StorageQuotaService quotas, HistoryService history,
-    ILogger<StorageController> logger) : ControllerBase
+    DatabaseCredentialChecker credentials, ILogger<StorageController> logger) : ControllerBase
 {
     private const string Account = "api/account/storage";
     private const string Admin = "api/admin/storage";
@@ -81,6 +83,10 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             if (overrides is null)
                 return BadRequest();
 
+            // UserOperations holds the target until this request ends, preventing deletion and ID reuse.
+            if (Request.RequireUserRevision() != credentials.GetAccountVersion(userId))
+                throw new UserManagementException(412, "stale_revision");
+
             return await quotas.SaveOverridesAsync(userId, overrides, token) ? Ok(overrides) : NotFound();
         });
 
@@ -119,6 +125,10 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         try
         {
             return await operation();
+        }
+        catch (UserManagementException ex)
+        {
+            return StatusCode(ex.Status, new { ex.Code });
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {

@@ -72,7 +72,8 @@ function isHistorySettings(value: unknown): value is HistorySettings {
 
 const historyDirty = ref(false)
 const account = shallowRef<Account | null>(null)
-type SessionAction = 'login' | 'logout' | 'saveHistory' | 'changeUserName' | 'changePassword' | 'manageUser'
+type SessionAction =
+  'login' | 'logout' | 'saveHistory' | 'changeUserName' | 'changePassword' | 'manageUser' | 'storage'
 const activeAction = ref<SessionAction>()
 const busy = computed(() => activeAction.value !== undefined)
 const savingHistory = computed(() => activeAction.value === 'saveHistory')

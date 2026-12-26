@@ -31,6 +31,9 @@ if (managementEnabled) {
     component: () => import('./UsersView.vue'),
     meta: { owner: true },
   })
+  const storage = () => import('./StorageView.vue')
+  router.addRoute({ path: '/settings/storage', name: 'storage', component: storage })
+  router.addRoute({ path: '/admin/storage', name: 'adminStorage', component: storage, meta: { owner: true } })
 }
 
 // Text inputs can match :focus-visible even after a pointer click.

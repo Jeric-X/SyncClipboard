@@ -162,6 +162,11 @@ public class StorageApiTests
             await SendAsync(member, Account + Recalculate, body, HttpStatusCode.BadRequest);
         }
 
+        await SendAsync(owner, Target, Overrides, HttpStatusCode.PreconditionRequired);
+        owner.DefaultRequestHeaders.IfMatch.ParseAdd("*");
+        await SendAsync(owner, Target, Overrides, HttpStatusCode.BadRequest);
+        owner.DefaultRequestHeaders.IfMatch.Clear();
+        MatchMember(owner, app);
         foreach (var body in new[]
         {
             """{"storageBytes":0}""", """{"storageBytes":-1,"historyCount":1}""",
@@ -180,6 +185,13 @@ public class StorageApiTests
         var overrides = (await SendAsync(owner, Target)).GetProperty("overrides");
         Assert.AreEqual(JsonValueKind.Null, overrides.GetProperty("storageBytes").ValueKind);
         Assert.AreEqual(JsonValueKind.Null, overrides.GetProperty("historyCount").ValueKind);
+    }
+
+    private static void MatchMember(HttpClient client, WebApplication app)
+    {
+        var revision = AuthenticationTestHost.Credentials(app).GetAccountVersion(Member);
+        Assert.IsNotNull(revision);
+        client.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{revision}\"");
     }
 
     private static void AssertUsage(JsonElement result, long bytes, int count)
@@ -215,6 +227,7 @@ public class StorageApiTests
             await File.WriteAllTextAsync(file, "private", Token);
             var limits = await SendAsync(owner, Limits, Config);
             Assert.AreEqual(99, limits.GetProperty("instanceBytes").GetInt32());
+            MatchMember(owner, app);
             var saved = await SendAsync(owner, Target, Overrides);
             Assert.AreEqual(0, saved.GetProperty("storageBytes").GetInt64());
             var self = await SendAsync(member, Account);
@@ -246,6 +259,8 @@ public class StorageApiTests
         }
 
         await using var restarted = Configure(embedded);
+        using (var accounts = _host.OpenDatabase())
+            AuthenticationTestHost.Credentials(restarted).AddAccount(accounts.Users.Single(u => u.UserId == Member));
         await restarted.StartAsync(Token);
         using var admin = await LoginAsync(restarted);
         var instance = await SendAsync(admin, Admin);
@@ -256,6 +271,7 @@ public class StorageApiTests
         Assert.AreEqual(0L, target.GetProperty("overrides").GetProperty("storageBytes").GetInt64());
         Assert.DoesNotContain("private", target.GetRawText());
         Assert.DoesNotContain("personal.txt", target.GetRawText());
+        MatchMember(admin, restarted);
         await SendAsync(admin, Target, """{"storageBytes":null,"historyCount":null}""");
         var inherited = (await SendAsync(admin, Target)).GetProperty("effectiveLimits");
         Assert.AreEqual(22L, inherited.GetProperty("storageBytes").GetInt64());

@@ -51,7 +51,7 @@ internal sealed class UserManagementController(UserAccountService accounts, User
     [HttpPost("{id}/reset-password")]
     public IActionResult ResetPassword(string id, CancellationToken token) => Execute(() =>
     {
-        var (user, temporaryPassword) = accounts.ResetPassword(User, id, Revision(), token);
+        var (user, temporaryPassword) = accounts.ResetPassword(User, id, Request.RequireUserRevision(), token);
         return Ok(new { user = ToSummary(user), temporaryPassword });
     });
 
@@ -66,19 +66,9 @@ internal sealed class UserManagementController(UserAccountService accounts, User
 
     private IActionResult ChangeState(string id, UserState state, CancellationToken token) => Execute(() =>
     {
-        states.ChangeState(User, id, Revision(), state, token);
+        states.ChangeState(User, id, Request.RequireUserRevision(), state, token);
         return state == UserState.Deleting ? Accepted() : NoContent();
     });
-
-    private string Revision()
-    {
-        var match = Request.Headers.IfMatch.ToString();
-        if (match.Length == 0)
-            throw new UserManagementException(428, "revision_required");
-        if (match.Length != 34 || match[0] != '"' || match[^1] != '"' || !Guid.TryParseExact(match[1..^1], "N", out _))
-            throw new UserManagementException(400, "invalid_revision");
-        return match[1..^1];
-    }
 
     private IActionResult Execute(Func<IActionResult> operation)
     {
@@ -98,5 +88,18 @@ internal sealed class UserManagementController(UserAccountService accounts, User
         {
             return StatusCode(500, new { code = "user_storage_error" });
         }
+    }
+}
+
+internal static class UserRevisionHeaders
+{
+    internal static string RequireUserRevision(this HttpRequest request)
+    {
+        var match = request.Headers.IfMatch.ToString();
+        if (match.Length == 0)
+            throw new UserManagementException(428, "revision_required");
+        if (match.Length != 34 || match[0] != '"' || match[^1] != '"' || !Guid.TryParseExact(match[1..^1], "N", out _))
+            throw new UserManagementException(400, "invalid_revision");
+        return match[1..^1];
     }
 }
