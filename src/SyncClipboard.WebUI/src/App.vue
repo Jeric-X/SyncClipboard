@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { PopoverContent, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import Picker from './Picker.vue'
@@ -11,9 +12,10 @@ const { t } = useI18n()
 const { language, theme } = usePreferences()
 const {
   account,
-  busy,
+  activeAction,
   savingHistory,
   checking,
+  toast,
   checkError,
   restore,
   checkVisibleSession,
@@ -23,6 +25,14 @@ const {
 } = useSession()
 const router = useRouter()
 const page = router.currentRoute
+const narrowScreen = window.matchMedia('(max-width: 720px)')
+const narrow = ref(narrowScreen.matches)
+const menuOpen = ref(false)
+function updateLayout() {
+  menuOpen.value = false
+  narrow.value = narrowScreen.matches
+}
+narrowScreen.addEventListener('change', updateLayout)
 const firstChange = computed(() => page.value.name === 'changePassword')
 const settings = computed(
   () =>
@@ -67,7 +77,19 @@ watch(historyDirty, (dirty, _, onCleanup) => {
   onCleanup(() => window.removeEventListener('beforeunload', beforeUnload))
 })
 
+watch(toast, (message, _, onCleanup) => {
+  if (!message) return
+  const timer = setTimeout(() => {
+    if (toast.value === message) toast.value = undefined
+  }, 5000)
+  onCleanup(() => clearTimeout(timer))
+})
+
 watch(page, restore, { immediate: true, flush: 'sync' })
+
+watch([page, signedIn], () => {
+  menuOpen.value = false
+})
 
 function onPageShow(event: PageTransitionEvent) {
   if (event.persisted) void restore()
@@ -76,6 +98,7 @@ document.addEventListener('visibilitychange', checkVisibleSession)
 window.addEventListener('pagehide', leavePage)
 window.addEventListener('pageshow', onPageShow)
 onUnmounted(() => {
+  narrowScreen.removeEventListener('change', updateLayout)
   removeGuard()
   leavePage()
   document.removeEventListener('visibilitychange', checkVisibleSession)
@@ -107,7 +130,8 @@ onUnmounted(() => {
         <button
           v-if="signedIn"
           class="logout"
-          :disabled="busy || checking"
+          :aria-busy="activeAction === 'logout'"
+          :disabled="activeAction === 'logout'"
           :aria-label="t('logout')"
           @click="confirmLeave() && logout()"
         >
@@ -116,7 +140,8 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
-    <main v-if="checking && !signedIn" class="center" role="status">
+    <p v-if="toast" class="toast" :role="toast.role">{{ t(toast.message) }}</p>
+    <main v-if="checking && !signedIn" class="center loading" role="status">
       {{ t(page.name === 'login' ? 'loading' : 'loadingSettings') }}
     </main>
     <main v-else-if="checkError" class="center">
@@ -127,62 +152,75 @@ onUnmounted(() => {
     </main>
     <main v-else-if="account && page.name !== 'login'" class="settings">
       <aside>
-        <Artwork name="server" />
-        <div>
+        <Artwork v-if="!narrow || firstChange" name="server" />
+        <svg v-else class="avatar" aria-hidden="true"><use href="#person" /></svg>
+        <div class="identity">
           <strong>{{ account.userName }}</strong>
           <p>{{ server }}</p>
         </div>
-        <nav v-if="!firstChange" :aria-label="t('settings')">
-          <RouterLink to="/settings/history">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 4v5h5M3.7 8.5A9 9 0 1 1 3 14M12 7v5l3.5 2" />
-            </svg>
-            {{ t('history') }}
-            <span v-if="historyDirty" class="dot" :aria-label="t('unsaved')" role="img"></span>
-          </RouterLink>
-          <RouterLink to="/settings/account">
-            <svg aria-hidden="true"><use href="#person" /></svg>
-            {{ t('account') }}
-          </RouterLink>
-          <RouterLink to="/settings/storage">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <ellipse cx="12" cy="5" rx="8" ry="3" />
-              <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
-            </svg>
-            {{ t('storage') }}
-          </RouterLink>
-          <RouterLink to="/settings/about">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 8v.2M11 12h1v4h1" />
-            </svg>
-            {{ t('about') }}
-          </RouterLink>
-        </nav>
-        <nav
-          v-if="!firstChange && account.isOwner === true"
-          class="admin"
-          :aria-label="t('serverManagement')"
-        >
-          <strong>{{ t('serverManagement') }}</strong>
-          <RouterLink to="/admin/users">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="9" cy="8" r="4" />
-              <path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 8m2 2a6 6 0 0 1 4 6v1" />
-            </svg>
-            {{ t('users') }}
-          </RouterLink>
-          <RouterLink to="/admin/storage">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="7" rx="2" />
-              <rect x="3" y="14" width="18" height="7" rx="2" />
-              <path d="M7 6.5h.1M7 17.5h.1" />
-            </svg>
-            {{ t('adminStorage') }}
-          </RouterLink>
-        </nav>
+        <PopoverRoot v-if="!firstChange" v-model:open="menuOpen">
+          <PopoverTrigger v-if="narrow" class="menu-trigger">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+            {{ t('menu') }}
+            <span v-if="historyDirty" class="dot" role="img" :aria-label="t('unsaved')"></span>
+          </PopoverTrigger>
+          <component
+            :is="narrow ? PopoverContent : 'div'"
+            class="settings-navigation"
+            v-bind="
+              narrow ? { align: 'end', sideOffset: 8, collisionPadding: 12, 'aria-label': t('menu') } : {}
+            "
+            @click="menuOpen = false"
+          >
+            <nav :aria-label="t('settings')">
+              <RouterLink to="/settings/history" draggable="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 4v5h5M3.7 8.5A9 9 0 1 1 3 14M12 7v5l3.5 2" />
+                </svg>
+                {{ t('history') }}
+                <span v-if="historyDirty" class="dot" :aria-label="t('unsaved')" role="img"></span>
+              </RouterLink>
+              <RouterLink to="/settings/account" draggable="false">
+                <svg aria-hidden="true"><use href="#person" /></svg>
+                {{ t('account') }}
+              </RouterLink>
+              <RouterLink to="/settings/storage" draggable="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <ellipse cx="12" cy="5" rx="8" ry="3" />
+                  <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
+                </svg>
+                {{ t('storage') }}
+              </RouterLink>
+              <RouterLink to="/settings/about" draggable="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v.2M11 12h1v4h1" />
+                </svg>
+                {{ t('about') }}
+              </RouterLink>
+            </nav>
+            <nav v-if="account.isOwner === true" class="admin" :aria-label="t('serverManagement')">
+              <strong>{{ t('serverManagement') }}</strong>
+              <RouterLink to="/admin/users" draggable="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="9" cy="8" r="4" />
+                  <path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 8m2 2a6 6 0 0 1 4 6v1" />
+                </svg>
+                {{ t('users') }}
+              </RouterLink>
+              <RouterLink to="/admin/storage" draggable="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="7" rx="2" />
+                  <rect x="3" y="14" width="18" height="7" rx="2" />
+                  <path d="M7 6.5h.1M7 17.5h.1" />
+                </svg>
+                {{ t('adminStorage') }}
+              </RouterLink>
+            </nav>
+          </component>
+        </PopoverRoot>
       </aside>
-      <section v-if="checking" role="status">{{ t('loadingSettings') }}</section>
+      <section v-if="checking" class="loading" role="status">{{ t('loadingSettings') }}</section>
       <RouterView
         v-else-if="!page.meta.owner || (account.isOwner === true && !account.passwordChangeRequired)"
       />
@@ -192,8 +230,27 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.toast {
+  position: fixed;
+  inset: auto 16px 24px;
+  margin: auto;
+  width: fit-content;
+  max-width: min(440px, 100% - 32px);
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: 0 4px 16px #0002;
+  pointer-events: none;
+  z-index: 2;
+}
+.toast[role='alert'] {
+  inset: 16px 16px auto;
+}
 nav {
   display: grid;
+  -webkit-user-select: none;
+  user-select: none;
   gap: 4px;
   margin-top: 28px;
 }
@@ -230,43 +287,74 @@ nav a[aria-current] {
 }
 @media (max-width: 720px) {
   aside {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 4px 0 16px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 22px;
   }
-  aside nav {
-    grid-column: 1 / -1;
-    order: 2;
-    margin: 0;
-    padding: 4px;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, auto);
+  .avatar {
+    width: 40px;
+    height: 40px;
+    padding: 9px;
+    color: var(--blue);
+    background: color-mix(in srgb, var(--blue) 10%, transparent);
+    border-radius: 50%;
+  }
+  .identity {
+    flex: 1;
+    min-width: 0;
+  }
+  .identity strong {
+    font-size: 16px;
+  }
+  .identity p {
+    font-size: 13px;
+    margin-top: 1px;
+  }
+  .menu-trigger {
+    flex: none;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 600;
+    padding: 10px 12px;
+    border-radius: 12px;
     background: var(--panel);
-    border-radius: 26px;
   }
-  aside .admin {
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
+  .menu-trigger svg {
+    width: 18px;
+  }
+  .menu-trigger[aria-expanded='true'] {
+    color: var(--blue);
+  }
+  :global(.settings-navigation) {
+    width: min(264px, 100vw - 24px);
+    max-height: var(--reka-popover-content-available-height);
+    overflow-y: auto;
+    background: var(--surface);
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 8px 28px #0002;
+    z-index: 5;
+  }
+  nav {
+    margin: 0;
+    gap: 2px;
+  }
+  .admin {
+    margin-top: 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
   }
   .admin strong {
-    padding: 0 6px;
-    text-align: center;
+    padding: 0 12px 4px;
+    font-size: 12px;
   }
   nav a {
-    padding: 10px 4px;
-    border-radius: 24px;
-    justify-content: center;
-    text-align: center;
-    gap: 6px;
-    font-size: 14px;
-  }
-  nav a[aria-current] {
-    background: var(--surface);
-    box-shadow: 0 1px 5px rgb(0 0 0 / 8%);
-  }
-}
-@media (max-width: 540px) {
-  nav svg {
-    display: none;
+    padding: 11px 12px;
+    font-size: 15px;
+    border-radius: 12px;
   }
 }
 </style>

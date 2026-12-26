@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends string | number">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   SelectContent,
@@ -18,6 +18,7 @@ const props = defineProps<{
   disabled?: boolean
 }>()
 const model = defineModel<T>({ required: true })
+const open = ref(false)
 const { locale } = useI18n()
 const selectedLabel = computed(() => props.options.find(item => item.value === model.value)?.label)
 const accessibleName = computed(() =>
@@ -28,7 +29,7 @@ const accessibleName = computed(() =>
 </script>
 
 <template>
-  <SelectRoot v-model="model" :disabled="disabled">
+  <SelectRoot v-model="model" v-model:open="open" :disabled="disabled">
     <SelectTrigger
       :class="$slots.default ? 'picker' : 'unit'"
       :aria-label="$slots.default ? accessibleName : label"
@@ -39,13 +40,15 @@ const accessibleName = computed(() =>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </slot>
     </SelectTrigger>
-    <SelectPortal>
+    <!-- Keep unit menus inside their modal dialog, above the browser's inert page. -->
+    <SelectPortal :disabled="!$slots.default">
       <SelectContent
         class="picker-menu"
         position="popper"
         align="end"
         :side-offset="6"
         :collision-padding="8"
+        @escape-key-down.prevent="open = false"
       >
         <SelectViewport>
           <SelectItem
@@ -68,14 +71,26 @@ const accessibleName = computed(() =>
 
 <style scoped>
 .unit {
-  min-width: 86px;
-  height: 40px;
-  padding: 0 10px;
+  position: relative;
+  height: 100%;
+  min-width: 76px;
+  padding: 0 10px 0 12px;
+  gap: 6px;
   justify-content: space-between;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 11px;
+  color: var(--muted);
+  border-radius: 0 9px 9px 0;
   font-weight: 400;
+}
+.unit::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: 65%;
+  border-left: 1px solid var(--line);
+}
+.unit:hover:not(:disabled),
+.unit[data-state='open'] {
+  background: var(--panel);
 }
 .unit svg,
 .option svg {
@@ -83,6 +98,7 @@ const accessibleName = computed(() =>
   height: 16px;
 }
 :global(.picker-menu) {
+  z-index: 2;
   overflow-y: auto;
   min-width: max(150px, var(--reka-select-trigger-width));
   max-height: var(--reka-select-content-available-height);
@@ -111,10 +127,5 @@ const accessibleName = computed(() =>
 .option[data-state='checked'] {
   color: var(--muted);
   font-weight: 600;
-}
-@media (max-width: 520px) {
-  .unit {
-    width: 116px;
-  }
 }
 </style>

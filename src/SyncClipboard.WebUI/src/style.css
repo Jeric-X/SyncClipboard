@@ -65,8 +65,14 @@ button,
   gap: 8px;
   border-radius: 28px;
 }
+.reserved {
+  visibility: hidden;
+}
 button:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
+}
+button[aria-busy='true'] {
   cursor: wait;
 }
 a {
@@ -274,6 +280,10 @@ form {
 form .action {
   margin-top: 24px;
 }
+.feedback + .save-actions,
+.login .feedback + .action {
+  margin-top: 8px;
+}
 .login .action {
   width: 100%;
   min-height: 50px;
@@ -283,11 +293,37 @@ form .action {
   color: var(--error);
   text-align: left;
 }
-.success {
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--panel);
-  color: var(--muted);
+.loading::before,
+button[aria-busy='true']::before,
+.panel[aria-busy='true']::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  flex: none;
+  animation: spin 0.75s linear infinite;
+}
+.loading::before {
+  vertical-align: -0.15em;
+  margin-right: 0.5em;
+}
+.logout[aria-busy='true'] svg {
+  display: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading::before,
+  button[aria-busy='true']::before,
+  .panel[aria-busy='true']::before {
+    animation: none;
+  }
 }
 
 .settings {

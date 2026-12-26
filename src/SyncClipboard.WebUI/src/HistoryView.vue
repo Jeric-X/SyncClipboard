@@ -2,18 +2,21 @@
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Picker from './Picker.vue'
+import FormFeedback from './FormFeedback.vue'
+import QuantityInput from './QuantityInput.vue'
+import SaveActions from './SaveActions.vue'
 import { useSession, type HistorySettings } from './session'
 
 const { t } = useI18n()
 const {
   busy,
-  notice,
+  savingHistory,
   historyDirty,
   historySettings,
   historyError,
   saveUnconfirmed,
-  restore,
+  submit,
+  activeAction,
   loadHistory,
   saveHistory,
 } = useSession()
@@ -37,7 +40,6 @@ function edit(settings: HistorySettings) {
 }
 
 const draft = ref<ReturnType<typeof edit>>()
-const saved = ref(false)
 
 function parseDigits(text: string) {
   return /^\d+$/.test(text) ? Number(text) : NaN
@@ -64,7 +66,6 @@ const invalidDuration = computed(() => {
 })
 
 watch(changes, () => {
-  saved.value = false
   historyError.value = undefined
 })
 
@@ -81,14 +82,12 @@ watch([changes, historySettings, saveUnconfirmed], ([next, original]) => {
 })
 
 function undo() {
-  if (saveUnconfirmed.value) void restore()
+  if (saveUnconfirmed.value) void submit('reloadHistory', loadHistory, historyError)
   else if (historySettings.value) draft.value = edit(historySettings.value)
 }
 
 watch(historySettings, (current, previous) => {
-  if (!current) return
-  if (!previous) draft.value = edit(current)
-  else saved.value = true
+  if (current && (!previous || activeAction.value === 'reloadHistory')) draft.value = edit(current)
 })
 
 function save() {
@@ -104,48 +103,48 @@ void loadHistory()
   <section>
     <h1>{{ t('history') }}</h1>
     <p>{{ t('historyHint') }}</p>
-    <p v-if="notice" class="status" role="alert">{{ t(notice) }}</p>
     <form v-if="draft" method="post" @submit.prevent="save">
       <fieldset :disabled="busy">
         <legend>{{ t('retention') }}</legend>
         <div class="group">
-          <label class="row">
+          <label class="row limit">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5" />
             </svg>
-            <span>
-              {{ t('count') }}
-              <small id="count-hint">{{ t('countHint') }}</small>
-            </span>
-            <input
+            <FormFeedback :heading="t('count')" :reserve="['countHint', 'invalidCount']">
+              <span id="count-hint" v-if="invalidCount" role="alert">{{ t('invalidCount') }}</span>
+              <span id="count-hint" v-else>{{ t('countHint') }}</span>
+            </FormFeedback>
+            <QuantityInput
               v-model="draft.count"
-              inputmode="numeric"
               :aria-label="t('count')"
               aria-describedby="count-hint"
               :aria-invalid="invalidCount"
             />
           </label>
-          <p v-if="invalidCount" role="alert" class="status">{{ t('invalidCount') }}</p>
-          <div class="row duration">
+          <div class="row limit">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 4v5h5M3.7 8.5A9 9 0 1 1 3 14M12 7v5l3.5 2" />
             </svg>
-            <span>
-              <label for="duration">{{ t('duration') }}</label>
-              <small id="duration-hint">{{ t('durationHint') }}</small>
-            </span>
-            <div class="quantity">
-              <input
-                id="duration"
-                v-model="draft.duration"
-                inputmode="numeric"
-                aria-describedby="duration-hint"
-                :aria-invalid="invalidDuration"
-              />
-              <Picker v-model="draft.unit" :label="t('unit')" :options="units" :disabled="busy" />
-            </div>
+            <FormFeedback
+              :heading="t('duration')"
+              label-for="duration"
+              :reserve="['durationHint', 'invalidDuration']"
+            >
+              <span id="duration-hint" v-if="invalidDuration" role="alert">{{ t('invalidDuration') }}</span>
+              <span id="duration-hint" v-else>{{ t('durationHint') }}</span>
+            </FormFeedback>
+            <QuantityInput
+              id="duration"
+              v-model="draft.duration"
+              v-model:unit="draft.unit"
+              :units="units"
+              :disabled="busy"
+              :unit-label="t('unit')"
+              aria-describedby="duration-hint"
+              :aria-invalid="invalidDuration"
+            />
           </div>
-          <p v-if="invalidDuration" role="alert" class="status">{{ t('invalidDuration') }}</p>
         </div>
       </fieldset>
       <fieldset :disabled="busy">
@@ -175,23 +174,44 @@ void loadHistory()
           <circle cx="12" cy="12" r="9" />
           <path d="M12 11v5m0-9v.3" />
         </svg>
-        {{ t('protectionHint') }}
+        <FormFeedback
+          :reserve="[
+            'protectionHint',
+            'historyRejected',
+            'historyLoadFailed',
+            ['historySaveFailed', 'unconfirmedHint'],
+            ['unavailable', 'unconfirmedHint'],
+            ['timeout', 'unconfirmedHint'],
+          ]"
+        >
+          <span v-if="historyError" role="alert">{{ t(historyError) }}</span>
+          <span v-if="saveUnconfirmed && !busy && historyError !== 'historyLoadFailed'" role="status">
+            {{ t('unconfirmedHint') }}
+          </span>
+          <span v-else-if="!historyError">{{ t('protectionHint') }}</span>
+        </FormFeedback>
       </p>
-      <p v-if="historyError" role="alert" class="status">{{ t(historyError) }}</p>
-      <p v-if="saveUnconfirmed && !busy" role="status">{{ t('unconfirmedHint') }}</p>
-      <div class="actions">
-        <span v-if="saved" role="status">{{ t('saved') }}</span>
-        <button v-if="historyDirty" type="button" :disabled="busy" @click="undo">{{ t('undo') }}</button>
-        <button class="action" :disabled="busy || !historyDirty || invalidCount || invalidDuration">
-          {{ t('saveHistory') }}
+      <SaveActions
+        :label="t('saveHistory')"
+        :saving="savingHistory"
+        :disabled="busy || !historyDirty || invalidCount || invalidDuration"
+      >
+        <button
+          :class="{ reserved: !historyDirty }"
+          type="button"
+          :disabled="busy"
+          :aria-busy="activeAction === 'reloadHistory'"
+          @click="undo"
+        >
+          {{ t(historyError === 'historyLoadFailed' ? 'retry' : 'undo') }}
         </button>
-      </div>
+      </SaveActions>
     </form>
     <template v-else-if="historyError">
       <p class="status" role="alert">{{ t(historyError) }}</p>
       <button class="action retry" :disabled="busy" @click="loadHistory">{{ t('retry') }}</button>
     </template>
-    <p v-else role="status">{{ t('loadingHistory') }}</p>
+    <p v-else class="loading" role="status">{{ t('loadingHistory') }}</p>
   </section>
 </template>
 
@@ -205,7 +225,6 @@ fieldset + fieldset {
   padding: 0 20px;
 }
 .row,
-.actions,
 .hint {
   display: flex;
   align-items: center;
@@ -226,38 +245,18 @@ fieldset + fieldset {
 .row > span {
   flex: auto;
 }
-small {
-  display: block;
-  font-weight: 400;
-  margin-top: 3px;
+.row .feedback {
+  width: auto;
+  min-width: 0;
+  margin-top: 0;
   font-size: 13px;
 }
-input {
-  flex: none;
-  width: 134px;
-  height: 40px;
-  padding: 0 10px;
-  text-align: right;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-input[aria-invalid='true'] {
-  border-color: var(--error);
-}
-.group .status {
-  margin: 0;
-  padding-bottom: 16px;
-}
-.duration {
+div.limit {
   cursor: default;
 }
-.quantity {
-  display: flex;
+.limit .quantity {
   flex: none;
-  gap: 8px;
+  width: 232px;
 }
 .switch {
   flex: none;
@@ -283,75 +282,41 @@ input[aria-invalid='true'] {
   gap: 7px;
   font-size: 13px;
 }
+.hint .feedback {
+  margin: 0;
+  font-size: inherit;
+}
 .hint svg {
   width: 16px;
   height: 19px;
 }
-.actions,
 .retry {
   margin-top: 22px;
-}
-.actions {
-  justify-content: flex-end;
-  color: var(--muted);
-  gap: 20px;
-}
-.actions .action {
-  margin: 0;
-}
-.actions .action:disabled {
-  background: color-mix(in srgb, var(--blue) 12%, transparent);
-  color: var(--muted);
-  opacity: 1;
-  cursor: not-allowed;
-}
-.actions span {
-  margin-right: auto;
 }
 @media (max-width: 720px) {
   .group {
     padding: 0 14px;
   }
   .row {
+    --heading-size: 15px;
     font-size: 15px;
     gap: 9px;
   }
-  input {
-    width: 116px;
-    font-size: 16px;
-    padding: 0 6px;
-  }
-  .actions {
-    gap: 12px;
-  }
-  .actions .action {
-    flex: 1;
-    padding: 0 12px;
-  }
-  .actions button {
-    min-height: 44px;
-  }
 }
-@media (max-width: 520px) {
-  .duration {
+@media (max-width: 560px) {
+  .limit {
     flex-wrap: wrap;
   }
-  .duration > span {
+  .limit > .feedback {
     flex: 1;
   }
-  .quantity {
+  .limit .quantity {
     width: 100%;
-  }
-  .quantity input {
-    flex: 1;
   }
 }
 @media (max-width: 365px) {
   .row svg {
     display: none;
-  }
-  .actions {
-    font-size: 14px;
   }
 }
 </style>

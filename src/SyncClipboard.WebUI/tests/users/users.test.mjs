@@ -17,6 +17,7 @@ async function visit(t, respond, account = () => ({ json: owner })) {
   const page = await openPage(t, (method, path, body) => {
     if (path === '/api/account') return account()
     if (path.startsWith(users)) return respond(method, path, body)
+    if (path.startsWith('/api/admin/storage/users/')) return { status: 503 }
     return { status: 404 }
   })
   await page.goto(origin + 'admin/users')
@@ -24,7 +25,8 @@ async function visit(t, respond, account = () => ({ json: owner })) {
 }
 
 async function confirm(page, name, submit = name) {
-  await button(page, name).click()
+  await page.getByRole('listitem').filter({ hasText: user.userId }).getByRole('button').click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText(user.userName).waitFor()
   assert(await button(dialog, 'Cancel').evaluate(el => el === document.activeElement))
@@ -67,7 +69,15 @@ test('Only the username is submitted and temporary passwords disappear on close 
     return { status: path === users ? 201 : 200, json: { user: created, temporaryPassword: 'test-only' } }
   })
   await page.getByText('Server owner').waitFor()
-  assert.equal(await page.getByRole('listitem').getByRole('button').count(), 0)
+  const ownerActions = page.getByRole('listitem').getByRole('button')
+  assert.equal(await ownerActions.count(), 1)
+  await ownerActions.press('Enter')
+  assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), [
+    'Edit account limits',
+    'Recalculate usage',
+  ])
+  await page.keyboard.press('Escape')
+  await ownerActions.and(page.locator(':focus')).waitFor()
   await button(page, 'Create user').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox').fill(user.userName)
@@ -77,7 +87,8 @@ test('Only the username is submitted and temporary passwords disappear on close 
   assert.deepEqual(writes, [['POST', users, { userName: user.userName }]])
   await button(dialog, 'Close').click()
   assert.equal(await page.getByText('test-only').count(), 0)
-  await page.getByText('Password change required').waitFor()
+  const createdRow = page.getByRole('listitem').filter({ hasText: user.userId })
+  await createdRow.getByText('Password change required').waitFor()
   await confirm(page, 'Reset password')
   await dialog.getByText('test-only').waitFor()
   assert.equal(writes[1][1], users + '/member/reset-password')
@@ -123,7 +134,6 @@ test('Disable, enable and deletion use the confirmed version and track cleanup t
   assert.equal(deletes, 1)
   await confirm(page, 'Retry cleanup', 'Delete permanently')
   await page.getByRole('list').getByText(user.userName).waitFor({ state: 'detached' })
-  await page.getByText('Account deleted.').waitFor()
   assert.equal(deletes, 2)
 })
 
@@ -146,7 +156,7 @@ test('Stale versions and lost responses reload without replaying the operation',
   })
   await confirm(page, 'Reset password')
   await page.getByText(/result is unknown/).waitFor()
-  await page.locator('fieldset:enabled').waitFor()
+  await button(page, 'Create user').and(page.locator(':enabled')).waitFor()
   assert.equal(writes, 2)
   assert.equal(reads, 3)
 })
@@ -161,7 +171,7 @@ test('Leaving cancels old reads and a revoked session cannot retain the list', a
   await page.getByText(user.userName).waitFor()
   const pending = Promise.withResolvers()
   await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
-  await button(page, 'Refresh').click()
+  await page.reload({ waitUntil: 'domcontentloaded' })
   const read = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', r => r === read.request())
   await page.getByRole('link', { name: 'About' }).click()
@@ -171,7 +181,7 @@ test('Leaving cancels old reads and a revoked session cannot retain the list', a
   await page.goBack()
   await page.getByText(user.userName).waitFor()
   expired = true
-  await button(page, 'Refresh').click()
+  await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForURL('**/login')
   assert.equal(await page.getByText(user.userName).count(), 0)
 })
@@ -186,7 +196,7 @@ test('An in-flight reset cannot display credentials after restoring the page', a
   await restoreCachedPage(page)
   await cancelled
   await write.fulfill({ json: { user, temporaryPassword: 'late-response' } })
-  await button(page, 'Reset password').waitFor()
+  await button(page, 'Actions for ' + user.userName).waitFor()
   assert.equal(await page.getByRole('dialog').count(), 0)
   assert.equal(await page.getByText('late-response').count(), 0)
 })
@@ -228,7 +238,7 @@ test(
     const logout = Promise.withResolvers()
     await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
     await page.route('**/api/session', route => logout.resolve(route), { times: 1 })
-    await button(page, 'Refresh').click()
+    await page.reload({ waitUntil: 'domcontentloaded' })
     const read = await pending.promise
     const cancelled = page.waitForEvent('requestfailed', r => r === read.request())
     await button(page, 'Sign out').click()
@@ -238,8 +248,8 @@ test(
     await request.fulfill({ status: 500 })
     await page.getByText(/Could not sign out/).waitFor()
     await page.getByText('member-2').waitFor()
-    assert.equal(checks, 2)
-    await button(page, 'Refresh').click()
+    assert.equal(checks, 3)
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await page.getByText('member-3').waitFor()
   },
 )
@@ -293,7 +303,7 @@ test('All username forms reject invisible characters and surrounding whitespace 
   const page = await openPage(t, (method, path, data) => {
     if (method !== 'GET') {
       writes.push(data.userName)
-      return { status: 400 }
+      return { status: 400, json: { code: 'username_taken' } }
     }
     return { json: path === users ? [owner] : account }
   })
@@ -321,7 +331,7 @@ test('All username forms reject invisible characters and surrounding whitespace 
   await rejected(name, save)
   await name.fill(legacyName)
   await save.click()
-  await page.getByText(/Choose a different password/).waitFor()
+  await page.getByText('This username is already in use.').waitFor()
   assert.deepEqual(writes, [legacyName])
 })
 
@@ -330,10 +340,43 @@ test('Account IDs distinguish visually identical usernames in the list and confi
   const second = { ...user, userName: 'Jose\u0301', userId: 'jose' }
   const page = await visit(t, () => ({ json: [owner, first, second] }))
   const row = page.getByRole('listitem').filter({ has: page.getByText(second.userId, { exact: true }) })
-  await button(row, 'Reset password').click()
+  await row.getByRole('button').click()
+  await page.getByRole('menuitem', { name: 'Reset password' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText(second.userId, { exact: true }).waitFor()
   const request = page.waitForRequest(r => r.method() === 'POST')
   await button(dialog, 'Reset password').click()
   assert.equal(new URL((await request).url()).pathname, users + '/jose/reset-password')
+})
+
+test('A dropped or timed-out list update keeps existing users but revoked access clears them', async t => {
+  const deleting = { ...user, state: 'deleting' }
+  let list = { json: [owner, deleting] }
+  const page = await openPage(t, (_, path) => {
+    if (path === '/api/account') return { json: owner }
+    if (path === users) return list
+    return { status: 503 }
+  })
+  await page.clock.install()
+  await page.goto(origin + 'admin/users')
+  await page.getByText('Deleting…').waitFor()
+  await page.route('**/api/admin/users', route => route.abort(), { times: 1 })
+  await page.clock.fastForward(3000)
+  await page.getByText(/Could not update users/).waitFor()
+  assert(await page.getByText(user.userName).isVisible())
+
+  const pending = Promise.withResolvers()
+  await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
+  await page.clock.fastForward(3000)
+  const read = await pending.promise
+  const cancelled = page.waitForEvent('requestfailed', request => request === read.request())
+  await page.clock.fastForward(60000)
+  await cancelled
+  await read.fulfill(unauthorized)
+  assert(await page.getByText(user.userName).isVisible())
+  assert.equal(await page.getByText(/Could not update users/).count(), 0)
+  list = { status: 403 }
+  await page.clock.fastForward(3000)
+  await page.waitForURL('**/settings/history')
+  assert.equal(await page.getByRole('listitem').count(), 0)
 })

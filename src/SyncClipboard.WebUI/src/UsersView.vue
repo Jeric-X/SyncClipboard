@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FormFeedback from './FormFeedback.vue'
 import { useRouter } from 'vue-router'
+import UserRow from './UserRow.vue'
 import type { Message } from './preferences'
 import {
   isAdminUser,
@@ -15,14 +17,14 @@ import {
 
 const { t } = useI18n()
 const router = useRouter()
-const { pageSignal, endSession, busy, submit, notice } = useSession()
+const { pageSignal, endSession, busy, activeAction, submit, notice, toast } = useSession()
 const signal = pageSignal()
 const users = shallowRef<AdminUser[]>()
 const loading = ref(false)
 const loadError = ref<Message>()
 const result = ref<Message>()
+let listStale = false
 let poll: ReturnType<typeof setTimeout> | undefined
-let deletionId: string | undefined
 
 const actions = {
   resetUser: 'reset-password',
@@ -61,16 +63,20 @@ function lostAccess(status: number) {
 }
 
 function trackDeletion(list: AdminUser[]) {
-  if (deletionId) {
-    const target = list.find(user => user.userId === deletionId)
-    if (target?.deletionFailed || target?.state !== 'deleting') {
-      result.value = target ? undefined : 'deleteComplete'
-      deletionId = undefined
-    }
-  }
   if (list.some(user => user.state === 'deleting' && !user.deletionFailed)) {
     poll = setTimeout(refresh, 3000)
   }
+}
+
+function listUnavailable(message: Message) {
+  if (!users.value) {
+    loadError.value = message
+    return
+  }
+  // Keep the last good rows and any open quota draft during a transient outage.
+  if (!listStale) toast.value = { message: 'listStale', role: 'alert' }
+  listStale = true
+  trackDeletion(users.value)
 }
 
 async function refresh() {
@@ -81,13 +87,15 @@ async function refresh() {
   try {
     const { status, data } = await listUsers(signal)
     if (signal.aborted || lostAccess(status)) return
+    if (status >= 500) return listUnavailable('listFailed')
+    listStale = false
+    if (toast.value?.message === 'listStale') toast.value = undefined
     users.value = data
     if (!data) loadError.value = 'listFailed'
     else trackDeletion(data)
   } catch (error) {
     if (signal.aborted) return
-    users.value = undefined
-    loadError.value = requestError(error)
+    listUnavailable(requestError(error))
   } finally {
     if (!signal.aborted) loading.value = false
   }
@@ -97,7 +105,6 @@ async function open(action: Operation) {
   if (signal.aborted || loading.value || busy.value) return
   clearTimeout(poll)
   result.value = undefined
-  deletionId = undefined
   operation.value = action
   await nextTick()
   if (!signal.aborted) dialog.value?.showModal()
@@ -149,10 +156,8 @@ function confirm(action: Operation) {
           if (signal.aborted) return
           dialog.value?.querySelector('button')?.focus()
         } else result.value = 'userUnknown'
-      } else if (action.kind === 'deleteUser' && status === 202) {
-        deletionId = action.target.userId
-        result.value = 'deleteAccepted'
-      } else if (status !== 204) result.value = 'userUnknown'
+      } else if (status !== 204 && !(action.kind === 'deleteUser' && status === 202))
+        result.value = 'userUnknown'
     } catch (error) {
       if (signal.aborted) return
       result.value = requestError(error) === 'timeout' ? 'userTimeout' : 'userUnknown'
@@ -170,56 +175,23 @@ void refresh()
   <section>
     <div class="toolbar">
       <h1>{{ t('users') }}</h1>
-      <button :disabled="busy || loading" @click="refresh">{{ t('refreshUsers') }}</button>
       <button class="action" :disabled="busy || loading || !users" @click="open({ kind: 'createUser' })">
         {{ t('createUser') }}
       </button>
     </div>
     <p v-if="notice" role="alert" class="status">{{ t(notice) }}</p>
-    <p v-if="result === 'deleteAccepted' || result === 'deleteComplete'" role="status" class="success">
-      {{ t(result) }}
-    </p>
-    <p v-else-if="result" role="alert" class="status">{{ t(result) }}</p>
+    <p v-if="result" role="alert" class="status">{{ t(result) }}</p>
     <p v-if="loadError" role="alert" class="status">{{ t(loadError) }}</p>
-    <p v-else-if="loading && !users" role="status">{{ t('loadingUsers') }}</p>
+    <p v-else-if="loading && !users" class="loading" role="status">{{ t('loadingUsers') }}</p>
     <ul v-if="users">
-      <li v-for="user in users" :key="user.userId">
-        <div>
-          <bdi class="name">{{ user.userName }}</bdi>
-          <small class="identifier">{{ user.userId }}</small>
-          <small v-if="user.isOwner">{{ t('owner') }}</small>
-          <small v-else-if="user.deletionFailed" class="danger">{{ t('cleanupFailed') }}</small>
-          <small v-else-if="user.state === 'deleting'">{{ t('deleting') }}</small>
-          <small v-else-if="user.state === 'disabled' || !user.passwordChangeRequired">{{
-            t(user.state)
-          }}</small>
-          <small v-if="user.passwordChangeRequired && user.state !== 'deleting'">{{
-            t('pendingPassword')
-          }}</small>
-        </div>
-        <fieldset
-          v-if="!user.isOwner"
-          :disabled="busy || loading"
-          :aria-label="user.userName + ' · ' + user.userId"
-        >
-          <template v-if="user.state === 'enabled'">
-            <button @click="open({ kind: 'resetUser', target: user })">{{ t('resetUser') }}</button>
-            <button class="danger" @click="open({ kind: 'disableUser', target: user })">
-              {{ t('disableUser') }}
-            </button>
-          </template>
-          <button v-if="user.state === 'disabled'" @click="open({ kind: 'enableUser', target: user })">
-            {{ t('enableUser') }}
-          </button>
-          <button
-            v-if="user.state === 'disabled' || user.deletionFailed"
-            class="danger"
-            @click="open({ kind: 'deleteUser', target: user })"
-          >
-            {{ t(user.deletionFailed ? 'retryCleanup' : 'deleteUser') }}
-          </button>
-        </fieldset>
-      </li>
+      <UserRow
+        v-for="user in users"
+        :key="user.userId + ':' + user.revision"
+        :user="user"
+        :disabled="busy || loading"
+        @manage="open({ kind: $event, target: user })"
+        @forbidden="lostAccess(403)"
+      />
     </ul>
     <dialog
       ref="dialog"
@@ -246,6 +218,8 @@ void refresh()
           <template v-if="operation.kind === 'createUser'">
             <input
               v-model="draft"
+              :aria-invalid="!!validation"
+              aria-describedby="create-feedback"
               :aria-label="t('userName')"
               :placeholder="t('userName')"
               autofocus
@@ -254,13 +228,19 @@ void refresh()
               spellcheck="false"
               @input="validation = undefined"
             />
-            <p v-if="validation" role="alert" class="status">{{ t(validation, { limit: 64 }) }}</p>
+            <FormFeedback
+              id="create-feedback"
+              :reserve="['nameLimit', 'invalidUserName', 'userTaken', 'rejectedUserName']"
+            >
+              <span v-if="validation" role="alert">{{ t(validation, { limit: 64 }) }}</span>
+            </FormFeedback>
           </template>
           <button type="button" :autofocus="operation.kind !== 'createUser'" @click="cancel">
             {{ t('cancel') }}
           </button>
           <button
             class="action"
+            :aria-busy="activeAction === 'manageUser'"
             :class="{ destructive: operation.kind !== 'createUser' && operation.kind !== 'enableUser' }"
           >
             {{ t(operation.kind) }}
@@ -273,7 +253,6 @@ void refresh()
 
 <style scoped>
 .toolbar,
-li,
 fieldset {
   display: flex;
   align-items: center;
@@ -288,9 +267,6 @@ button:where(:not(.action)) {
   font-weight: 600;
   color: var(--muted);
 }
-li button:not(.action):hover {
-  background: var(--surface);
-}
 .toolbar .action {
   padding-inline: 12px;
   margin: 0;
@@ -298,23 +274,10 @@ li button:not(.action):hover {
 }
 ul {
   list-style: none;
-  padding: 0 20px;
+  padding: 0 clamp(12px, 3vw, 20px);
   border-radius: 18px;
   background: var(--panel);
   margin: 24px 0 0;
-}
-li {
-  padding: 16px 0;
-}
-li + li {
-  border-top: 1px solid var(--line);
-}
-li div {
-  flex: 1 1 140px;
-  min-width: 0;
-}
-.name {
-  font-weight: 650;
 }
 bdi {
   display: block;
@@ -325,12 +288,6 @@ bdi {
   display: block;
   overflow-wrap: anywhere;
   margin: 2px 0;
-}
-small:not(.identifier) + small::before {
-  content: ' · ';
-}
-.danger {
-  color: var(--error);
 }
 .destructive {
   background: #ba2525;
@@ -378,7 +335,7 @@ code {
   user-select: all;
   overflow-wrap: anywhere;
 }
-fieldset p {
-  width: 100%;
+fieldset .feedback {
+  margin: 0;
 }
 </style>

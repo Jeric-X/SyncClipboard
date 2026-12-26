@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useSession } from './session'
 
 const { t, locale } = useI18n()
-const { notice } = useSession()
 const repository = 'https://github.com/Jeric-X/SyncClipboard'
 const links = computed(() => [
   {
@@ -27,7 +25,6 @@ const links = computed(() => [
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11" /></svg>
       </a>
     </div>
-    <p v-if="notice" class="status" role="alert">{{ t(notice) }}</p>
   </section>
 </template>
 

@@ -43,7 +43,7 @@ test('Limits, time units and independent protection switches round-trip', async 
   })
   async function commit(minutes) {
     await save.click()
-    await page.getByText('Settings saved').waitFor()
+    await page.getByRole('button', { name: 'Undo changes' }).waitFor({ state: 'detached' })
     assert(await save.isDisabled())
     assert.equal(stored.historyRetentionMinutes, minutes)
   }
@@ -110,9 +110,12 @@ test('Invalid numbers never save and retry preserves edits across server failure
   await page.getByText(/Could not load/).waitFor()
   failed = false
   await page.getByRole('button', { name: 'Retry' }).click()
+  await duration.waitFor()
+  const durationPosition = await duration.boundingBox()
   for (const text of ['', '-1', '1.2', '1e3', '4294967296']) {
     await count.fill(text)
     assert(await save.isDisabled())
+    assert.deepEqual(await duration.boundingBox(), durationPosition)
   }
   await count.fill('4294967295')
   await selectUnit(page, 'Hours')
@@ -128,7 +131,7 @@ test('Invalid numbers never save and retry preserves edits across server failure
   await page.getByText(/Could not save/).waitFor()
   assert.equal(await duration.inputValue(), '2')
   await save.click()
-  await page.getByText('Settings saved').waitFor()
+  await page.getByRole('button', { name: 'Undo changes' }).waitFor({ state: 'detached' })
   assert.deepEqual(
     writes,
     Array(3).fill({ ...defaults, maxSavedHistoryCount: 4294967295, historyRetentionMinutes: 120 }),
@@ -152,7 +155,7 @@ test('Undo reloads the committed settings after a lost save response', async t =
   assert.equal(await count.inputValue(), '2')
   await count.fill('1000')
   await undo.click()
-  await page.getByLabel('Record limit').waitFor()
+  await undo.waitFor({ state: 'detached' })
   assert.equal(await count.inputValue(), '2')
   assert(await save.isDisabled())
 })
@@ -176,6 +179,7 @@ test('Undo after a timed-out save allows retrying a failed reload', { timeout: 1
   await page.getByText(/Could not load/).waitFor()
   offline = false
   await page.getByRole('button', { name: 'Retry' }).click()
+  await page.getByRole('img', { name: 'Unsaved changes' }).waitFor({ state: 'detached' })
   assert.equal(await count.inputValue(), '1000')
   assert(await save.isDisabled())
 })
@@ -200,6 +204,29 @@ test('Signing out cancels an unfinished history load', { timeout: 15000 }, async
   await read.fulfill({ json: defaults })
   await cancelled
   assert.equal(page.url(), origin + 'login')
+})
+
+test('A failed sign-out during a history save keeps the draft and rechecks the interrupted write on undo', async t => {
+  let stored = defaults
+  const { page, count, save, undo } = await historyPage(t, () => ({ json: stored }))
+  await count.fill('27')
+  const pending = Promise.withResolvers()
+  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await save.click()
+  const write = await pending.promise
+  stored = write.request().postDataJSON()
+  const cancelled = page.waitForEvent('requestfailed', r => r === write.request())
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await cancelled
+  await write.fulfill(success)
+  await page.getByText(/Could not sign out/).waitFor()
+  await page.getByText(/The save could not be confirmed/).waitFor()
+  assert.equal(await count.inputValue(), '27')
+  await undo.click()
+  await undo.waitFor({ state: 'hidden' })
+  assert.equal(await count.inputValue(), '27')
+  assert(await save.isDisabled())
 })
 
 test('Leaving or signing out prompts before discarding unsaved changes', async t => {
@@ -257,10 +284,12 @@ test(
     await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
     await save.click()
     const write = await pending.promise
+    assert.equal(await save.getAttribute('aria-busy'), 'true')
+    assert(await save.isDisabled())
     await account.click()
     assert.match(messages[2], /Leave while saving/)
     await write.fulfill(success)
-    await page.getByText('Settings saved').waitFor()
+    await page.getByRole('button', { name: 'Undo changes' }).waitFor({ state: 'detached' })
   },
 )
 

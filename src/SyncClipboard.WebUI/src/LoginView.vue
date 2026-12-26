@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FormFeedback from './FormFeedback.vue'
 import Artwork from './Artwork.vue'
 import CredentialField from './CredentialField.vue'
 import { server, useSession } from './session'
@@ -29,19 +30,14 @@ const password = ref('')
             :label="t('password')"
             autocomplete="current-password"
           />
-          <p
-            v-if="notice"
-            class="status"
-            :class="{
-              success: notice === 'changed' || notice === 'renamed' || notice === 'credentialsChanged',
-            }"
-            role="status"
+          <FormFeedback
+            :reserve="['invalidLogin', 'tooManyAttempts', 'expired', 'cookies', 'timeout', 'unavailable']"
           >
-            {{ t(notice) }}
-          </p>
-          <button class="action">
+            <span v-if="notice" role="alert">{{ t(notice) }}</span>
+          </FormFeedback>
+          <button class="action" :aria-busy="busy">
             {{ t(busy ? 'signingIn' : 'login') }}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
+            <svg v-if="!busy" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
           </button>
           <div id="password-toggles"></div>
         </fieldset>
