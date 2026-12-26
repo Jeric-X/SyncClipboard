@@ -68,8 +68,9 @@ public class Web
             using var scope = provider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             var owner = db.Users.AsNoTracking().Single(user => user.Role == UserRole.Owner);
+            var members = db.Users.AsNoTracking().Where(user => user.Role == UserRole.User && user.State == UserState.Enabled);
             return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
-                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>());
+                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>(), members);
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>

@@ -64,7 +64,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             WebSessions.Exists(s => s.Id == sessionId && s.ExpiresUtc > now);
 
         public volatile BasicPasswordCache? BasicCache;
-        public string Id { get; } = Guid.NewGuid().ToString("N");
+        private string? _id;
+        public string Id => LazyInitializer.EnsureInitialized(ref _id, static () => Guid.NewGuid().ToString("N"));
         public CancellationTokenSource Revoked { get; } = new();
         // A credential edit must survive its own commit, but never an account disable.
         public CancellationTokenSource Disabled { get; } = disabled ?? new();
@@ -74,6 +75,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     {
         IterationCount = 100_000
     }));
+    private readonly string _ownerId;
     private readonly AuthenticationFailureLimiter _limiter;
     private readonly IPasswordHasher<string> _passwordHasher;
     private readonly TimeProvider _clock;
@@ -83,15 +85,22 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private readonly Dictionary<string, CredentialVersion> _byName = new(StringComparer.Ordinal);
 
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
-        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null)
+        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null,
+        IEnumerable<UserEntity>? enabledMembers = null)
     {
         _clock = clock ?? TimeProvider.System;
         _limiter = limiter ?? new(_clock);
         _passwordHasher = passwordHasher ?? Hasher;
-        AddAccount(owner);
+        _ownerId = owner.UserId;
+        Register(owner);
+        // Index logins before serving requests, without issuing a revision until the account is used.
+        foreach (var member in enabledMembers ?? [])
+            Register(member);
     }
 
-    internal UserSummary AddAccount(UserEntity user, bool created = false)
+    internal UserSummary AddAccount(UserEntity user, bool created = false) => Register(user, created).Summary;
+
+    private CredentialVersion Register(UserEntity user, bool created = false)
     {
         if (created)
             _limiter.ClearAfterPasswordChange(user.UserId);
@@ -113,7 +122,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             // A concurrent rename can release this name in SQLite before publishing its new version.
             if (version.State == UserState.Enabled)
                 _byName[version.UserName] = version;
-            return version.Summary;
+            return version;
         }
     }
 
@@ -130,11 +139,10 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     {
         if (FindAccount(user.UserId) is { } version)
             return version.Summary;
-        // Cleanup can finish between reading the row and publishing the list.
-        if (user.State is UserState.Deleting or UserState.DeletionFailed)
-            return null;
 
-        return AddAccount(user);
+        // Management reads may initialize a disabled account, but never publish login credentials.
+        // A deletion can finish between reading the row and publishing the list.
+        return user.State == UserState.Disabled ? AddAccount(user) : null;
     }
 
     private CredentialVersion? GetVersion(string? userId, string? versionId)
@@ -147,14 +155,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private bool IsCurrent(CredentialVersion version) => FindAccount(version.UserId) == version;
 
     // The desktop host watches only its local owner's credentials.
-    private CredentialVersion Owner
-    {
-        get
-        {
-            lock (_indexGate)
-                return _byId.Values.Single(account => account.Version?.IsOwner == true).Version!;
-        }
-    }
+    private CredentialVersion Owner => FindAccount(_ownerId)!;
 
     public CancellationToken CredentialsChanged => Owner.Revoked.Token;
     public bool PasswordChangeRequired => Owner.PasswordChangeRequired;

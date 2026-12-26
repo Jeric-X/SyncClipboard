@@ -9,12 +9,11 @@ using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
-// Keep the controller out of default MVC discovery until multi-account login is enabled.
 [ApiController]
 [Route("api/admin/users")]
 [Authorize(Policy = WebAuthentication.CookieOnly, Roles = WebAuthentication.OwnerRole)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
-internal sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
+public sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
 {
     private static readonly JsonSerializerOptions Input = new()
     {

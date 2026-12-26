@@ -12,11 +12,11 @@ internal sealed class UserManagementException(int status, string code) : Excepti
     public string Code { get; } = code;
 }
 
-internal sealed class UserStateService(
+public sealed class UserStateService(
     IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, UserDeletionService deletions,
     UserAccountService accounts)
 {
-    public string ChangeState(ClaimsPrincipal actor, string id, string revision, UserState state, CancellationToken token)
+    internal string ChangeState(ClaimsPrincipal actor, string id, string revision, UserState state, CancellationToken token)
     {
         accounts.EnsureTarget(actor, id, token);
         var updated = credentials.ChangeAccountState(actor, id, revision, state, Save, token);

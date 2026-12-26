@@ -124,7 +124,7 @@ public class DatabaseCredentialCheckerTests
     }
 
     [TestMethod]
-    public async Task Restart_LoadsOnlyOwnerAndStoredPolicies()
+    public async Task Restart_LocalCredentialCheckUsesOnlyOwnerAndPreservesStoredPolicies()
     {
         File.WriteAllText(LegacyPath, """
             {"AppSettings":{"UserName":"owner","Password":"legacy","MaxSavedHistoryCount":12,

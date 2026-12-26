@@ -17,6 +17,7 @@ internal static class WebAuthentication
     public const string Session = "WebSession";
     public const string Shared = "BasicOrWebCookie";
     public const string CredentialVersionClaim = "credential_version";
+    public const string SessionMarker = "X-SyncClipboard-Session";
     public const string PasswordChanged = "password_changed";
 
     public static ClaimsIdentity CreateIdentity(string scheme, DatabaseCredentialChecker.AuthenticatedAccount account)
@@ -141,6 +142,14 @@ internal static class WebAuthentication
         {
             context.RejectPrincipal();
         }
+        // Tabs share a cookie. Detect switches before a role or setup policy can mask them with a 403.
+        // Direct API callers can omit the WebUI marker.
+        else if (http.Request.Headers.TryGetValue(SessionMarker, out var marker) && !IsLogin(http) &&
+            (marker.Count != 1 || marker[0] != context.Principal?.FindFirstValue(SessionMarker)))
+        {
+            context.RejectPrincipal();
+            http.Items[SessionMarker] = true;
+        }
         else
         {
             RegisterRevocation(http, revoked);
@@ -148,19 +157,27 @@ internal static class WebAuthentication
         return Task.CompletedTask;
     }
 
+    // Login reads the current cookie only to replace it, independently of the page that initiated it.
+    private static bool IsLogin(HttpContext http)
+    {
+        var metadata = http.GetEndpoint()?.Metadata;
+        return metadata?.GetMetadata<ChangesCredentialsAttribute>() is not null && metadata.GetMetadata<IAuthorizeData>() is null;
+    }
+
     public static void RegisterRevocation(HttpContext http, CancellationToken revoked)
     {
-        // Login reads the old cookie only to replace it. It must not be tied to the previous account.
-        var metadata = http.GetEndpoint()?.Metadata;
-        if (metadata?.GetMetadata<ChangesCredentialsAttribute>() is not null && metadata.GetMetadata<IAuthorizeData>() is null)
-            return;
-
-        http.Response.RegisterForDispose(revoked.Register(http.Abort));
+        if (!IsLogin(http))
+            http.Response.RegisterForDispose(revoked.Register(http.Abort));
     }
 
     private static Task Status(RedirectContext<CookieAuthenticationOptions> context, int status)
     {
         context.Response.Headers.CacheControl = "no-store";
+        if (context.HttpContext.Items.ContainsKey(SessionMarker))
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            return context.Response.WriteAsJsonAsync(new { code = "session_changed" }, context.HttpContext.RequestAborted);
+        }
         context.Response.StatusCode = status;
         return Task.CompletedTask;
     }

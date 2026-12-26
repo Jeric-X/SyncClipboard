@@ -3,13 +3,11 @@ import { useRouter } from 'vue-router'
 import type { Message } from './preferences'
 
 interface Account {
+  sessionMarker: string
   isOwner: boolean
   userName: string
   passwordChangeRequired: boolean
 }
-
-// Enable the management routes in production together with the server endpoints.
-export const managementEnabled = import.meta.env.DEV
 
 // Match UserNameValidator.IsValidNewName without modifying the submitted name.
 export function validNewUserName(name: string) {
@@ -87,6 +85,23 @@ let page = new AbortController()
 export const server = location.host
 const requestTimeoutMs = 60_000
 
+function leavePage() {
+  page.abort()
+  verifiedLogin = undefined
+  historyDirty.value = false
+  notice.value = undefined
+  activeAction.value = undefined
+  checking.value = false
+}
+
+function rejectStalePage() {
+  leavePage()
+  account.value = null
+  checkError.value = 'sessionChanged'
+}
+
+const sessionHeader = 'X-SyncClipboard-Session'
+
 class RequestTimeout extends Error {}
 
 export function requestError(error: unknown) {
@@ -104,6 +119,7 @@ export async function request(
   revision?: string,
 ) {
   const headers = new Headers()
+  if (account.value) headers.set(sessionHeader, account.value.sessionMarker)
   if (revision !== undefined) headers.set('If-Match', `"${revision}"`)
   if (method !== 'GET') headers.set('X-SyncClipboard-Request', '1')
   if (body) headers.set('Content-Type', 'application/json')
@@ -126,9 +142,12 @@ export async function request(
     // Keep cancellation active while reading responses, including one-time credentials.
     const json = response.headers.get('content-type')?.startsWith('application/json')
     const readJson =
-      response.status === 400 || (method === 'POST' && [200, 201, 409].includes(response.status))
+      [400, 409].includes(response.status) || (method === 'POST' && [200, 201].includes(response.status))
     const data = (response.ok && method === 'GET') || (readJson && json) ? await response.json() : undefined
-    return { status: response.status, ok: response.ok, data }
+    if (!pageSignal.aborted && response.status === 409 && data?.code === 'session_changed') {
+      rejectStalePage()
+    }
+    return { status: response.status, ok: response.ok, data, marker: response.headers.get(sessionHeader) }
   } catch (error) {
     if (controller.signal.aborted && !pageSignal.aborted) throw new RequestTimeout()
     throw error
@@ -138,28 +157,26 @@ export async function request(
   }
 }
 
-async function readAccount(signal: AbortSignal): Promise<Account | null> {
+async function readAccount(
+  signal: AbortSignal,
+  expected = account.value?.sessionMarker,
+): Promise<Account | null> {
   const response = await request(signal, 'account')
   if (response.status === 401) return null
   if (!response.ok) throw new Error('Account unavailable')
-  const { data } = response
-  if (typeof data?.userName !== 'string' || typeof data.passwordChangeRequired !== 'boolean') {
+  const { data, marker } = response
+  if (!marker || typeof data?.userName !== 'string' || typeof data.passwordChangeRequired !== 'boolean') {
     throw new Error('Invalid account response')
   }
-  return data
+  if (!signal.aborted && expected && marker !== expected) {
+    rejectStalePage()
+    return null
+  }
+  return { ...data, sessionMarker: marker }
 }
 
 export function useSession() {
   const router = useRouter()
-
-  function leavePage() {
-    page.abort()
-    verifiedLogin = undefined
-    historyDirty.value = false
-    notice.value = undefined
-    activeAction.value = undefined
-    checking.value = false
-  }
 
   function destination(current: Account) {
     return current.passwordChangeRequired ? 'changePassword' : 'history'
@@ -169,6 +186,25 @@ export function useSession() {
     // Only the immediate destination can use this freshly verified session.
     verifiedLogin = current
     return router.replace({ name: destination(current) })
+  }
+
+  async function checkVisibleSession() {
+    const { signal } = page
+    if (
+      document.hidden ||
+      signal.aborted ||
+      !account.value ||
+      busy.value ||
+      checking.value ||
+      checkError.value
+    )
+      return
+    try {
+      const current = await readAccount(signal)
+      if (!signal.aborted && !current) await endSession('expired')
+    } catch {
+      // A transient network failure needn't discard a draft. Its next request still checks the marker.
+    }
   }
 
   function restore(): Promise<void> {
@@ -253,7 +289,7 @@ export function useSession() {
         else notice.value = response.status === 401 ? 'invalidLogin' : 'unavailable'
         return
       }
-      const current = await readAccount(signal)
+      const current = await readAccount(signal, response.marker ?? undefined)
       if (signal.aborted) return
       if (current) await enterSettings(current)
       else notice.value = 'cookies'
@@ -379,6 +415,7 @@ export function useSession() {
     checking,
     checkError,
     restore,
+    checkVisibleSession,
     leavePage,
     pageSignal: () => page.signal,
     endSession,

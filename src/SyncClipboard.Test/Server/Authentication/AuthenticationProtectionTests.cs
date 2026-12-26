@@ -154,20 +154,12 @@ public class AuthenticationProtectionTests
         db.UserHistorySettings.Add(new UserHistorySettingsEntity { UserId = MemberId });
         db.SaveChanges();
 
-        WebApplication app;
-        if (embedded)
-        {
-            var path = Path.Combine(_host.Root, "embedded.json");
-            File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
-            app = Web.ConfigureEmbedded(new ServerPara(0, _host.Root, false, "", "", true, path, false), _ => { });
-        }
-        else
-        {
-            app = Configure();
-        }
-        // Only the isolated test host loads a second account.
-        AuthenticationTestHost.Credentials(app).AddAccount(member);
-        return app;
+        if (!embedded)
+            return Configure();
+
+        var path = Path.Combine(_host.Root, "embedded.json");
+        File.WriteAllText(path, """{"Kestrel":{"Endpoints":{"http":{"Url":"http://127.0.0.1:0"}}}}""");
+        return Web.ConfigureEmbedded(new ServerPara(0, _host.Root, false, "", "", true, path, false), _ => { });
     }
 
     private static HubConnection Hub(WebApplication app, AuthenticationHeaderValue header) =>
@@ -354,8 +346,6 @@ public class AuthenticationProtectionTests
 
         File.WriteAllText(Path.Combine(_host.Root, "reset-password"), "");
         await using var restarted = _host.Configure();
-        using var db = _host.OpenDatabase();
-        AuthenticationTestHost.Credentials(restarted).AddAccount(db.Users.Single(user => user.UserId == MemberId));
         await restarted.StartAsync(Token);
         using var browser = Client(restarted);
         Expect(HttpStatusCode.Unauthorized, await Login(browser));

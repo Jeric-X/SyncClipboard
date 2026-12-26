@@ -11,10 +11,10 @@ namespace SyncClipboard.Server.Core.Services.User;
 internal sealed record UserSummary(string UserId, string UserName, bool IsOwner, UserState State,
     bool PasswordChangeRequired, string Revision);
 
-internal sealed class UserAccountService(
+public sealed class UserAccountService(
     IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, ILogger<UserAccountService> logger)
 {
-    public (UserSummary User, string TemporaryPassword) Create(ClaimsPrincipal actor, string? name, CancellationToken token)
+    internal (UserSummary User, string TemporaryPassword) Create(ClaimsPrincipal actor, string? name, CancellationToken token)
     {
         var (account, temporaryPassword) = credentials.WithManager(actor, check =>
         {
@@ -82,7 +82,7 @@ internal sealed class UserAccountService(
         }
     }
 
-    public UserSummary[] List(ClaimsPrincipal actor, CancellationToken token) =>
+    internal UserSummary[] List(ClaimsPrincipal actor, CancellationToken token) =>
         credentials.WithManager(actor, check =>
         {
             using var scope = scopes.CreateScope();
@@ -113,7 +113,7 @@ internal sealed class UserAccountService(
         }, token);
     }
 
-    public (UserSummary User, string TemporaryPassword) ResetPassword(ClaimsPrincipal actor, string id,
+    internal (UserSummary User, string TemporaryPassword) ResetPassword(ClaimsPrincipal actor, string id,
         string revision, CancellationToken token)
     {
         EnsureTarget(actor, id, token);

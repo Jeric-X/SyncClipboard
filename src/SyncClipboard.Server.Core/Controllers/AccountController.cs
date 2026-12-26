@@ -58,11 +58,15 @@ public class AccountController(DatabaseCredentialChecker credentials,
 
         var identity = WebAuthentication.CreateIdentity(WebAuthentication.Cookie, account);
         identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
+        // A page can identify its login without learning the session ID or reading the cookie.
+        var marker = Guid.NewGuid().ToString("N");
+        identity.AddClaim(new Claim(WebAuthentication.SessionMarker, marker));
         if (!initial)
             identity.AddClaim(new Claim(WebAuthentication.PasswordChanged, "true"));
 
         await HttpContext.SignInAsync(WebAuthentication.Cookie, new ClaimsPrincipal(identity),
             new AuthenticationProperties { IsPersistent = !initial, IssuedUtc = now, ExpiresUtc = expires });
+        Response.Headers[WebAuthentication.SessionMarker] = marker;
         return NoContent();
     }
 
@@ -77,10 +81,14 @@ public class AccountController(DatabaseCredentialChecker credentials,
 
     [Authorize(Policy = WebAuthentication.Session)]
     [HttpGet("api/account")]
-    public IActionResult Account() => Ok(new
+    public IActionResult Account()
     {
-        UserName = User.Identity!.Name,
-        IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
-        PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
-    });
+        Response.Headers[WebAuthentication.SessionMarker] = User.FindFirstValue(WebAuthentication.SessionMarker);
+        return Ok(new
+        {
+            UserName = User.Identity!.Name,
+            IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
+            PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
+        });
+    }
 }

@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,22 +78,9 @@ public class SignalRIsolationTests
         db.UserHistorySettings.Add(new UserHistorySettingsEntity { UserId = member.UserId });
         db.SaveChanges();
 
-        // Select one of two real Basic credential checkers only in this test host.
-        var ownerCredentials = new DatabaseCredentialChecker(owner);
-        var memberCredentials = new DatabaseCredentialChecker(member);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = host.Root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSignalR(options => options.AddFilter(new ConnectionReady()));
-        builder.Services.AddHttpContextAccessor();
-        builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
-        {
-            services.AddTransient(provider =>
-            {
-                var request = provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request;
-                return request?.Headers.Authorization.ToString() == Basic(member.UserName) ? memberCredentials : ownerCredentials;
-            });
-            services.AddTransient<ICredentialChecker>(provider => provider.GetRequiredService<DatabaseCredentialChecker>());
-        });
         return Web.ConfigureStandalone(builder, _ => null);
     }
 

@@ -76,14 +76,12 @@ public class UserStateTests
             AddMember(db, Member);
         }
 
-        return LoadAccounts(embedded);
+        return ConfigureWithActor(embedded);
     }
 
-    private WebApplication LoadAccounts(bool embedded)
+    private WebApplication ConfigureWithActor(bool embedded)
     {
         var app = Configure(embedded);
-        using var accounts = _host.OpenDatabase();
-        AuthenticationTestHost.Credentials(app).AddAccount(accounts.Users.Single(u => u.UserId == Member));
         app.MapGet("/actor", (ClaimsPrincipal user) => { _actor = user; }).RequireAuthorization(WebAuthentication.Cookie);
         return app;
     }
@@ -177,7 +175,7 @@ public class UserStateTests
             await ((Task)request).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
-        await using var restarted = LoadAccounts(embedded);
+        await using var restarted = ConfigureWithActor(embedded);
         await restarted.StartAsync(Token);
         using var admin = await Login(restarted);
         using var accounts = _host.OpenDatabase();
