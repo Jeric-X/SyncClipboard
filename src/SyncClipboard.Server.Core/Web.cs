@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
@@ -157,8 +156,7 @@ public class Web
         });
 
         // Include rejected requests and WebUI requests handled before authorization.
-        app.UseWhen(ShouldLogRequest, branch =>
-            branch.UseRequestLogging(values => values["id"] as string ?? values["userId"] as string));
+        app.UseRequestLogging();
 
         if (app.Environment.IsDevelopment() || useSwagger)
         {
@@ -176,30 +174,6 @@ public class Web
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 
         return app;
-    }
-
-    private static bool ShouldLogRequest(HttpContext http)
-    {
-        if (http.Request.Path.StartsWithSegments(Constants.SignalRConstants.HubPath))
-            return false;
-
-        var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-        if (action is null)
-            return true;
-
-        var controller = action.ControllerTypeInfo.AsType();
-        if (controller == typeof(SyncClipboardController))
-        {
-            // History sync polls the server clock even when there are no changes.
-            return action.MethodInfo.Name is not (nameof(SyncClipboardController.GetServerTime)
-                or nameof(SyncClipboardController.GetSyncProfile) or nameof(SyncClipboardController.PutSyncProfile)
-                or nameof(SyncClipboardController.PropfindRoot)
-                or nameof(SyncClipboardController.FileFolderEnsure) or nameof(SyncClipboardController.DeleteFileFolder)
-                or nameof(SyncClipboardController.GetFileFromFolder) or nameof(SyncClipboardController.PutFileToFolder));
-        }
-        return controller != typeof(HistoryController) || action.MethodInfo.Name is not (
-            nameof(HistoryController.Get) or nameof(HistoryController.GetTransferData) or nameof(HistoryController.QueryHistory)
-            or nameof(HistoryController.Put) or nameof(HistoryController.Update));
     }
 
     public static WebApplication ConfigureEmbedded(ServerPara serverConfig, Action<ServerDbContext> initialize,

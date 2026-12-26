@@ -56,7 +56,7 @@ internal static class ServerLogging
             level >= LogLevel.Information && IsServerSource(category));
     }
 
-    internal static void UseRequestLogging(this IApplicationBuilder branch, Func<RouteValueDictionary, string?> getTarget)
+    internal static void ConfigureRequestLogging(IApplicationBuilder branch, Func<RouteValueDictionary, string?> getTarget)
     {
         branch.UseSerilogRequestLogging(options =>
         {
