@@ -251,6 +251,7 @@ test('Signing out cancels a delayed account limit read before the dialog opens',
 
 test('A capacity edit preserves the history limit changed before opening the dialog', async t => {
   let historyCount = 100
+  let storageBytes = null
   const page = await openPage(t, (method, path, body) => {
     if (path === '/api/account') return { json: owner }
     if (path === '/api/admin/users') return { json: [member] }
@@ -258,13 +259,14 @@ test('A capacity edit preserves the history limit changed before opening the dia
     if (path !== target) return { status: 404 }
     if (method === 'PUT') {
       historyCount = body.historyCount
+      storageBytes = body.storageBytes
       return { json: body }
     }
     return {
       json: {
         usage,
         effectiveLimits: { ...effectiveLimits, historyCount },
-        overrides: { storageBytes: null, historyCount },
+        overrides: { storageBytes, historyCount },
       },
     }
   })
@@ -273,10 +275,12 @@ test('A capacity edit preserves the history limit changed before opening the dia
   historyCount = 200
   await choose(page, 'Edit account limits')
   assert.equal(await page.getByRole('textbox', { name: 'Record limit' }).inputValue(), '200')
-  await page.getByRole('textbox', { name: 'Storage limit' }).fill('0')
+  await page.getByRole('textbox', { name: 'Storage limit' }).fill('3')
+  await page.getByRole('combobox', { name: 'Storage limit unit' }).selectOption('MiB')
   await page.getByRole('button', { name: 'Save limits' }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal(historyCount, 200)
+  assert.equal(storageBytes, 3 * 1024 * 1024)
 })
 
 test('A stale account limit edit is rejected and only a new edit uses the replacement revision', async t => {
@@ -437,4 +441,32 @@ test('Recalculating unavailable usage shows progress on the affected account', a
   scan.resolve({ json: { usage } })
   await accountRow.getByText('5 / 10').waitFor()
   assert.equal(await height(), initial)
+})
+
+test('A temporary user list failure preserves a quota draft until deletion tracking recovers', async t => {
+  const deleting = { ...member, userId: 'removing', userName: 'removed', state: 'deleting' }
+  let list = { json: [member, deleting] }
+  const page = await openPage(t, (_, path) => {
+    if (path === '/api/account') return { json: owner }
+    if (path === '/api/admin/users') return list
+    if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
+    if (path === target)
+      return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    return { status: 404 }
+  })
+  await page.clock.install()
+  await page.goto(origin + 'admin/users')
+  await row(page).getByText('5 / 10').waitFor()
+  await choose(page, 'Edit account limits')
+  const count = page.getByRole('textbox', { name: 'Record limit' })
+  await count.fill('71')
+  list = { status: 503 }
+  await page.clock.fastForward(3000)
+  await page.getByText(/Could not update users/).waitFor()
+  assert.equal(await count.inputValue(), '71')
+  assert(await page.getByText('Deleting…').isVisible())
+  list = { json: [member] }
+  await page.clock.fastForward(3000)
+  await page.getByText('Deleting…').waitFor({ state: 'detached' })
+  assert.equal(await count.inputValue(), '71')
 })

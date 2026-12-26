@@ -348,3 +348,35 @@ test('Account IDs distinguish visually identical usernames in the list and confi
   await button(dialog, 'Reset password').click()
   assert.equal(new URL((await request).url()).pathname, users + '/jose/reset-password')
 })
+
+test('A dropped or timed-out list update keeps existing users but revoked access clears them', async t => {
+  const deleting = { ...user, state: 'deleting' }
+  let list = { json: [owner, deleting] }
+  const page = await openPage(t, (_, path) => {
+    if (path === '/api/account') return { json: owner }
+    if (path === users) return list
+    return { status: 503 }
+  })
+  await page.clock.install()
+  await page.goto(origin + 'admin/users')
+  await page.getByText('Deleting…').waitFor()
+  await page.route('**/api/admin/users', route => route.abort(), { times: 1 })
+  await page.clock.fastForward(3000)
+  await page.getByText(/Could not update users/).waitFor()
+  assert(await page.getByText(user.userName).isVisible())
+
+  const pending = Promise.withResolvers()
+  await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
+  await page.clock.fastForward(3000)
+  const read = await pending.promise
+  const cancelled = page.waitForEvent('requestfailed', request => request === read.request())
+  await page.clock.fastForward(60000)
+  await cancelled
+  await read.fulfill(unauthorized)
+  assert(await page.getByText(user.userName).isVisible())
+  assert.equal(await page.getByText(/Could not update users/).count(), 0)
+  list = { status: 403 }
+  await page.clock.fastForward(3000)
+  await page.waitForURL('**/settings/history')
+  assert.equal(await page.getByRole('listitem').count(), 0)
+})

@@ -17,12 +17,13 @@ import {
 
 const { t } = useI18n()
 const router = useRouter()
-const { pageSignal, endSession, busy, activeAction, submit, notice } = useSession()
+const { pageSignal, endSession, busy, activeAction, submit, notice, toast } = useSession()
 const signal = pageSignal()
 const users = shallowRef<AdminUser[]>()
 const loading = ref(false)
 const loadError = ref<Message>()
 const result = ref<Message>()
+let listStale = false
 let poll: ReturnType<typeof setTimeout> | undefined
 
 const actions = {
@@ -67,6 +68,17 @@ function trackDeletion(list: AdminUser[]) {
   }
 }
 
+function listUnavailable(message: Message) {
+  if (!users.value) {
+    loadError.value = message
+    return
+  }
+  // Keep the last good rows and any open quota draft during a transient outage.
+  if (!listStale) toast.value = { message: 'listStale', role: 'alert' }
+  listStale = true
+  trackDeletion(users.value)
+}
+
 async function refresh() {
   if (signal.aborted || loading.value) return
   clearTimeout(poll)
@@ -75,13 +87,15 @@ async function refresh() {
   try {
     const { status, data } = await listUsers(signal)
     if (signal.aborted || lostAccess(status)) return
+    if (status >= 500) return listUnavailable('listFailed')
+    listStale = false
+    if (toast.value?.message === 'listStale') toast.value = undefined
     users.value = data
     if (!data) loadError.value = 'listFailed'
     else trackDeletion(data)
   } catch (error) {
     if (signal.aborted) return
-    users.value = undefined
-    loadError.value = requestError(error)
+    listUnavailable(requestError(error))
   } finally {
     if (!signal.aborted) loading.value = false
   }

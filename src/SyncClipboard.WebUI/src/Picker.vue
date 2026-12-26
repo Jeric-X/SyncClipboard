@@ -15,7 +15,6 @@ import {
 const props = defineProps<{
   label: string
   options: { value: T; label: string; lang?: string }[]
-  disabled?: boolean
 }>()
 const model = defineModel<T>({ required: true })
 const { locale } = useI18n()
@@ -28,16 +27,9 @@ const accessibleName = computed(() =>
 </script>
 
 <template>
-  <SelectRoot v-model="model" :disabled="disabled">
-    <SelectTrigger
-      :class="$slots.default ? 'picker' : 'unit'"
-      :aria-label="$slots.default ? accessibleName : label"
-      :title="label"
-    >
-      <slot>
-        {{ selectedLabel }}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-      </slot>
+  <SelectRoot v-model="model">
+    <SelectTrigger class="picker" :aria-label="accessibleName" :title="label">
+      <slot />
     </SelectTrigger>
     <SelectPortal>
       <SelectContent
@@ -67,17 +59,6 @@ const accessibleName = computed(() =>
 </template>
 
 <style scoped>
-.unit {
-  min-width: 86px;
-  height: 40px;
-  padding: 0 10px;
-  justify-content: space-between;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  font-weight: 400;
-}
-.unit svg,
 .option svg {
   width: 16px;
   height: 16px;
@@ -111,10 +92,5 @@ const accessibleName = computed(() =>
 .option[data-state='checked'] {
   color: var(--muted);
   font-weight: 600;
-}
-@media (max-width: 520px) {
-  .unit {
-    width: 116px;
-  }
 }
 </style>

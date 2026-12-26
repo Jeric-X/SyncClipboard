@@ -3,7 +3,7 @@ import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FormFeedback from './FormFeedback.vue'
-import Picker from './Picker.vue'
+import QuantityInput from './QuantityInput.vue'
 import SaveActions from './SaveActions.vue'
 import { useSession, type HistorySettings } from './session'
 
@@ -107,7 +107,7 @@ void loadHistory()
       <fieldset :disabled="busy">
         <legend>{{ t('retention') }}</legend>
         <div class="group">
-          <label class="row">
+          <label class="row limit">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5" />
             </svg>
@@ -115,15 +115,14 @@ void loadHistory()
               <span id="count-hint" v-if="invalidCount" role="alert">{{ t('invalidCount') }}</span>
               <span id="count-hint" v-else>{{ t('countHint') }}</span>
             </FormFeedback>
-            <input
+            <QuantityInput
               v-model="draft.count"
-              inputmode="numeric"
               :aria-label="t('count')"
               aria-describedby="count-hint"
               :aria-invalid="invalidCount"
             />
           </label>
-          <div class="row duration">
+          <div class="row limit">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 4v5h5M3.7 8.5A9 9 0 1 1 3 14M12 7v5l3.5 2" />
             </svg>
@@ -135,16 +134,15 @@ void loadHistory()
               <span id="duration-hint" v-if="invalidDuration" role="alert">{{ t('invalidDuration') }}</span>
               <span id="duration-hint" v-else>{{ t('durationHint') }}</span>
             </FormFeedback>
-            <div class="quantity">
-              <input
-                id="duration"
-                v-model="draft.duration"
-                inputmode="numeric"
-                aria-describedby="duration-hint"
-                :aria-invalid="invalidDuration"
-              />
-              <Picker v-model="draft.unit" :label="t('unit')" :options="units" :disabled="busy" />
-            </div>
+            <QuantityInput
+              id="duration"
+              v-model="draft.duration"
+              v-model:unit="draft.unit"
+              :units="units"
+              :unit-label="t('unit')"
+              aria-describedby="duration-hint"
+              :aria-invalid="invalidDuration"
+            />
           </div>
         </div>
       </fieldset>
@@ -252,28 +250,12 @@ fieldset + fieldset {
   margin-top: 0;
   font-size: 13px;
 }
-input {
-  flex: none;
-  width: 134px;
-  height: 40px;
-  padding: 0 10px;
-  text-align: right;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-input[aria-invalid='true'] {
-  border-color: var(--error);
-}
-.duration {
+div.limit {
   cursor: default;
 }
-.quantity {
-  display: flex;
+.limit .quantity {
   flex: none;
-  gap: 8px;
+  width: 232px;
 }
 .switch {
   flex: none;
@@ -319,24 +301,16 @@ input[aria-invalid='true'] {
     font-size: 15px;
     gap: 9px;
   }
-  input {
-    width: 116px;
-    font-size: 16px;
-    padding: 0 6px;
-  }
 }
-@media (max-width: 520px) {
-  .duration {
+@media (max-width: 560px) {
+  .limit {
     flex-wrap: wrap;
   }
-  .duration > span {
+  .limit > .feedback {
     flex: 1;
   }
-  .quantity {
+  .limit .quantity {
     width: 100%;
-  }
-  .quantity input {
-    flex: 1;
   }
 }
 @media (max-width: 365px) {

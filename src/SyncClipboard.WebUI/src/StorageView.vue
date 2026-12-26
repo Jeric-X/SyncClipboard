@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FormFeedback from './FormFeedback.vue'
 import { useRoute } from 'vue-router'
+import QuantityInput from './QuantityInput.vue'
 import SaveActions from './SaveActions.vue'
 import type { Message } from './preferences'
 import { request, requestError, useSession, type AdminUser } from './session'
@@ -172,6 +173,7 @@ function write(method: 'POST' | 'PUT', url: string, body: object, revision?: str
 const units = { GiB: 2 ** 30, MiB: 2 ** 20, KiB: 1024, B: 1 }
 type Unit = keyof typeof units
 const unitNames = Object.keys(units) as Unit[]
+const unitOptions = unitNames.map(value => ({ value, label: value }))
 
 function format(n: number) {
   return n.toLocaleString(locale.value, { maximumFractionDigits: 2 })
@@ -417,24 +419,16 @@ void load(refresh)
               </template>
               <div class="line">
                 <label :for="f.label">{{ t(f.label) }}</label>
-                <div class="quantity">
-                  <input
-                    :id="f.label"
-                    v-model="f.input"
-                    :aria-invalid="!!fieldError(f)"
-                    aria-describedby="limit-feedback"
-                    inputmode="numeric"
-                    :placeholder="f.fallback !== undefined ? limit(f.fallback, f.capacity) : undefined"
-                  />
-                  <select
-                    v-if="f.capacity"
-                    :class="{ reserved: !f.input && !server }"
-                    v-model="f.unit"
-                    :aria-label="t('storageUnit', { field: t(f.label) })"
-                  >
-                    <option v-for="unit in unitNames" :key="unit">{{ unit }}</option>
-                  </select>
-                </div>
+                <QuantityInput
+                  :id="f.label"
+                  v-model="f.input"
+                  v-model:unit="f.unit"
+                  :units="f.capacity && (f.input || server) ? unitOptions : undefined"
+                  :unit-label="t('storageUnit', { field: t(f.label) })"
+                  :aria-invalid="!!fieldError(f)"
+                  aria-describedby="limit-feedback"
+                  :placeholder="f.fallback !== undefined ? limit(f.fallback, f.capacity) : undefined"
+                />
               </div>
             </template>
             <FormFeedback
@@ -529,13 +523,10 @@ form {
   background: var(--panel);
   border-radius: 16px;
 }
-.line,
-.quantity {
+.line {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.line {
   flex-wrap: wrap;
   justify-content: space-between;
 }
@@ -660,25 +651,6 @@ progress::-webkit-progress-value {
   border-top: 1px solid var(--line);
   margin-top: 16px;
   padding-top: 12px;
-}
-select,
-input {
-  min-width: 0;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  font: inherit;
-  padding: 9px;
-}
-.quantity {
-  width: min(100%, 268px);
-}
-input[aria-invalid='true'] {
-  border-color: var(--error);
-}
-input {
-  flex: 1;
 }
 form .line {
   margin-top: 14px;
