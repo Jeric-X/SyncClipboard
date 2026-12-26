@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using System.Security.Claims;
 
@@ -12,6 +13,7 @@ public interface ISyncClipboardClient
     Task RemoteHistoryChanged(HistoryRecordDto historyRecordDto);
 }
 
+[SkipRequestLogging]
 [Authorize]
 [AllowLegacySyncBeforePasswordChange]
 public class SyncClipboardHub(ICredentialChecker checker) : Hub<ISyncClipboardClient>

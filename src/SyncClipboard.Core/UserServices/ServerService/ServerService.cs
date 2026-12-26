@@ -221,6 +221,7 @@ public class ServerService : Service
                 return checker.ResetOwner(scope.ServiceProvider.GetRequiredService<ServerDbContext>(), expectedVersion);
             });
             committed = true;
+            _logger.Write(LOG_TAG, "Local server owner credentials reset successfully.");
             WatchCredentials(checker);
             Changed?.Invoke();
             return string.Empty;

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
@@ -65,6 +66,7 @@ internal sealed class UserDeletionService(
                     stopping.ThrowIfCancellationRequested();
                     Delete(id);
                     credentials.FinishDeletion(id, revision, failed: false);
+                    logger.LogOperation("@system", id, "delete_cleanup", "success");
                 }
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
                 catch (Exception ex)

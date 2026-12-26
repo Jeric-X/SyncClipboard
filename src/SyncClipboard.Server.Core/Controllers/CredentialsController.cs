@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Utilities;
 using System.Data.Common;
 using System.Security.Claims;
@@ -17,13 +18,16 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
 {
     public sealed class PasswordChangeRequest
     {
+        [SkipRequestLogging]
         public required string CurrentPassword { get; init; }
+        [SkipRequestLogging]
         public required string NewPassword { get; init; }
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed class UserNameChangeRequest
     {
+        [SkipRequestLogging]
         public required string UserName { get; init; }
     }
 
@@ -37,7 +41,9 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed class InitialCredentialsRequest
     {
+        [SkipRequestLogging]
         public required string UserName { get; init; }
+        [SkipRequestLogging]
         public required string NewPassword { get; init; }
     }
 

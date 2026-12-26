@@ -43,11 +43,13 @@ public class UserManagementTests
             feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
     }
 
-    private WebApplication Configure(bool embedded)
+    private WebApplication Configure(bool embedded, bool verboseRequests = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection();
+        if (verboseRequests)
+            builder.Configuration["Logging:Serilog:LogLevel:Microsoft.AspNetCore"] = "Information";
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().ConfigureApplicationPartManager(parts =>
             parts.FeatureProviders.Add(new ManagementFeature()));
@@ -113,6 +115,52 @@ public class UserManagementTests
         var response = await client.SendAsync(request, Token);
         Assert.AreEqual(expected, response.StatusCode);
         return response;
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AccountLogs_ExcludeCredentialsAndClipboardContent(bool embedded)
+    {
+        string[] secrets;
+        await using (var app = Configure(embedded, verboseRequests: true))
+        {
+            await app.StartAsync(Token);
+            var cookies = new CookieContainer();
+            using var owner = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
+            {
+                BaseAddress = new Uri(app.Urls.Single())
+            };
+            owner.DefaultRequestHeaders.Add("X-SyncClipboard-Request", "1");
+            await Login(owner, "owner", "initial");
+            await Setup(owner, "owner", "private-login-password");
+            var ticket = cookies.GetCookies(owner.BaseAddress)[0].Value;
+            var change = new { currentPassword = "private-current-password", newPassword = "private-new-password" };
+            using var failed = await owner.PutAsJsonAsync("/api/account/password", change, Token);
+            Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
+            using var sync = Client(app);
+            var basic = Convert.ToBase64String("owner:private-login-password"u8);
+            sync.DefaultRequestHeaders.Authorization = new("Basic", basic);
+            (await sync.PutAsJsonAsync("/SyncClipboard.json", new ProfileDto { Text = "clipboard-marker" }, Token))
+                .EnsureSuccessStatusCode();
+            using var denied = await sync.GetAsync(Users + "?token=private-query", Token);
+            var invalid = new { userName = "private-name", password = "private-password" };
+            using var rejected = await owner.PostAsJsonAsync(Users, invalid, Token);
+            var (user, password) = await Create(owner, "成员/Member");
+            using var reset = await Change(owner, user, "/reset-password", HttpStatusCode.OK);
+            var issued = await reset.Content.ReadFromJsonAsync<Issued>(Token);
+            await app.StopAsync(Token);
+            secrets = [ticket, basic, "private-login-password", change.currentPassword, change.newPassword,
+                password, issued!.TemporaryPassword, _host.Owner().PasswordHash,
+                user.Revision, user.UserName, invalid.userName, invalid.password, "private-query", "clipboard-marker"];
+        }
+
+        var directory = Path.Combine(_host.Root, "server", "logs");
+        var log = string.Join(Environment.NewLine, Directory.GetFiles(directory, "*.log").Select(File.ReadAllText));
+        Assert.Contains("api/admin/users", log);
+        Assert.Contains("create_user", log);
+        foreach (var secret in secrets)
+            Assert.DoesNotContain(secret, log);
     }
 
     [TestMethod]

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Log;
 using System.Security.Claims;
 using System.Text;
 
@@ -16,7 +17,9 @@ public class AccountController(DatabaseCredentialChecker credentials,
 {
     public sealed class LoginRequest
     {
+        [SkipRequestLogging]
         public required string UserName { get; init; }
+        [SkipRequestLogging]
         public required string Password { get; init; }
     }
 

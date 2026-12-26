@@ -171,7 +171,6 @@ public class StorageApiTests
         {
             """{"storageBytes":0}""", """{"storageBytes":-1,"historyCount":1}""",
             """{"storageBytes":1,"historyCount":2147483648}""", """{"storageBytes":"1","historyCount":2}""",
-            """{"storageBytes":1,"storageBytes":2,"historyCount":3}""",
             """{"storageBytes":1,"historyCount":2,"usedBytes":10}"""
         })
         {

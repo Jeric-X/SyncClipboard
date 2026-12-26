@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.SignalR;
 using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Hubs;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.AspNetCore.Authorization;
@@ -27,6 +28,7 @@ public class SyncClipboardController(
             || (OperatingSystem.IsWindows() && (name.EndsWith('.') || name.EndsWith(' ')));
     }
 
+    [SkipRequestLogging]
     [HttpGet("api/time")]
     public DateTimeOffset GetServerTime()
     {
@@ -45,6 +47,7 @@ public class SyncClipboardController(
         return Ok(new ServerCapabilitiesDto { HistorySync = true, HistoryTags = true, HistoryTitle = true });
     }
 
+    [SkipRequestLogging]
     [AcceptVerbs("PROPFIND")]
     [Route("")]
     [ApiExplorerSettings(IgnoreApi = true)]
@@ -53,6 +56,7 @@ public class SyncClipboardController(
         return Ok();
     }
 
+    [SkipRequestLogging]
     [AcceptVerbs("PROPFIND", "MKCOL")]
     [Route("file")]
     [ApiExplorerSettings(IgnoreApi = true)]
@@ -62,6 +66,7 @@ public class SyncClipboardController(
         return Ok();
     }
 
+    [SkipRequestLogging]
     [HttpDelete("file")]
     public IActionResult DeleteFileFolder(CancellationToken token)
     {
@@ -69,6 +74,7 @@ public class SyncClipboardController(
         return Ok();
     }
 
+    [SkipRequestLogging]
     [HttpHead("file/{fileName}")]
     [HttpGet("file/{fileName}")]
     public async Task<IActionResult> GetFileFromFolder(string fileName, CancellationToken token)
@@ -89,6 +95,7 @@ public class SyncClipboardController(
         }
     }
 
+    [SkipRequestLogging]
     [HttpPut("file/{fileName}")]
     public async Task<IActionResult> PutFileToFolder(string fileName, CancellationToken token)
     {
@@ -101,12 +108,14 @@ public class SyncClipboardController(
         return Ok();
     }
 
+    [SkipRequestLogging]
     [HttpGet("SyncClipboard.json")]
     public async Task<ActionResult<ProfileDto>> GetSyncProfile(CancellationToken token)
     {
         return Ok(await _clipboard.ReadAsync(User.GetUserId(), token));
     }
 
+    [SkipRequestLogging]
     [HttpPut("SyncClipboard.json")]
     public async Task<IActionResult> PutSyncProfile([FromBody] ProfileDto dto, CancellationToken token)
     {

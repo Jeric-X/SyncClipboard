@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
@@ -26,7 +27,10 @@ public static class MigrationHelper
             if (reset is null)
                 initializer.Initialize(db, root, provider.GetRequiredService<IConfiguration>());
             else
+            {
                 initializer.Reset(db, reset);
+                logger.LogOperation("@local", null, "reset_owner", "success");
+            }
         }
     }
 

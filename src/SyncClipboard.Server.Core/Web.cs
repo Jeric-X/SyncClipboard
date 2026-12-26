@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Hubs;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
@@ -85,6 +86,7 @@ public class Web
     {
         var services = builder.Services;
         var standalone = initializeEmbedded is null;
+        builder.AddServerLogging(standalone);
         AddManagementServices(services);
 
         services.Configure<KestrelServerOptions>(options => options.Limits.MaxRequestBodySize = int.MaxValue);
@@ -152,6 +154,9 @@ public class Web
             using var registration = app.Lifetime.ApplicationStopping.Register(http.Abort);
             await next(http);
         });
+
+        // Include rejected requests and WebUI requests handled before authorization.
+        app.UseRequestLogging();
 
         if (app.Environment.IsDevelopment() || useSwagger)
         {
