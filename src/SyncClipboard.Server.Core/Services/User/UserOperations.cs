@@ -64,11 +64,8 @@ internal sealed class UserOperations
         }
 
         // Owner quota requests also hold the target, starting before MVC reads the body.
-        var targetId = http.Request.RouteValues["userId"] as string;
-        if (targetId is null || id == targetId)
+        if (http.Request.RouteValues["userId"] is not string targetId || id == targetId)
         {
-            if (targetId is not null)
-                http.Items[Web.TargetUserId] = id;
             await next(http);
             return;
         }
@@ -87,9 +84,6 @@ internal sealed class UserOperations
             return;
         }
 
-        // Record only resolved accounts, including a deletion conflict before MVC runs.
-        if (target is not null)
-            http.Items[Web.TargetUserId] = targetId;
         using var operation = target?.Enter();
         if (target is null || operation is null)
         {

@@ -31,7 +31,6 @@ internal sealed class UserDeletionService(
             }
             catch (Exception ex)
             {
-                logger.LogAccountOperation("@system", user.UserId, "delete_cleanup", "failed", "resume_failed");
                 logger.LogError(ex, "Cannot resume deletion for account {UserId}.", user.UserId);
             }
         }
@@ -68,13 +67,9 @@ internal sealed class UserDeletionService(
                     credentials.FinishDeletion(id, revision, failed: false);
                     logger.LogAccountOperation("@system", id, "delete_cleanup", "success");
                 }
-                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-                {
-                    logger.LogAccountOperation("@system", id, "delete_cleanup", "failed", "shutdown");
-                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
-                    logger.LogAccountOperation("@system", id, "delete_cleanup", "failed", "cleanup_failed");
                     logger.LogError(ex, "Cannot delete account {UserId}. Will retry at startup.", id);
                     MarkFailed(id, revision);
                 }

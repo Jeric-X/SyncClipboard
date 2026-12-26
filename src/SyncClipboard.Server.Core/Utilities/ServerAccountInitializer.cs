@@ -35,11 +35,11 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
 
     internal void Reset(ServerDbContext db, StandaloneAccountReset reset)
     {
-        var (name, password, _) = ResetOwner(db, out var ownerId);
-        reset.Complete(ownerId, (name, password), output ?? Console.Out);
+        var (name, password, _) = ResetOwner(db);
+        reset.Complete((name, password), output ?? Console.Out);
     }
 
-    internal static (string UserName, string Password, string Hash) ResetOwner(ServerDbContext db, out string ownerId,
+    internal static (string UserName, string Password, string Hash) ResetOwner(ServerDbContext db,
         (string UserId, string UserName, string Hash)? expected = null)
     {
         using var transaction = db.Database.BeginTransaction();
@@ -69,7 +69,6 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
                 throw new InvalidOperationException("Could not reset the server owner.");
 
             transaction.Commit();
-            ownerId = owner.UserId;
             return (name, password, hash);
         }
 

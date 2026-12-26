@@ -70,8 +70,7 @@ public class Web
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             var owner = db.Users.AsNoTracking().Single(user => user.Role == UserRole.Owner);
             return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
-                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>(),
-                provider.GetRequiredService<ILogger<DatabaseCredentialChecker>>());
+                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>());
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>
@@ -175,8 +174,6 @@ public class Web
         return app;
     }
 
-    internal static readonly object TargetUserId = new();
-
     // Authorization and request validation can reject a call before the controller runs.
     private static async Task LogManagementRequestAsync(HttpContext http, RequestDelegate next)
     {
@@ -221,7 +218,11 @@ public class Web
                 _ => "failed"
             };
             var actor = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-            logger.LogAccountOperation(actor, http.Items[TargetUserId] as string,
+            var target = http.Items[UserManagementController.CreatedUserId] as string;
+            if (status is not (401 or 403 or 404))
+                target ??= http.Request.RouteValues["id"] as string ?? http.Request.RouteValues["userId"] as string;
+
+            logger.LogAccountOperation(actor, target,
                 $"{action.ControllerTypeInfo.Name}.{action.MethodInfo.Name}", result, exceptionType ?? $"http_{status}");
         }
     }

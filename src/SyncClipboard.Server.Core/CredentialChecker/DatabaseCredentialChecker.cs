@@ -77,17 +77,14 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private readonly AuthenticationFailureLimiter _limiter;
     private readonly IPasswordHasher<string> _passwordHasher;
     private readonly TimeProvider _clock;
-    private readonly ILogger<DatabaseCredentialChecker>? _logger;
     // Never wait for an account or perform database work while holding the index lock.
     private readonly Lock _indexGate = new();
     private readonly Dictionary<string, Account> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CredentialVersion> _byName = new(StringComparer.Ordinal);
 
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
-        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null,
-        ILogger<DatabaseCredentialChecker>? logger = null)
+        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null)
     {
-        _logger = logger;
         _clock = clock ?? TimeProvider.System;
         _limiter = limiter ?? new(_clock);
         _passwordHasher = passwordHasher ?? Hasher;
@@ -413,31 +410,17 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
     {
         var version = Owner;
-        var reason = "operation_failed";
-        try
+        (string UserName, string Password, string Hash) reset;
+        lock (version.Gate)
         {
-            (string UserName, string Password, string Hash) reset;
-            lock (version.Gate)
-            {
-                if (!IsCurrent(version) || version.Revoked.Token != expectedVersion)
-                {
-                    reason = "stale_revision";
-                    throw new InvalidOperationException("The server owner credentials have changed.");
-                }
+            if (!IsCurrent(version) || version.Revoked.Token != expectedVersion)
+                throw new InvalidOperationException("The server owner credentials have changed.");
 
-                reset = ServerAccountInitializer.ResetOwner(db, out _, (version.UserId, version.UserName, version.PasswordHash));
-                reason = "ok";
-                ReplaceVersion(version, version.WithCredentials(reset.UserName, reset.Hash, requiresChange: true));
-            }
-            Revoke(version);
-            return (reset.UserName, reset.Password);
+            reset = ServerAccountInitializer.ResetOwner(db, (version.UserId, version.UserName, version.PasswordHash));
+            ReplaceVersion(version, version.WithCredentials(reset.UserName, reset.Hash, requiresChange: true));
         }
-        finally
-        {
-            // Log outside the lock, after old connections have been revoked.
-            var result = reason switch { "ok" => "success", "stale_revision" => "denied", _ => "failed" };
-            _logger?.LogAccountOperation("@local", version.UserId, "reset_owner", result, reason);
-        }
+        Revoke(version);
+        return (reset.UserName, reset.Password);
     }
 
     private CredentialChangeResult CommitChange(ServerDbContext db, CredentialVersion version, string? webSessionId,

@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.User;
 using System.Data.Common;
@@ -15,9 +14,10 @@ namespace SyncClipboard.Server.Core.Controllers;
 [Route("api/admin/users")]
 [Authorize(Policy = WebAuthentication.CookieOnly, Roles = WebAuthentication.OwnerRole)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
-internal sealed class UserManagementController(
-    UserAccountService accounts, UserStateService states, DatabaseCredentialChecker credentials) : ControllerBase
+internal sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
 {
+    internal static readonly object CreatedUserId = new();
+
     private static readonly JsonSerializerOptions Input = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -47,7 +47,7 @@ internal sealed class UserManagementController(
     {
         var request = body.Deserialize<CreateRequest>(Input);
         var (user, temporaryPassword) = accounts.Create(User, request?.UserName, token);
-        HttpContext.Items[Web.TargetUserId] = user.UserId;
+        HttpContext.Items[CreatedUserId] = user.UserId;
         return StatusCode(201, new { user = ToSummary(user), temporaryPassword });
     });
 
@@ -77,15 +77,10 @@ internal sealed class UserManagementController(
     {
         try
         {
-            var result = operation();
-            if (RouteData.Values["id"] is string id)
-                HttpContext.Items[Web.TargetUserId] = id;
-            return result;
+            return operation();
         }
         catch (UserManagementException ex)
         {
-            if (ex.Status != 404)
-                SetKnownTarget();
             return StatusCode(ex.Status, new { ex.Code });
         }
         catch (JsonException)
@@ -94,15 +89,8 @@ internal sealed class UserManagementController(
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException)
         {
-            SetKnownTarget();
             return StatusCode(500, new { code = "user_storage_error" });
         }
-    }
-
-    private void SetKnownTarget()
-    {
-        if (RouteData.Values["id"] is string id && credentials.GetAccountVersion(id) is not null)
-            HttpContext.Items[Web.TargetUserId] = id;
     }
 }
 
