@@ -27,6 +27,7 @@ public class HistoryService(ServerDbContext dbContext,
     private readonly CurrentClipboardStore? _clipboard = clipboard;
     private readonly ServerDbContext _dbContext = dbContext;
     private readonly IProfileEnv _profileEnv = profileEnv;
+    private readonly StorageQuotaService? _quotas = quotas;
     private readonly HistoryStorageUsage _usage = new(dbContext, profileEnv, logger, quotas);
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext = hubContext;
 
@@ -847,6 +848,7 @@ public class HistoryService(ServerDbContext dbContext,
             .Where(r => !r.IsDeleted)
             .Select(r => Profile.GetWorkingDirName(r.Type, r.Hash))
             .ToHashSetAsync(StringComparer.OrdinalIgnoreCase, token);
+        var foundOrphans = false;
         try
         {
             foreach (var directory in Directory.EnumerateDirectories(root))
@@ -856,7 +858,7 @@ public class HistoryService(ServerDbContext dbContext,
                 var parts = name.Split('_', 2);
                 if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
                 {
-                    using var change = _usage.Track(userId, directory, token);
+                    foundOrphans = true;
                     DeleteOrphanedFolder(directory);
                 }
             }
@@ -864,6 +866,19 @@ public class HistoryService(ServerDbContext dbContext,
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger?.LogWarning(ex, "Cannot enumerate history directories under {Root}.", root);
+        }
+
+        // Orphans may predate the account and have never been charged. Count what remains once per user.
+        if (foundOrphans && _quotas is not null)
+        {
+            try
+            {
+                await _quotas.RecalculateUsageAsync(this, userId, token);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
+            {
+                _logger?.LogWarning(ex, "Cannot recalculate history usage after orphan cleanup for {UserId}.", userId);
+            }
         }
     }
 

@@ -109,9 +109,11 @@ internal sealed class HistoryStorageUsage(
             if (after is null || after == before)
                 return;
 
+            // A reused directory may contain uncharged files from before account creation.
             var delta = after.Value - before.Value;
             db.UserStorageQuotas.Where(q => q.UserId == userId)
-                .ExecuteUpdate(update => update.SetProperty(q => q.UsedBytes, q => q.UsedBytes + delta));
+                .ExecuteUpdate(update => update.SetProperty(q => q.UsedBytes,
+                    q => q.UsedBytes + delta < 0 ? 0L : q.UsedBytes + delta));
         });
     }
 
