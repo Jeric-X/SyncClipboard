@@ -9,7 +9,7 @@ using System.Security.Claims;
 
 namespace SyncClipboard.Server.Core.Log;
 
-internal static class ServerLogging
+public static class ServerLogging
 {
     // Omit raw exceptions and scopes. Framework messages may contain their own exception details.
     private const string Output =
@@ -24,36 +24,72 @@ internal static class ServerLogging
         builder.Services.AddSingleton<Serilog.ILogger>(services =>
         {
             var root = services.GetRequiredService<ServerEnvProvider>().GetDataRootPath();
-            // Keep framework request URLs out of the file even if the host enables verbose logging.
-            var config = new LoggerConfiguration()
-                .MinimumLevel.Warning()
-                .MinimumLevel.Override("SyncClipboard", LogEventLevel.Information)
-                .MinimumLevel.Override("MigrationHelper", LogEventLevel.Information)
-                .MinimumLevel.Override("Serilog.AspNetCore.RequestLoggingMiddleware", LogEventLevel.Information)
-                .Enrich.With<ExceptionDetails>();
-            try
-            {
-                var directory = Path.Combine(root, "logs");
-                if (!OperatingSystem.IsWindows())
-                {
-                    const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-                    Directory.CreateDirectory(root, mode);
-                    Directory.CreateDirectory(directory, mode);
-                }
-                config.WriteTo.File(Path.Combine(directory, "server-.log"), outputTemplate: Output,
-                    rollingInterval: RollingInterval.Day, fileSizeLimitBytes: 10 * 1024 * 1024,
-                    rollOnFileSizeLimit: true, retainedFileCountLimit: 30);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Console.Error.WriteLine($"Cannot open server logs ({ex.GetType().Name}).");
-            }
-            return config.CreateLogger();
+            return CreateLogger(root);
         });
         builder.Services.Configure<MvcOptions>(options => options.Filters.Add<RequestParameterFilter>());
         builder.Services.AddSingleton<DiagnosticContext>();
         builder.Services.AddSingleton<ILoggerProvider>(sp => new SerilogLoggerProvider(sp.GetRequiredService<Serilog.ILogger>()));
         builder.Logging.AddFilter<SerilogLoggerProvider>(null, LogLevel.Information);
+    }
+
+    // Configuration can fail before the host owns a logger, or after it has already been disposed.
+    public static void LogStartupFailure(string contentRoot, Exception error)
+    {
+        try
+        {
+            using var logger = CreateLogger(Path.Combine(contentRoot, "server"));
+            logger.Error(error, "Failed to start SyncClipboard Server");
+        }
+        catch (Exception ex)
+        {
+            ReportFailure(ex);
+        }
+    }
+
+    private static Logger CreateLogger(string root)
+    {
+        // Keep framework request URLs out of the file even if the host enables verbose logging.
+        var config = new LoggerConfiguration()
+            .MinimumLevel.Warning()
+            .MinimumLevel.Override("SyncClipboard", LogEventLevel.Information)
+            .MinimumLevel.Override("MigrationHelper", LogEventLevel.Information)
+            .MinimumLevel.Override("Serilog.AspNetCore.RequestLoggingMiddleware", LogEventLevel.Information)
+            .Enrich.With<ExceptionDetails>();
+        try
+        {
+            var directory = Path.Combine(root, "logs");
+            if (!OperatingSystem.IsWindows())
+            {
+                const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                Directory.CreateDirectory(root, mode);
+                Directory.CreateDirectory(directory, mode);
+            }
+            config.WriteTo.Fallible(sink => sink.File(Path.Combine(directory, "server-.log"), outputTemplate: Output,
+                rollingInterval: RollingInterval.Day, fileSizeLimitBytes: 10 * 1024 * 1024,
+                rollOnFileSizeLimit: true, retainedFileCountLimit: 30), new FileFailureListener());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReportFailure(ex);
+        }
+        return config.CreateLogger();
+    }
+
+    private sealed class FileFailureListener : ILoggingFailureListener
+    {
+        private int _reported;
+
+        public void OnLoggingFailed(object sender, LoggingFailureKind kind, string message,
+            IReadOnlyCollection<LogEvent>? events, Exception? exception)
+        {
+            if (Interlocked.Exchange(ref _reported, 1) == 0)
+                ReportFailure(exception);
+        }
+    }
+
+    private static void ReportFailure(Exception? error)
+    {
+        Console.Error.WriteLine($"Cannot write server logs ({error?.GetType().Name ?? "unknown error"}).");
     }
 
     internal static void ConfigureRequestLogging(IApplicationBuilder branch, Func<RouteValueDictionary, string?> getTarget)

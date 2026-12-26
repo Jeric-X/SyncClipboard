@@ -1,4 +1,5 @@
 using SyncClipboard.Server.Core;
+using SyncClipboard.Server.Core.Log;
 
 namespace SyncClipboard.Server;
 
@@ -15,27 +16,32 @@ public class Program
             Environment.SetEnvironmentVariable("ASPNETCORE_hostBuilder__reloadConfigOnChange", "false");
         }
 
-        var builder = WebApplication.CreateBuilder(
-            new WebApplicationOptions
-            {
-                Args = args
-            }
-        );
-
-        EnsureAppSettingsExists(builder.Environment.ContentRootPath, builder.Configuration);
-
+        var builder = WebApplication.CreateBuilder(args);
+        var contentRoot = builder.Environment.ContentRootPath;
         WebApplication app;
         try
         {
+            EnsureAppSettingsExists(contentRoot, builder.Configuration);
             app = Web.ConfigureStandalone(builder, Environment.GetEnvironmentVariable);
         }
         catch (Exception ex)
         {
+            ServerLogging.LogStartupFailure(contentRoot, ex);
             Console.Error.WriteLine($"Failed to configure SyncClipboard Server: {ex.Message}");
             Environment.ExitCode = 1;
             return;
         }
-        app.Run();
+
+        var started = app.Lifetime.ApplicationStarted;
+        try
+        {
+            app.Run();
+        }
+        catch (Exception ex) when (!started.IsCancellationRequested)
+        {
+            ServerLogging.LogStartupFailure(contentRoot, ex);
+            throw;
+        }
     }
 
     private static void EnsureAppSettingsExists(string contentRootPath, ConfigurationManager configurationManager)
