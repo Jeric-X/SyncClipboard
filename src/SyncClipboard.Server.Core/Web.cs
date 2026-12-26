@@ -74,6 +74,7 @@ public class Web
         services.AddSingleton(provider =>
             new AuthenticationFailureLimiter(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton<ServerSettingsStore>();
+        services.AddSingleton<UserAccountService>();
         services.AddSingleton<UserStateService>();
         services.AddScoped<StorageQuotaService>();
         services.AddScoped<UserHistorySettingsService>();

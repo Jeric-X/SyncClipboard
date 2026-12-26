@@ -7,6 +7,7 @@ using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 
 namespace SyncClipboard.Server.Core.CredentialChecker;
@@ -46,6 +47,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         public UserRole Role { get; } = role;
         public UserState State { get; } = state;
         public bool IsOwner => Role == UserRole.Owner;
+        public UserSummary Summary => new(UserId, UserName, IsOwner, State, PasswordChangeRequired, Id);
         public string UserName { get; } = userName;
         public string PasswordHash { get; } = passwordHash;
         public bool PasswordChangeRequired { get; } = passwordChangeRequired;
@@ -90,14 +92,17 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         AddAccount(owner);
     }
 
-    internal void AddAccount(UserEntity user)
+    internal UserSummary AddAccount(UserEntity user, bool created = false)
     {
+        if (created)
+            _limiter.ClearAfterPasswordChange(user.UserId);
+
         var version = new CredentialVersion(user.UserId, user.UserName, user.PasswordHash,
             user.Role, user.PasswordChangeRequired, user.AllowSyncBeforePasswordChange, user.State);
         lock (_indexGate)
         {
             var account = _byId.GetValueOrDefault(user.UserId);
-            if (!ValidName(user.UserName) || _byName.ContainsKey(user.UserName)
+            if (!ValidName(user.UserName) || (!created && _byName.ContainsKey(user.UserName))
                 || account?.Version is { State: not UserState.Deleting })
                 throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
@@ -105,8 +110,10 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             if (account is null || account.Version is not null)
                 _byId[user.UserId] = account = new Account();
             account.Version = version;
+            // A concurrent rename can release this name in SQLite before publishing its new version.
             if (version.State == UserState.Enabled)
-                _byName.Add(version.UserName, version);
+                _byName[version.UserName] = version;
+            return version.Summary;
         }
     }
 
@@ -118,6 +125,17 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
     // Disabled accounts still have a management version, but cannot authenticate.
     internal string? GetAccountVersion(string userId) => FindAccount(userId)?.Id;
+
+    internal UserSummary? GetSummary(UserEntity user)
+    {
+        if (FindAccount(user.UserId) is { } version)
+            return version.Summary;
+        // Cleanup can finish between reading the row and publishing the list.
+        if (user.State is UserState.Deleting or UserState.DeletionFailed)
+            return null;
+
+        return AddAccount(user);
+    }
 
     private CredentialVersion? GetVersion(string? userId, string? versionId)
     {
@@ -391,10 +409,12 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
     private static void ValidateNewName(CredentialVersion version, string userName, int maxBytes)
     {
-        if (!ValidName(userName) || userName == version.UserName || userName.Any(char.IsControl) ||
-            IsUserNameTooLong(userName) || Encoding.UTF8.GetByteCount(userName) > maxBytes)
+        if (!IsValidNewName(userName) || userName == version.UserName || Encoding.UTF8.GetByteCount(userName) > maxBytes)
             throw new ArgumentException("Choose a different, valid username that fits in the Basic header.", nameof(userName));
     }
+
+    internal static bool IsValidNewName([NotNullWhen(true)] string? name) =>
+        ValidName(name) && !name.Any(char.IsControl) && !IsUserNameTooLong(name);
 
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
     {
@@ -441,37 +461,53 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         return CredentialChangeResult.Success;
     }
 
-    // Keep the authorizing session and the target stable through commit and publication.
-    internal string ChangeAccountState(string ownerId, string? versionId, string? sessionId, string targetId,
-        string expectedVersion, UserState state, Action<UserState, Func<bool>> save, CancellationToken token)
+    private CredentialVersion GetManager(ClaimsPrincipal actor)
     {
-        if (GetVersion(ownerId, versionId) is not { IsOwner: true, PasswordChangeRequired: false } owner)
+        var id = actor.FindFirstValue(ClaimTypes.NameIdentifier);
+        var version = actor.FindFirstValue(WebAuthentication.CredentialVersionClaim);
+        return GetVersion(id, version) ?? throw new UserManagementException(401, "unauthorized");
+    }
+
+    private void CheckManager(CredentialVersion owner, ClaimsPrincipal actor, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!IsCurrent(owner) || !owner.HasSession(actor.FindFirstValue(ClaimTypes.Sid), _clock.GetUtcNow()))
             throw new UserManagementException(401, "unauthorized");
+        if (!owner.IsOwner || owner.PasswordChangeRequired)
+            throw new UserManagementException(403, "forbidden");
+    }
 
-        bool HasSession() => IsCurrent(owner) && owner.HasSession(sessionId, _clock.GetUtcNow());
+    internal T WithManager<T>(ClaimsPrincipal actor, Func<Action, T> action, CancellationToken token)
+    {
+        var owner = GetManager(actor);
+        lock (owner.Gate)
+        {
+            void Check() => CheckManager(owner, actor, token);
+            Check();
+            return action(Check);
+        }
+    }
 
+    // Keep the authorizing session and the target stable through commit and publication.
+    private UserSummary ChangeTarget(ClaimsPrincipal actor, string targetId, string expectedVersion,
+        Func<CredentialVersion, Action, CredentialVersion> change, CancellationToken token)
+    {
+        var owner = GetManager(actor);
         var target = FindAccount(targetId);
         var updated = WithAccountLocks(owner, target, () =>
         {
-            token.ThrowIfCancellationRequested();
-            if (!HasSession())
-                throw new UserManagementException(401, "unauthorized");
+            void Check() => CheckManager(owner, actor, token);
+            Check();
             if (target is null)
                 throw new UserManagementException(404, "user_not_found");
-            if (target.IsOwner)
+            if (target.Role != UserRole.User)
                 throw new UserManagementException(403, "owner_protected");
             if (!IsCurrent(target) || target.Id != expectedVersion)
                 throw new UserManagementException(412, "stale_revision");
-            if (target.State == UserState.Deleting && state == UserState.Deleting)
-                return target;
-            if ((target.State, state) is not ((UserState.Enabled, UserState.Disabled)
-                or (UserState.Disabled, UserState.Enabled or UserState.Deleting)
-                or (UserState.DeletionFailed, UserState.Deleting)))
-                throw new UserManagementException(409, "invalid_user_state");
 
-            var next = target.WithState(state);
-            save(target.State, HasSession);
-            ReplaceVersion(target, next);
+            var next = change(target, Check);
+            if (next != target)
+                ReplaceVersion(target, next);
             return next;
         }, token);
 
@@ -480,8 +516,37 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             Revoke(target);
             Cancel(target.Disabled);
         }
-        return updated.Id;
+        return updated.Summary;
     }
+
+    internal string ChangeAccountState(ClaimsPrincipal actor, string id, string revision, UserState state,
+        Action<UserState, Action> save, CancellationToken token) =>
+        ChangeTarget(actor, id, revision, (target, check) =>
+        {
+            if (target.State == UserState.Deleting && state == UserState.Deleting)
+                return target;
+            if ((target.State, state) is not ((UserState.Enabled, UserState.Disabled)
+                or (UserState.Disabled, UserState.Enabled or UserState.Deleting)
+                or (UserState.DeletionFailed, UserState.Deleting)))
+                throw new UserManagementException(409, "invalid_user_state");
+
+            var next = target.WithState(state);
+            save(target.State, check);
+            return next;
+        }, token).Revision;
+
+    internal UserSummary ResetPassword(ClaimsPrincipal actor, string id, string revision, string password,
+        Action<string, Action> save, CancellationToken token) =>
+        ChangeTarget(actor, id, revision, (target, check) =>
+        {
+            if (target.State != UserState.Enabled)
+                throw new UserManagementException(409, "invalid_user_state");
+
+            var hash = HashInitialPassword(target.UserName, password);
+            var next = new CredentialVersion(id, target.UserName, hash, UserRole.User, passwordChangeRequired: true);
+            save(hash, check);
+            return next;
+        }, token);
 
     internal UserOperations? GetOperations(string userId, string versionId)
     {

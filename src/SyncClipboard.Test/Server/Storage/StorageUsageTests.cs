@@ -82,19 +82,21 @@ public class StorageUsageTests
             Assert.AreEqual(new UserQuotaOverrides(1234, 12), (await quotas.GetUserAsync(Member, Token))?.Overrides);
             Assert.AreEqual(7L, await quotas.GetInstanceUsedBytesAsync(Token));
             await history.CleanOrphanedFolders(Owner, Token);
-            Assert.AreEqual(4L, await quotas.GetInstanceUsedBytesAsync(Token));
+            // Cleanup recounts the owner's remaining "extra" file, but leaves the member untouched.
+            Assert.AreEqual(5L, await quotas.GetUserUsedBytesAsync(Owner, Token));
+            Assert.AreEqual(9L, await quotas.GetInstanceUsedBytesAsync(Token));
         }
 
         await using var restarted = Configure(embedded);
         using var restartedScope = restarted.Services.CreateScope();
         var service = restartedScope.ServiceProvider.GetRequiredService<HistoryService>();
         var restartedQuotas = restartedScope.ServiceProvider.GetRequiredService<StorageQuotaService>();
-        Assert.AreEqual(4L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
+        Assert.AreEqual(9L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
         var text = new string('a', 12000);
         await service.AddProfile(Owner, new TextProfile(text), Token);
-        Assert.AreEqual(12004L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
+        Assert.AreEqual(12009L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
         await service.ClearAllAsync(Owner, Token);
-        Assert.AreEqual(4L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
+        Assert.AreEqual(9L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
     }
 
     private sealed class PausedText(string text) : TextProfile(text)
