@@ -180,6 +180,9 @@ public class Web
 
     private static bool ShouldLogRequest(HttpContext http)
     {
+        if (http.Request.Path.StartsWithSegments(Constants.SignalRConstants.HubPath))
+            return false;
+
         var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
         if (action is null)
             return true;
@@ -187,9 +190,10 @@ public class Web
         var controller = action.ControllerTypeInfo.AsType();
         if (controller == typeof(SyncClipboardController))
         {
-            // Clipboard JSON and the WebDAV file transfers belong to the same sync operation.
-            return action.MethodInfo.Name is not (nameof(SyncClipboardController.GetSyncProfile)
-                or nameof(SyncClipboardController.PutSyncProfile) or nameof(SyncClipboardController.PropfindRoot)
+            // History sync polls the server clock even when there are no changes.
+            return action.MethodInfo.Name is not (nameof(SyncClipboardController.GetServerTime)
+                or nameof(SyncClipboardController.GetSyncProfile) or nameof(SyncClipboardController.PutSyncProfile)
+                or nameof(SyncClipboardController.PropfindRoot)
                 or nameof(SyncClipboardController.FileFolderEnsure) or nameof(SyncClipboardController.DeleteFileFolder)
                 or nameof(SyncClipboardController.GetFileFromFolder) or nameof(SyncClipboardController.PutFileToFolder));
         }
