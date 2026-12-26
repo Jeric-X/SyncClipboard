@@ -13,9 +13,7 @@ public static class MigrationHelper
         var provider = scope.ServiceProvider;
         var env = provider.GetRequiredService<ServerEnvProvider>();
         var root = provider.GetRequiredService<IWebHostEnvironment>().ContentRootPath;
-        using var reset = standalone
-            ? StandaloneAccountReset.Claim(root, env.GetDbDir(), provider.GetRequiredService<ILogger<ManagementAudit>>())
-            : null;
+        using var reset = standalone ? StandaloneAccountReset.Claim(root, env.GetDbDir(), logger) : null;
         ServerDatabaseFile.Prepare(env, logger, standalone);
         var db = provider.GetRequiredService<ServerDbContext>();
         MigrateSchema(db, logger);

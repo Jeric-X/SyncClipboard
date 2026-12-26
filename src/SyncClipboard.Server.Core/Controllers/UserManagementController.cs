@@ -39,50 +39,47 @@ internal sealed class UserManagementController(
     }
 
     [HttpGet]
-    [AuditOperation("list_users")]
     public IActionResult List(CancellationToken token) => Execute(() =>
     {
         var users = accounts.List(User, token);
-        ManagementAudit.For(HttpContext).Succeed();
+        HttpContext.Items[Web.OperationReason] = "ok";
         return Ok(users.Select(ToSummary));
     });
 
     [HttpPost]
     [RequestSizeLimit(4096)]
-    [AuditOperation("create_user")]
     public IActionResult Create([FromBody] JsonElement body, CancellationToken token) => Execute(() =>
     {
         var request = body.Deserialize<CreateRequest>(Input);
         var (user, temporaryPassword) = accounts.Create(User, request?.UserName, token);
-        ManagementAudit.For(HttpContext).Succeed(user.UserId);
+        HttpContext.Items[Web.TargetUserId] = user.UserId;
+        HttpContext.Items[Web.OperationReason] = "ok";
         return StatusCode(201, new { user = ToSummary(user), temporaryPassword });
     });
 
     [HttpPost("{id}/reset-password")]
-    [AuditOperation("reset_password")]
     public IActionResult ResetPassword(string id, CancellationToken token) => Execute(() =>
     {
         var (user, temporaryPassword) = accounts.ResetPassword(User, id, Request.RequireUserRevision(), token);
-        ManagementAudit.For(HttpContext).Succeed(user.UserId);
+        HttpContext.Items[Web.TargetUserId] = user.UserId;
+        HttpContext.Items[Web.OperationReason] = "ok";
         return Ok(new { user = ToSummary(user), temporaryPassword });
     });
 
     [HttpPost("{id}/disable")]
-    [AuditOperation("disable_user")]
     public IActionResult Disable(string id, CancellationToken token) => ChangeState(id, UserState.Disabled, token);
 
     [HttpPost("{id}/enable")]
-    [AuditOperation("enable_user")]
     public IActionResult Enable(string id, CancellationToken token) => ChangeState(id, UserState.Enabled, token);
 
     [HttpDelete("{id}")]
-    [AuditOperation("delete_user")]
     public IActionResult Delete(string id, CancellationToken token) => ChangeState(id, UserState.Deleting, token);
 
     private IActionResult ChangeState(string id, UserState state, CancellationToken token) => Execute(() =>
     {
         states.ChangeState(User, id, Request.RequireUserRevision(), state, token);
-        ManagementAudit.For(HttpContext).Succeed(id, state == UserState.Deleting ? "accepted" : "ok");
+        HttpContext.Items[Web.TargetUserId] = id;
+        HttpContext.Items[Web.OperationReason] = state == UserState.Deleting ? "accepted" : "ok";
         return state == UserState.Deleting ? Accepted() : NoContent();
     });
 
@@ -94,7 +91,7 @@ internal sealed class UserManagementController(
         }
         catch (UserManagementException ex)
         {
-            AuditFailure(ex.Status, ex.Code);
+            SetFailureReason(ex.Status, ex.Code);
             return StatusCode(ex.Status, new { ex.Code });
         }
         catch (JsonException)
@@ -103,17 +100,16 @@ internal sealed class UserManagementController(
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException)
         {
-            AuditFailure(500, "user_storage_error");
+            SetFailureReason(500, "user_storage_error");
             return StatusCode(500, new { code = "user_storage_error" });
         }
     }
 
-    private void AuditFailure(int status, string code)
+    private void SetFailureReason(int status, string code)
     {
-        var audit = ManagementAudit.For(HttpContext);
         if (status != 404 && RouteData.Values["id"] is string id && credentials.GetAccountVersion(id) is not null)
-            audit.TargetId = id;
-        audit.RejectOrFail(status, code);
+            HttpContext.Items[Web.TargetUserId] = id;
+        HttpContext.Items[Web.OperationReason] = code;
     }
 }
 

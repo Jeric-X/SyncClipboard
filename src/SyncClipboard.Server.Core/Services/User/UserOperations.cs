@@ -68,7 +68,7 @@ internal sealed class UserOperations
         if (targetId is null || id == targetId)
         {
             if (targetId is not null)
-                http.Features.Get<ManagementAudit>()?.TargetId = id;
+                http.Items[Web.TargetUserId] = id;
             await next(http);
             return;
         }
@@ -89,7 +89,7 @@ internal sealed class UserOperations
 
         // Record only resolved accounts, including a deletion conflict before MVC runs.
         if (target is not null)
-            http.Features.Get<ManagementAudit>()?.TargetId = targetId;
+            http.Items[Web.TargetUserId] = targetId;
         using var operation = target?.Enter();
         if (target is null || operation is null)
         {

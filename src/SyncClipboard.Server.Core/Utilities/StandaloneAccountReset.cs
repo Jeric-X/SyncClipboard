@@ -3,18 +3,24 @@ namespace SyncClipboard.Server.Core.Utilities;
 internal sealed class StandaloneAccountReset : IDisposable
 {
     private readonly string _pending;
+    private readonly ILogger _logger;
+    private string? _ownerId;
 
-    public ManagementAudit Audit { get; }
-
-    private StandaloneAccountReset(string pending, ILogger<ManagementAudit> logger)
+    private StandaloneAccountReset(string pending, ILogger logger)
     {
         _pending = pending;
-        Audit = new ManagementAudit(logger, "reset_owner", "@local");
+        _logger = logger;
     }
 
-    public void Dispose() => Audit.Dispose();
+    public void Dispose()
+    {
+        if (_ownerId is null)
+            _logger.LogAccountOperation("@local", null, "reset_owner", "failed", "operation_failed");
+        else
+            _logger.LogAccountOperation("@local", _ownerId, "reset_owner", "success");
+    }
 
-    public static StandaloneAccountReset? Claim(string root, string databaseDirectory, ILogger<ManagementAudit> logger)
+    public static StandaloneAccountReset? Claim(string root, string databaseDirectory, ILogger logger)
     {
         var request = Path.Combine(root, "reset-password");
         var pending = request + ".pending";
@@ -26,18 +32,17 @@ internal sealed class StandaloneAccountReset : IDisposable
         if (attributes is null)
             return null;
 
-        // Audit only a new request after ruling out an interrupted reset.
-        var reset = new StandaloneAccountReset(pending, logger);
         try
         {
             ClaimRequest(request, pending, attributes.Value, databaseDirectory);
-            return reset;
+            return new StandaloneAccountReset(pending, logger);
         }
         catch (Exception ex)
         {
             if (ex is InvalidDataException)
-                reset.Audit.Finish("denied", "invalid_reset_request");
-            reset.Dispose();
+                logger.LogAccountOperation("@local", null, "reset_owner", "denied", "invalid_reset_request");
+            else
+                logger.LogAccountOperation("@local", null, "reset_owner", "failed", "operation_failed");
             throw;
         }
     }
@@ -77,8 +82,10 @@ internal sealed class StandaloneAccountReset : IDisposable
             throw new InvalidDataException(error);
     }
 
-    public void Complete((string UserName, string Password) credentials, TextWriter output)
+    public void Complete(string ownerId, (string UserName, string Password) credentials, TextWriter output)
     {
+        // The database commit stands even if printing the credentials fails.
+        _ownerId = ownerId;
         try
         {
             output.WriteLine($"Reset username: {credentials.UserName}");

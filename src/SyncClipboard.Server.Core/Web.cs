@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Controllers;
@@ -15,6 +16,7 @@ using SyncClipboard.Server.Core.Utilities;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
@@ -69,7 +71,7 @@ public class Web
             var owner = db.Users.AsNoTracking().Single(user => user.Role == UserRole.Owner);
             return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
                 provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>(),
-                provider.GetRequiredService<ILogger<ManagementAudit>>());
+                provider.GetRequiredService<ILogger<DatabaseCredentialChecker>>());
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>
@@ -163,7 +165,7 @@ public class Web
         if (!WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
 
-        app.Use(ManagementAudit.TrackAsync);
+        app.Use(LogManagementRequestAsync);
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(UserOperations.TrackRequestAsync);
@@ -171,6 +173,63 @@ public class Web
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 
         return app;
+    }
+
+    internal static readonly object TargetUserId = new();
+    internal static readonly object OperationReason = new();
+
+    // Authorization and request validation can reject a call before the controller runs.
+    private static async Task LogManagementRequestAsync(HttpContext http, RequestDelegate next)
+    {
+        var action = http.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+        ILogger logger;
+        if (action?.ControllerTypeInfo.AsType() == typeof(UserManagementController))
+            logger = http.RequestServices.GetRequiredService<ILogger<UserManagementController>>();
+        else if (action?.ControllerTypeInfo.AsType() == typeof(StorageController) &&
+            action.MethodInfo.Name is nameof(StorageController.SaveLimits) or nameof(StorageController.SaveOverrides))
+            logger = http.RequestServices.GetRequiredService<ILogger<StorageController>>();
+        else
+        {
+            await next(http);
+            return;
+        }
+
+        var status = StatusCodes.Status500InternalServerError;
+        try
+        {
+            await next(http);
+            status = http.Response.StatusCode;
+        }
+        catch (Microsoft.AspNetCore.Http.BadHttpRequestException ex)
+        {
+            status = ex.StatusCode;
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            http.Items.TryAdd(OperationReason, "cancelled");
+            throw;
+        }
+        finally
+        {
+            var actor = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var reason = http.Items[OperationReason] as string ?? status switch
+            {
+                400 => "invalid_request",
+                401 => "unauthorized",
+                403 => "forbidden",
+                404 => "user_not_found",
+                409 => "conflict",
+                413 => "request_too_large",
+                415 => "unsupported_media_type",
+                503 => "storage_unavailable",
+                _ => "operation_failed"
+            };
+            // A committed write stays successful even if the response fails.
+            var result = reason is "ok" or "accepted" ? "success" : status is >= 400 and < 500 ? "denied" : "failed";
+            logger.LogAccountOperation(actor, http.Items[TargetUserId] as string,
+                $"{action.ControllerTypeInfo.Name}.{action.MethodInfo.Name}", result, reason);
+        }
     }
 
     public static WebApplication ConfigureEmbedded(ServerPara serverConfig, Action<ServerDbContext> initialize,

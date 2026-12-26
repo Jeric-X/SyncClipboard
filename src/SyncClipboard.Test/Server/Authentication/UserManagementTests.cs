@@ -39,7 +39,7 @@ public class UserManagementTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
-    private sealed class AuditLog : ILogger<ManagementAudit>
+    private sealed class TestLogger : ILogger<UserManagementController>
     {
         public ConcurrentQueue<string> Messages { get; } = new();
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -60,14 +60,14 @@ public class UserManagementTests
             feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
     }
 
-    private WebApplication Configure(bool embedded, ILogger<ManagementAudit>? audit = null)
+    private WebApplication Configure(bool embedded, ILogger<UserManagementController>? logger = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        if (audit is not null)
-            builder.Services.AddSingleton(audit);
+        if (logger is not null)
+            builder.Services.AddSingleton(logger);
         builder.Services.AddControllers().ConfigureApplicationPartManager(parts =>
             parts.FeatureProviders.Add(new ManagementFeature()));
         if (embedded)
@@ -137,10 +137,10 @@ public class UserManagementTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Audit_ExcludesCredentialsAndClipboardContent(bool embedded)
+    public async Task AccountLogs_ExcludeCredentialsAndClipboardContent(bool embedded)
     {
-        var audit = new AuditLog();
-        await using var app = Configure(embedded, audit);
+        var logger = new TestLogger();
+        await using var app = Configure(embedded, logger);
         await app.StartAsync(Token);
         var cookies = new CookieContainer();
         using var owner = new HttpClient(new HttpClientHandler { CookieContainer = cookies })
@@ -163,7 +163,7 @@ public class UserManagementTests
         var issued = await reset.Content.ReadFromJsonAsync<Issued>(Token);
         await app.StopAsync(Token);
 
-        var log = string.Join(Environment.NewLine, audit.Messages);
+        var log = string.Join(Environment.NewLine, logger.Messages);
         Assert.IsFalse(string.IsNullOrWhiteSpace(log));
         string[] secrets = [ticket, basic, password, issued!.TemporaryPassword, _host.Owner().PasswordHash,
             user.Revision, user.UserName, invalid.userName, invalid.password, "clipboard-marker"];
