@@ -62,6 +62,11 @@ internal static class ServerLogging
         {
             options.Logger = branch.ApplicationServices.GetRequiredService<Serilog.ILogger>();
             options.MessageTemplate = "HTTP {Method} {Route} actor={Actor} target={TargetId} status={StatusCode} in {Elapsed:0.00} ms";
+            var defaultLevel = options.GetLevel;
+            options.GetLevel = (http, elapsed, exception) =>
+                exception is OperationCanceledException && http.RequestAborted.IsCancellationRequested
+                    ? LogEventLevel.Information
+                    : defaultLevel(http, elapsed, exception);
             options.GetMessageTemplateProperties = (http, _, elapsed, status) =>
             {
                 var route = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText
@@ -87,8 +92,15 @@ internal static class ServerLogging
             if (logEvent.Exception is not { } exception)
                 return;
 
+            // Serilog supplies 500 for every exception. GetLevel marks aborted requests as informational.
+            if (exception is OperationCanceledException && logEvent.Level == LogEventLevel.Information &&
+                logEvent.Properties.ContainsKey("StatusCode"))
+            {
+                logEvent.AddOrUpdateProperty(properties.CreateProperty("StatusCode", "canceled"));
+                return;
+            }
+
             logEvent.AddPropertyIfAbsent(properties.CreateProperty("ExceptionType", exception.GetType().Name));
-            // Serilog assumes 500 for all exceptions, including Kestrel's request limit rejections.
             if (exception is Microsoft.AspNetCore.Http.BadHttpRequestException badRequest)
                 logEvent.AddOrUpdateProperty(properties.CreateProperty("StatusCode", badRequest.StatusCode));
         }
