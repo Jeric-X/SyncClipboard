@@ -68,7 +68,8 @@ public class Web
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             var owner = db.Users.AsNoTracking().Single(user => user.Role == UserRole.Owner);
             return new DatabaseCredentialChecker(owner, provider.GetRequiredService<AuthenticationFailureLimiter>(),
-                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>());
+                provider.GetService<IPasswordHasher<string>>(), provider.GetService<TimeProvider>(),
+                provider.GetRequiredService<ILogger<ManagementAudit>>());
         });
         services.AddSingleton<ICredentialChecker>(sp => sp.GetRequiredService<DatabaseCredentialChecker>());
         services.AddSingleton(provider =>
@@ -162,6 +163,7 @@ public class Web
         if (!WebUI.TryMap(app, webRoot ?? Path.Combine(AppContext.BaseDirectory, "wwwroot")))
             app.MapGet("/", () => "Server is running.").RequireAuthorization().ExcludeFromDescription();
 
+        app.Use(ManagementAudit.TrackAsync);
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(UserOperations.TrackRequestAsync);

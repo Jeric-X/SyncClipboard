@@ -35,15 +35,16 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
 
     internal void Reset(ServerDbContext db, StandaloneAccountReset reset)
     {
-        var (name, password, _) = ResetOwner(db);
+        var (name, password, _) = ResetOwner(db, reset.Audit);
         reset.Complete((name, password), output ?? Console.Out);
     }
 
-    internal static (string UserName, string Password, string Hash) ResetOwner(ServerDbContext db,
+    internal static (string UserName, string Password, string Hash) ResetOwner(ServerDbContext db, ManagementAudit? audit,
         (string UserId, string UserName, string Hash)? expected = null)
     {
         using var transaction = db.Database.BeginTransaction();
         var owner = db.Users.AsNoTracking().SingleOrDefault(user => user.Role == UserRole.Owner);
+        audit?.TargetId = owner?.UserId;
         if (owner is null || !db.UserHistorySettings.Any(row => row.UserId == owner.UserId))
             throw new InvalidDataException("Missing server owner or history settings. Restore server.db before resetting.");
 
@@ -69,6 +70,7 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
                 throw new InvalidOperationException("Could not reset the server owner.");
 
             transaction.Commit();
+            audit?.Succeed();
             return (name, password, hash);
         }
 

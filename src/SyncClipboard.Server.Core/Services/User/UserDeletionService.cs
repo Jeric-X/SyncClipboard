@@ -9,7 +9,7 @@ namespace SyncClipboard.Server.Core.Services.User;
 internal sealed class UserDeletionService(
     IServiceScopeFactory scopes, DatabaseCredentialChecker credentials, AuthenticationFailureLimiter limiter,
     ServerEnvProvider env, CurrentClipboardStore clipboard, PendingUploadStore uploads,
-    IHostApplicationLifetime lifetime, ILogger<UserDeletionService> logger) : IHostedService
+    IHostApplicationLifetime lifetime, ILogger<UserDeletionService> logger, ILogger<ManagementAudit> auditLogger) : IHostedService
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Task> _jobs = [];
@@ -31,6 +31,7 @@ internal sealed class UserDeletionService(
             }
             catch (Exception ex)
             {
+                AuditCleanup(user.UserId, "failed", "resume_failed");
                 logger.LogError(ex, "Cannot resume deletion for account {UserId}.", user.UserId);
             }
         }
@@ -65,10 +66,15 @@ internal sealed class UserDeletionService(
                     stopping.ThrowIfCancellationRequested();
                     Delete(id);
                     credentials.FinishDeletion(id, revision, failed: false);
+                    AuditCleanup(id, "success", "ok");
                 }
-                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    AuditCleanup(id, "failed", "shutdown");
+                }
                 catch (Exception ex)
                 {
+                    AuditCleanup(id, "failed", "cleanup_failed");
                     logger.LogError(ex, "Cannot delete account {UserId}. Will retry at startup.", id);
                     MarkFailed(id, revision);
                 }
@@ -81,6 +87,12 @@ internal sealed class UserDeletionService(
             _jobs.Add(revision, job);
             return job;
         }
+    }
+
+    private void AuditCleanup(string id, string result, string reason)
+    {
+        using var audit = new ManagementAudit(auditLogger, "delete_cleanup", "@system") { TargetId = id };
+        audit.Finish(result, reason);
     }
 
     private static IQueryable<UserEntity> Pending(ServerDbContext db, string id) =>

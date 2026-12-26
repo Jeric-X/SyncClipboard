@@ -64,6 +64,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPut(Admin + "/limits")]
+    [AuditOperation("set_instance_limits")]
     public Task<IActionResult> SaveLimits([FromBody] JsonElement body, CancellationToken token) => ExecuteAsync(async () =>
     {
         var limits = body.Deserialize<InstanceQuota>(Input);
@@ -71,11 +72,13 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             return BadRequest();
 
         await quotas.SaveInstanceAsync(limits, token);
+        ManagementAudit.For(HttpContext).Succeed();
         return Ok(limits);
     });
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPut(Target)]
+    [AuditOperation("set_user_limits")]
     public Task<IActionResult> SaveOverrides(string userId, [FromBody] JsonElement body, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
@@ -87,7 +90,11 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             if (Request.RequireUserRevision() != credentials.GetAccountVersion(userId))
                 throw new UserManagementException(412, "stale_revision");
 
-            return await quotas.SaveOverridesAsync(userId, overrides, token) ? Ok(overrides) : NotFound();
+            if (!await quotas.SaveOverridesAsync(userId, overrides, token))
+                return NotFound();
+
+            ManagementAudit.For(HttpContext).Succeed();
+            return Ok(overrides);
         });
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -128,6 +135,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         }
         catch (UserManagementException ex)
         {
+            HttpContext.Features.Get<ManagementAudit>()?.RejectOrFail(ex.Status, ex.Code);
             return StatusCode(ex.Status, new { ex.Code });
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)

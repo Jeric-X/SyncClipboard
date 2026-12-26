@@ -1,12 +1,20 @@
 namespace SyncClipboard.Server.Core.Utilities;
 
-internal sealed class StandaloneAccountReset
+internal sealed class StandaloneAccountReset : IDisposable
 {
     private readonly string _pending;
 
-    private StandaloneAccountReset(string pending) => _pending = pending;
+    public ManagementAudit Audit { get; }
 
-    public static StandaloneAccountReset? Claim(string root, string databaseDirectory)
+    private StandaloneAccountReset(string pending, ILogger<ManagementAudit> logger)
+    {
+        _pending = pending;
+        Audit = new ManagementAudit(logger, "reset_owner", "@local");
+    }
+
+    public void Dispose() => Audit.Dispose();
+
+    public static StandaloneAccountReset? Claim(string root, string databaseDirectory, ILogger<ManagementAudit> logger)
     {
         var request = Path.Combine(root, "reset-password");
         var pending = request + ".pending";
@@ -17,14 +25,32 @@ internal sealed class StandaloneAccountReset
                 "Create a new empty reset-password file if you need to reset again.");
         if (attributes is null)
             return null;
+
+        // Audit only a new request after ruling out an interrupted reset.
+        var reset = new StandaloneAccountReset(pending, logger);
+        try
+        {
+            ClaimRequest(request, pending, attributes.Value, databaseDirectory);
+            return reset;
+        }
+        catch (Exception ex)
+        {
+            if (ex is InvalidDataException)
+                reset.Audit.Finish("denied", "invalid_reset_request");
+            reset.Dispose();
+            throw;
+        }
+    }
+
+    private static void ClaimRequest(string request, string pending, FileAttributes attributes, string databaseDirectory)
+    {
         if (!File.Exists(Path.Combine(databaseDirectory, ServerDatabaseFile.Name)))
             throw new InvalidDataException("Cannot reset without an existing server.db. Check the data volume.");
 
-        Validate(request, attributes.Value);
+        Validate(request, attributes);
         // Only the winner may reset. Never treat an interrupted request as a new one.
         File.Move(request, pending);
         Validate(pending, File.GetAttributes(pending));
-        return new StandaloneAccountReset(pending);
     }
 
     private static FileAttributes? Attributes(string path)

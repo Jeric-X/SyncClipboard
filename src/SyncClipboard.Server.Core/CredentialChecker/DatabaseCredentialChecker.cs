@@ -77,14 +77,17 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     private readonly AuthenticationFailureLimiter _limiter;
     private readonly IPasswordHasher<string> _passwordHasher;
     private readonly TimeProvider _clock;
+    private readonly ILogger<ManagementAudit>? _auditLogger;
     // Never wait for an account or perform database work while holding the index lock.
     private readonly Lock _indexGate = new();
     private readonly Dictionary<string, Account> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CredentialVersion> _byName = new(StringComparer.Ordinal);
 
     internal DatabaseCredentialChecker(UserEntity owner, AuthenticationFailureLimiter? limiter = null,
-        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null)
+        IPasswordHasher<string>? passwordHasher = null, TimeProvider? clock = null,
+        ILogger<ManagementAudit>? auditLogger = null)
     {
+        _auditLogger = auditLogger;
         _clock = clock ?? TimeProvider.System;
         _limiter = limiter ?? new(_clock);
         _passwordHasher = passwordHasher ?? Hasher;
@@ -410,13 +413,20 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
     {
         var version = Owner;
+        using var audit = _auditLogger is null ? null : new ManagementAudit(_auditLogger, "reset_owner", "@local")
+        {
+            TargetId = version.UserId
+        };
         (string UserName, string Password, string Hash) reset;
         lock (version.Gate)
         {
             if (!IsCurrent(version) || version.Revoked.Token != expectedVersion)
+            {
+                audit?.Finish("denied", "stale_revision");
                 throw new InvalidOperationException("The server owner credentials have changed.");
+            }
 
-            reset = ServerAccountInitializer.ResetOwner(db, (version.UserId, version.UserName, version.PasswordHash));
+            reset = ServerAccountInitializer.ResetOwner(db, audit, (version.UserId, version.UserName, version.PasswordHash));
             ReplaceVersion(version, version.WithCredentials(reset.UserName, reset.Hash, requiresChange: true));
         }
         Revoke(version);
