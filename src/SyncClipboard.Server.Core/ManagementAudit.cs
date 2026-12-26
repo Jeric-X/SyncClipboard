@@ -14,6 +14,7 @@ internal sealed class ManagementAudit(ILogger<ManagementAudit> logger, string op
 {
     private bool _finished;
     internal string? TargetId { get; set; }
+    internal (string Result, string Reason) OutcomeOnDispose { private get; set; } = ("failed", "operation_failed");
 
     internal static async Task TrackAsync(HttpContext http, RequestDelegate next)
     {
@@ -94,5 +95,5 @@ internal sealed class ManagementAudit(ILogger<ManagementAudit> logger, string op
     private static string? ValidId(string? id) =>
         id is { Length: > 0 and <= 255 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? id : null;
 
-    public void Dispose() => Finish("failed", "operation_failed");
+    public void Dispose() => Finish(OutcomeOnDispose.Result, OutcomeOnDispose.Reason);
 }

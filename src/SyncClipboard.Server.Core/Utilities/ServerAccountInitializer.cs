@@ -70,7 +70,8 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
                 throw new InvalidOperationException("Could not reset the server owner.");
 
             transaction.Commit();
-            audit?.Succeed();
+            // The embedded host must publish the new credentials and revoke the old ones before logging.
+            audit?.OutcomeOnDispose = ("success", "ok");
             return (name, password, hash);
         }
 

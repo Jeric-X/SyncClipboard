@@ -422,7 +422,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         {
             if (!IsCurrent(version) || version.Revoked.Token != expectedVersion)
             {
-                audit?.Finish("denied", "stale_revision");
+                audit?.OutcomeOnDispose = ("denied", "stale_revision");
                 throw new InvalidOperationException("The server owner credentials have changed.");
             }
 
