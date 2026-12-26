@@ -80,7 +80,7 @@ public class Web
         services.AddScoped<UserHistorySettingsService>();
     }
 
-    private static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, string? webRoot,
+    internal static WebApplication Configure(WebApplicationBuilder builder, bool useSwagger, string? webRoot,
         Action<ServerDbContext>? initializeEmbedded = null)
     {
         var services = builder.Services;
