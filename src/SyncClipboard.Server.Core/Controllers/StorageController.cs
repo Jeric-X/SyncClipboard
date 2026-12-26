@@ -71,7 +71,6 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             return BadRequest();
 
         await quotas.SaveInstanceAsync(limits, token);
-        HttpContext.Items[Web.OperationReason] = "ok";
         return Ok(limits);
     });
 
@@ -88,11 +87,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             if (Request.RequireUserRevision() != credentials.GetAccountVersion(userId))
                 throw new UserManagementException(412, "stale_revision");
 
-            if (!await quotas.SaveOverridesAsync(userId, overrides, token))
-                return NotFound();
-
-            HttpContext.Items[Web.OperationReason] = "ok";
-            return Ok(overrides);
+            return await quotas.SaveOverridesAsync(userId, overrides, token) ? Ok(overrides) : NotFound();
         });
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -133,7 +128,6 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         }
         catch (UserManagementException ex)
         {
-            HttpContext.Items[Web.OperationReason] = ex.Code;
             return StatusCode(ex.Status, new { ex.Code });
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)

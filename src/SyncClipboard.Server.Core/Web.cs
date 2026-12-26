@@ -176,7 +176,6 @@ public class Web
     }
 
     internal static readonly object TargetUserId = new();
-    internal static readonly object OperationReason = new();
 
     // Authorization and request validation can reject a call before the controller runs.
     private static async Task LogManagementRequestAsync(HttpContext http, RequestDelegate next)
@@ -195,6 +194,7 @@ public class Web
         }
 
         var status = StatusCodes.Status500InternalServerError;
+        string? exceptionType = null;
         try
         {
             await next(http);
@@ -202,33 +202,27 @@ public class Web
         }
         catch (Microsoft.AspNetCore.Http.BadHttpRequestException ex)
         {
+            // Kestrel may reject the body before setting the response status.
             status = ex.StatusCode;
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
-            http.Items.TryAdd(OperationReason, "cancelled");
+            // Exception messages may contain request data.
+            exceptionType = ex.GetType().Name;
             throw;
         }
         finally
         {
-            var actor = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-            var reason = http.Items[OperationReason] as string ?? status switch
+            var result = status switch
             {
-                400 => "invalid_request",
-                401 => "unauthorized",
-                403 => "forbidden",
-                404 => "user_not_found",
-                409 => "conflict",
-                413 => "request_too_large",
-                415 => "unsupported_media_type",
-                503 => "storage_unavailable",
-                _ => "operation_failed"
+                >= 200 and < 300 => "success",
+                >= 400 and < 500 => "denied",
+                _ => "failed"
             };
-            // A committed write stays successful even if the response fails.
-            var result = reason is "ok" or "accepted" ? "success" : status is >= 400 and < 500 ? "denied" : "failed";
+            var actor = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
             logger.LogAccountOperation(actor, http.Items[TargetUserId] as string,
-                $"{action.ControllerTypeInfo.Name}.{action.MethodInfo.Name}", result, reason);
+                $"{action.ControllerTypeInfo.Name}.{action.MethodInfo.Name}", result, exceptionType ?? $"http_{status}");
         }
     }
 

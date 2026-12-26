@@ -39,12 +39,7 @@ internal sealed class UserManagementController(
     }
 
     [HttpGet]
-    public IActionResult List(CancellationToken token) => Execute(() =>
-    {
-        var users = accounts.List(User, token);
-        HttpContext.Items[Web.OperationReason] = "ok";
-        return Ok(users.Select(ToSummary));
-    });
+    public IActionResult List(CancellationToken token) => Execute(() => Ok(accounts.List(User, token).Select(ToSummary)));
 
     [HttpPost]
     [RequestSizeLimit(4096)]
@@ -53,7 +48,6 @@ internal sealed class UserManagementController(
         var request = body.Deserialize<CreateRequest>(Input);
         var (user, temporaryPassword) = accounts.Create(User, request?.UserName, token);
         HttpContext.Items[Web.TargetUserId] = user.UserId;
-        HttpContext.Items[Web.OperationReason] = "ok";
         return StatusCode(201, new { user = ToSummary(user), temporaryPassword });
     });
 
@@ -61,8 +55,6 @@ internal sealed class UserManagementController(
     public IActionResult ResetPassword(string id, CancellationToken token) => Execute(() =>
     {
         var (user, temporaryPassword) = accounts.ResetPassword(User, id, Request.RequireUserRevision(), token);
-        HttpContext.Items[Web.TargetUserId] = user.UserId;
-        HttpContext.Items[Web.OperationReason] = "ok";
         return Ok(new { user = ToSummary(user), temporaryPassword });
     });
 
@@ -78,8 +70,6 @@ internal sealed class UserManagementController(
     private IActionResult ChangeState(string id, UserState state, CancellationToken token) => Execute(() =>
     {
         states.ChangeState(User, id, Request.RequireUserRevision(), state, token);
-        HttpContext.Items[Web.TargetUserId] = id;
-        HttpContext.Items[Web.OperationReason] = state == UserState.Deleting ? "accepted" : "ok";
         return state == UserState.Deleting ? Accepted() : NoContent();
     });
 
@@ -87,11 +77,15 @@ internal sealed class UserManagementController(
     {
         try
         {
-            return operation();
+            var result = operation();
+            if (RouteData.Values["id"] is string id)
+                HttpContext.Items[Web.TargetUserId] = id;
+            return result;
         }
         catch (UserManagementException ex)
         {
-            SetFailureReason(ex.Status, ex.Code);
+            if (ex.Status != 404)
+                SetKnownTarget();
             return StatusCode(ex.Status, new { ex.Code });
         }
         catch (JsonException)
@@ -100,16 +94,15 @@ internal sealed class UserManagementController(
         }
         catch (Exception ex) when (ex is DbException or DbUpdateException)
         {
-            SetFailureReason(500, "user_storage_error");
+            SetKnownTarget();
             return StatusCode(500, new { code = "user_storage_error" });
         }
     }
 
-    private void SetFailureReason(int status, string code)
+    private void SetKnownTarget()
     {
-        if (status != 404 && RouteData.Values["id"] is string id && credentials.GetAccountVersion(id) is not null)
+        if (RouteData.Values["id"] is string id && credentials.GetAccountVersion(id) is not null)
             HttpContext.Items[Web.TargetUserId] = id;
-        HttpContext.Items[Web.OperationReason] = code;
     }
 }
 
