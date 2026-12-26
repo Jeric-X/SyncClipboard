@@ -7,6 +7,7 @@ import HistoryView from './HistoryView.vue'
 import AccountView from './AccountView.vue'
 import AboutView from './AboutView.vue'
 import { i18n } from './preferences'
+import { managementEnabled } from './session'
 import './style.css'
 
 const router = createRouter({
@@ -22,6 +23,15 @@ const router = createRouter({
     { path: '/:pathMatch(.*)*', name: 'notFound', component: NotFoundView, meta: { public: true } },
   ],
 })
+
+if (managementEnabled) {
+  router.addRoute({
+    path: '/admin/users',
+    name: 'users',
+    component: () => import('./UsersView.vue'),
+    meta: { owner: true },
+  })
+}
 
 // Text inputs can match :focus-visible even after a pointer click.
 document.addEventListener(

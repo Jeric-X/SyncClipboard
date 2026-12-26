@@ -57,9 +57,6 @@ internal sealed class InitialCredentials
             return (name, password, false);
         }
 
-        if (name?.Any(char.IsControl) == true)
-            throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
-
         _displayName = name ?? GenerateUserName();
         if (password is not null)
             return (_displayName, password, false);

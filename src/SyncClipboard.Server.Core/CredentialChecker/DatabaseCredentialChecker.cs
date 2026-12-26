@@ -6,6 +6,7 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Text;
@@ -414,7 +415,36 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
     }
 
     internal static bool IsValidNewName([NotNullWhen(true)] string? name) =>
-        ValidName(name) && !name.Any(char.IsControl) && !IsUserNameTooLong(name);
+        GetNewNameError(name) is null;
+
+    internal static string? GetNewNameError(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return "must not be empty.";
+        if (char.IsWhiteSpace(name[0]) || char.IsWhiteSpace(name[^1]))
+            return "does not support leading or trailing whitespace.";
+        if (IsUserNameTooLong(name))
+            return $"must not exceed {MaxUserNameRunes} characters.";
+
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (rune.Value == ':' || IsInvisible(rune))
+            {
+                var character = rune.Value == ':' ? "':' (U+003A)" : $"U+{rune.Value:X4}";
+                return $"does not support {character}.";
+            }
+        }
+        return null;
+    }
+
+    // Include Braille Pattern Blank and Default_Ignorable_Code_Point ranges not covered by Format
+    // (Unicode DerivedCoreProperties.txt).
+    private static bool IsInvisible(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format ||
+        rune.Value == 0x2800 ||
+        rune.Value is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or
+            0x2065 or 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or
+            (>= 0xE0000 and <= 0xE0FFF);
 
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
     {

@@ -643,6 +643,27 @@ public class WebAuthenticationTests
     }
 
     [TestMethod]
+    public async Task UpgradedOwner_CanKeepTheOriginalNameButCannotReuseItAfterRenaming()
+    {
+        const string originalName = " old\u200B name ";
+        var settings = new { AppSettings = new { UserName = originalName, Password = Original } };
+        File.WriteAllText(_host.LegacyPath, JsonSerializer.Serialize(settings));
+        await using var app = _host.Configure();
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Original, originalName));
+        foreach (var name in new[] { " user", "user ", "us\u200Cer" })
+            Assert.AreEqual(HttpStatusCode.BadRequest, await Setup(browser, userName: name));
+
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser, userName: originalName));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, originalName));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Rename(browser, "new name"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement, "new name"));
+        Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, originalName));
+        await CheckAccount(browser, false, "new name");
+    }
+
+    [TestMethod]
     public async Task Rename_CountsUnicodeCodePointsAndAllowsShorteningLegacyNames()
     {
         var legacy = new string('名', 65);

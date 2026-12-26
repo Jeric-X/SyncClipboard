@@ -91,6 +91,10 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
             throw new InvalidDataException("The initial server account is not the owner. Restore server.db.");
 
         var (name, password, settings, allowSync) = readInitial();
+        // Only the owner imported from a legacy installation keeps the original login name.
+        if (!allowSync && DatabaseCredentialChecker.GetNewNameError(name) is { } error)
+            throw new InvalidDataException($"SYNCCLIPBOARD_USERNAME {error}");
+
         db.Users.Add(new UserEntity
         {
             UserId = InitialOwnerId,

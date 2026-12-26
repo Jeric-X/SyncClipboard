@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CredentialField from './CredentialField.vue'
 import UserNameDialog from './UserNameDialog.vue'
-import { useSession } from './session'
+import { useSession, validNewUserName } from './session'
 
 const { t } = useI18n()
 const { account, busy, notice, changePassword } = useSession()
@@ -16,7 +16,7 @@ function save() {
   if (!account.value) return
   const initial = account.value.passwordChangeRequired
   const renaming = initial && userName.value !== account.value.userName
-  if (renaming && (!userName.value.trim() || /[:\p{Cc}]/u.test(userName.value))) {
+  if (renaming && !validNewUserName(userName.value)) {
     notice.value = 'invalidUserName'
   } else if (renaming && Array.from(userName.value).length > 64) {
     notice.value = 'nameLimit'
