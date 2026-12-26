@@ -76,10 +76,19 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
             }
             if (result == CredentialChangeResult.Forbidden)
                 return Forbid(WebAuthentication.Cookie);
-            if (result == CredentialChangeResult.IncorrectCurrentPassword)
-                return BadRequest(new { code = "incorrect_current_password" });
             if (result != CredentialChangeResult.Success)
-                return Unauthorized();
+            {
+                var code = result switch
+                {
+                    CredentialChangeResult.IncorrectCurrentPassword => "incorrect_current_password",
+                    CredentialChangeResult.EmptyPassword => "empty_password",
+                    CredentialChangeResult.UnchangedPassword => "unchanged_password",
+                    CredentialChangeResult.CredentialsTooLong => "credentials_too_long",
+                    CredentialChangeResult.UserNameTaken => "username_taken",
+                    _ => null
+                };
+                return code is null ? Unauthorized() : BadRequest(new { code });
+            }
         }
         catch (ArgumentException)
         {

@@ -65,8 +65,14 @@ button,
   gap: 8px;
   border-radius: 28px;
 }
+.reserved {
+  visibility: hidden;
+}
 button:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
+}
+button[aria-busy='true'] {
   cursor: wait;
 }
 a {
@@ -273,6 +279,10 @@ form {
 }
 form .action {
   margin-top: 24px;
+}
+.feedback + .save-actions,
+.login .feedback + .action {
+  margin-top: 8px;
 }
 .login .action {
   width: 100%;

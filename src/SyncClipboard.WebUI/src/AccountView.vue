@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FormFeedback from './FormFeedback.vue'
 import CredentialField from './CredentialField.vue'
+import SaveActions from './SaveActions.vue'
 import UserNameDialog from './UserNameDialog.vue'
 import { useSession, validNewUserName } from './session'
 
 const { t } = useI18n()
 const { account, busy, activeAction, notice, changePassword } = useSession()
 const userName = ref(account.value?.userName ?? '')
+const initialErrors = ['invalidUserName', 'nameLimit', 'userTaken'] as const
 const current = ref('')
 const replacement = ref('')
 const confirmation = ref('')
@@ -20,8 +23,12 @@ function save() {
     notice.value = 'invalidUserName'
   } else if (renaming && Array.from(userName.value).length > 64) {
     notice.value = 'nameLimit'
-  } else if (!replacement.value.trim() || replacement.value === current.value) {
-    notice.value = 'different'
+  } else if (!initial && !current.value) {
+    notice.value = 'enterCurrentPassword'
+  } else if (!replacement.value.trim()) {
+    notice.value = 'emptyPassword'
+  } else if (!initial && replacement.value === current.value) {
+    notice.value = 'unchangedPassword'
   } else if (replacement.value !== confirmation.value) {
     notice.value = 'mismatch'
   } else {
@@ -51,7 +58,7 @@ function save() {
         <UserNameDialog :user-name="account.userName" />
       </div>
     </template>
-    <form method="post" @submit.prevent="save">
+    <form method="post" novalidate @submit.prevent="save">
       <fieldset class="credentials" :disabled="busy">
         <CredentialField
           v-if="account.passwordChangeRequired"
@@ -72,10 +79,26 @@ function save() {
         />
         <CredentialField v-model="confirmation" :row="3" :label="t('confirm')" autocomplete="new-password" />
         <p v-if="!account.passwordChangeRequired">{{ t('updateClients') }}</p>
-        <p v-if="notice" class="status" role="alert">{{ t(notice, { limit: 64 }) }}</p>
-        <button class="action" :aria-busy="activeAction === 'changePassword'">
-          {{ t(account.passwordChangeRequired ? 'saveCredentials' : 'save') }}
-        </button>
+        <FormFeedback
+          :reserve="[
+            'emptyPassword',
+            'unchangedPassword',
+            'mismatch',
+            'enterCurrentPassword',
+            'wrongPassword',
+            'credentialsTooLong',
+            'saveFailed',
+            'unavailable',
+            'tooManyAttempts',
+            ...(account.passwordChangeRequired ? initialErrors : []),
+          ]"
+        >
+          <span v-if="notice" role="alert">{{ t(notice, { limit: 64 }) }}</span>
+        </FormFeedback>
+        <SaveActions
+          :label="t(account.passwordChangeRequired ? 'saveCredentials' : 'save')"
+          :saving="activeAction === 'changePassword'"
+        />
         <div id="password-toggles"></div>
       </fieldset>
     </form>

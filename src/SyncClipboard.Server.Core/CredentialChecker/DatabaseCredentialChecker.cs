@@ -17,6 +17,10 @@ internal enum CredentialChangeResult
     Unauthorized,
     Forbidden,
     IncorrectCurrentPassword,
+    EmptyPassword,
+    UnchangedPassword,
+    CredentialsTooLong,
+    UserNameTaken,
     Success
 }
 
@@ -330,6 +334,18 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
+    private CredentialChangeResult ValidateNewPassword(CredentialVersion version, string userName,
+        string newPassword, string? currentPassword = null)
+    {
+        if (string.IsNullOrWhiteSpace(newPassword))
+            return CredentialChangeResult.EmptyPassword;
+        if (Encoding.UTF8.GetByteCount(userName) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes)
+            return CredentialChangeResult.CredentialsTooLong;
+        if (currentPassword is null ? VerifyPassword(version, newPassword) : newPassword == currentPassword)
+            return CredentialChangeResult.UnchangedPassword;
+        return CredentialChangeResult.Success;
+    }
+
     internal (CredentialChangeResult Result, TimeSpan RetryAfter) SetInitialCredentials(ServerDbContext db,
         string userId, string? versionId, string? webSessionId, IPAddress? source,
         string userName, string newPassword, CancellationToken token)
@@ -347,10 +363,9 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
 
         if (userName != version.UserName)
             UserNameValidator.ValidateRename(version.UserName, userName, MaxCredentialBytes);
-        if (string.IsNullOrWhiteSpace(newPassword) ||
-            Encoding.UTF8.GetByteCount(userName) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes ||
-            VerifyPassword(version, newPassword))
-            throw new ArgumentException("Choose a different, non-blank password.", nameof(newPassword));
+        var validation = ValidateNewPassword(version, userName, newPassword);
+        if (validation != CredentialChangeResult.Success)
+            return (validation, TimeSpan.Zero);
 
         token.ThrowIfCancellationRequested();
         var updated = version.WithCredentials(userName, Hasher.HashPassword(userName, newPassword));
@@ -382,9 +397,9 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             return (CredentialChangeResult.IncorrectCurrentPassword, TimeSpan.Zero);
 
         var name = version.UserName;
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword == currentPassword ||
-            Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes)
-            throw new ArgumentException("Choose a different, non-blank password that fits in the Basic header.");
+        var validation = ValidateNewPassword(version, name, newPassword, currentPassword);
+        if (validation != CredentialChangeResult.Success)
+            return (validation, TimeSpan.Zero);
 
         token.ThrowIfCancellationRequested();
         var updated = version.WithCredentials(name, Hasher.HashPassword(name, newPassword));
@@ -444,7 +459,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             }
             catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == SQLitePCL.raw.SQLITE_CONSTRAINT_UNIQUE)
             {
-                throw new ArgumentException("The username is already in use.", nameof(updated), ex);
+                return CredentialChangeResult.UserNameTaken;
             }
 
             ReplaceVersion(version, updated);

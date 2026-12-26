@@ -11,7 +11,9 @@ import {
 } from 'reka-ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FormFeedback from './FormFeedback.vue'
 import CredentialField from './CredentialField.vue'
+import SaveActions from './SaveActions.vue'
 import { useSession, validNewUserName } from './session'
 
 const props = defineProps<{ userName: string }>()
@@ -60,14 +62,27 @@ function save() {
               @update:model-value="userNameError = undefined"
             />
             <p class="count">{{ count }} / {{ limit }}</p>
-            <p v-if="count > limit" class="status" role="alert">{{ t('nameLimit', { limit }) }}</p>
-            <p v-else-if="userNameError" class="status" role="alert">{{ t(userNameError) }}</p>
-            <div class="actions">
+            <FormFeedback
+              :reserve="[
+                'nameLimit',
+                'invalidUserName',
+                'sameUserName',
+                'userTaken',
+                'rejectedUserName',
+                'renameFailed',
+                'unavailable',
+              ]"
+            >
+              <span v-if="count > limit" role="alert">{{ t('nameLimit', { limit }) }}</span>
+              <span v-else-if="userNameError" role="alert">{{ t(userNameError) }}</span>
+            </FormFeedback>
+            <SaveActions
+              :label="t('saveUserName')"
+              :saving="activeAction === 'changeUserName'"
+              :disabled="count > limit"
+            >
               <DialogClose>{{ t('cancel') }}</DialogClose>
-              <button class="action" :aria-busy="activeAction === 'changeUserName'" :disabled="count > limit">
-                {{ t('saveUserName') }}
-              </button>
-            </div>
+            </SaveActions>
           </fieldset>
         </form>
       </DialogContent>
@@ -108,17 +123,5 @@ h2 {
 .count {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 20px;
-  margin-top: 20px;
-}
-.actions .action {
-  margin: 0;
-}
-.action:disabled {
-  cursor: not-allowed;
 }
 </style>

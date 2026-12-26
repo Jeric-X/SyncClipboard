@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FormFeedback from './FormFeedback.vue'
 import { useRouter } from 'vue-router'
-import StorageView from './StorageView.vue'
+import UserRow from './UserRow.vue'
 import type { Message } from './preferences'
 import {
   isAdminUser,
@@ -23,7 +24,6 @@ const loading = ref(false)
 const loadError = ref<Message>()
 const result = ref<Message>()
 let poll: ReturnType<typeof setTimeout> | undefined
-const expanded = ref<string>()
 
 const actions = {
   resetUser: 'reset-password',
@@ -62,8 +62,6 @@ function lostAccess(status: number) {
 }
 
 function trackDeletion(list: AdminUser[]) {
-  if (!list.some(user => user.userId === expanded.value && user.state !== 'deleting'))
-    expanded.value = undefined
   if (list.some(user => user.state === 'deleting' && !user.deletionFailed)) {
     poll = setTimeout(refresh, 3000)
   }
@@ -163,9 +161,6 @@ void refresh()
   <section>
     <div class="toolbar">
       <h1>{{ t('users') }}</h1>
-      <button :disabled="busy || loading" :aria-busy="loading && !!users" @click="refresh">
-        {{ t('refreshUsers') }}
-      </button>
       <button class="action" :disabled="busy || loading || !users" @click="open({ kind: 'createUser' })">
         {{ t('createUser') }}
       </button>
@@ -175,59 +170,14 @@ void refresh()
     <p v-if="loadError" role="alert" class="status">{{ t(loadError) }}</p>
     <p v-else-if="loading && !users" class="loading" role="status">{{ t('loadingUsers') }}</p>
     <ul v-if="users">
-      <li v-for="user in users" :key="user.userId">
-        <div>
-          <bdi class="name">{{ user.userName }}</bdi>
-          <small class="identifier">{{ user.userId }}</small>
-          <small v-if="user.isOwner">{{ t('owner') }}</small>
-          <small v-else-if="user.deletionFailed" class="danger">{{ t('cleanupFailed') }}</small>
-          <small v-else-if="user.state === 'deleting'" class="loading">{{ t('deleting') }}</small>
-          <small v-else-if="user.state === 'disabled' || !user.passwordChangeRequired">{{
-            t(user.state)
-          }}</small>
-          <small v-if="user.passwordChangeRequired && user.state !== 'deleting'">{{
-            t('pendingPassword')
-          }}</small>
-        </div>
-        <button
-          v-if="user.state !== 'deleting'"
-          class="quota"
-          :aria-expanded="expanded === user.userId"
-          :disabled="busy || loading"
-          @click="expanded = expanded === user.userId ? undefined : user.userId"
-        >
-          {{ t('accountQuota') }}
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
-        </button>
-        <fieldset
-          v-if="!user.isOwner"
-          :disabled="busy || loading"
-          :aria-label="user.userName + ' · ' + user.userId"
-        >
-          <template v-if="user.state === 'enabled'">
-            <button @click="open({ kind: 'resetUser', target: user })">{{ t('resetUser') }}</button>
-            <button class="danger" @click="open({ kind: 'disableUser', target: user })">
-              {{ t('disableUser') }}
-            </button>
-          </template>
-          <button v-if="user.state === 'disabled'" @click="open({ kind: 'enableUser', target: user })">
-            {{ t('enableUser') }}
-          </button>
-          <button
-            v-if="user.state === 'disabled' || user.deletionFailed"
-            class="danger"
-            @click="open({ kind: 'deleteUser', target: user })"
-          >
-            {{ t(user.deletionFailed ? 'retryCleanup' : 'deleteUser') }}
-          </button>
-        </fieldset>
-        <StorageView
-          v-if="expanded === user.userId && user.state !== 'deleting'"
-          :key="user.revision"
-          :target="user"
-          @forbidden="lostAccess(403)"
-        />
-      </li>
+      <UserRow
+        v-for="user in users"
+        :key="user.userId + ':' + user.revision"
+        :user="user"
+        :disabled="busy || loading"
+        @manage="open({ kind: $event, target: user })"
+        @forbidden="lostAccess(403)"
+      />
     </ul>
     <dialog
       ref="dialog"
@@ -254,6 +204,8 @@ void refresh()
           <template v-if="operation.kind === 'createUser'">
             <input
               v-model="draft"
+              :aria-invalid="!!validation"
+              aria-describedby="create-feedback"
               :aria-label="t('userName')"
               :placeholder="t('userName')"
               autofocus
@@ -262,7 +214,12 @@ void refresh()
               spellcheck="false"
               @input="validation = undefined"
             />
-            <p v-if="validation" role="alert" class="status">{{ t(validation, { limit: 64 }) }}</p>
+            <FormFeedback
+              id="create-feedback"
+              :reserve="['nameLimit', 'invalidUserName', 'userTaken', 'rejectedUserName']"
+            >
+              <span v-if="validation" role="alert">{{ t(validation, { limit: 64 }) }}</span>
+            </FormFeedback>
           </template>
           <button type="button" :autofocus="operation.kind !== 'createUser'" @click="cancel">
             {{ t('cancel') }}
@@ -282,7 +239,6 @@ void refresh()
 
 <style scoped>
 .toolbar,
-li,
 fieldset {
   display: flex;
   align-items: center;
@@ -297,9 +253,6 @@ button:where(:not(.action)) {
   font-weight: 600;
   color: var(--muted);
 }
-li button:not(.action):hover {
-  background: var(--surface);
-}
 .toolbar .action {
   padding-inline: 12px;
   margin: 0;
@@ -307,40 +260,10 @@ li button:not(.action):hover {
 }
 ul {
   list-style: none;
-  padding: 0 20px;
+  padding: 0 clamp(12px, 3vw, 20px);
   border-radius: 18px;
   background: var(--panel);
   margin: 24px 0 0;
-}
-li {
-  padding: 16px 0;
-}
-li + li {
-  border-top: 1px solid var(--line);
-}
-li > .storage {
-  width: 100%;
-  background: var(--surface);
-  padding: 0 16px 16px;
-  border-radius: 14px;
-}
-.quota {
-  color: var(--blue);
-  gap: 4px;
-}
-.quota svg {
-  width: 16px;
-  height: 16px;
-}
-.quota[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
-li > div {
-  flex: 1 1 140px;
-  min-width: 0;
-}
-.name {
-  font-weight: 650;
 }
 bdi {
   display: block;
@@ -351,12 +274,6 @@ bdi {
   display: block;
   overflow-wrap: anywhere;
   margin: 2px 0;
-}
-small:not(.identifier) + small::before {
-  content: ' · ';
-}
-.danger {
-  color: var(--error);
 }
 .destructive {
   background: #ba2525;
@@ -404,7 +321,7 @@ code {
   user-select: all;
   overflow-wrap: anywhere;
 }
-fieldset p {
-  width: 100%;
+fieldset .feedback {
+  margin: 0;
 }
 </style>

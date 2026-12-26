@@ -532,6 +532,52 @@ public class WebAuthenticationTests
         await CheckAccount(newest, true);
     }
 
+    private void AddExistingUser()
+    {
+        using var db = _host.OpenDatabase();
+        db.Users.Add(new()
+        {
+            UserId = "other",
+            UserName = "taken",
+            PasswordHash = _host.Owner().PasswordHash,
+            PasswordChangeRequired = false
+        });
+        db.SaveChanges();
+    }
+
+    [TestMethod]
+    public async Task PasswordValidation_ReportsSpecificErrorsAndAllowsRetry()
+    {
+        await using var app = _host.Configure("user", Original);
+        await app.StartAsync(Token);
+        using var browser = Browser(app);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
+
+        async Task CheckError(string path, object change, string code)
+        {
+            using var response = await browser.PutAsJsonAsync("/api/account/" + path, change, Token);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+            Assert.AreEqual(code, error.GetProperty("code").GetString());
+        }
+
+        AddExistingUser();
+        await CheckError("initial-credentials", new { userName = "taken", newPassword = Replacement }, "username_taken");
+        var tooLong = new string('中', 5461);
+        await CheckError("initial-credentials", new { userName = "user", newPassword = tooLong }, "credentials_too_long");
+        await CheckError("initial-credentials", new { userName = "user", newPassword = " " }, "empty_password");
+        await CheckError("initial-credentials", new { userName = "renamed", newPassword = Original }, "unchanged_password");
+        await CheckAccount(browser, true);
+        Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
+
+        await CheckError("password", new { currentPassword = Replacement, newPassword = "" }, "empty_password");
+        await CheckError("password", new { currentPassword = Replacement, newPassword = tooLong }, "credentials_too_long");
+        await CheckError("password", new { currentPassword = Replacement, newPassword = Replacement }, "unchanged_password");
+        await CheckAccount(browser, false);
+        Assert.AreEqual(HttpStatusCode.NoContent, await ChangePassword(browser, Replacement, "next"));
+    }
+
     [TestMethod]
     public async Task InitialPassword_BlocksWebOperationsUntilChangeAndNewLogin()
     {
@@ -606,15 +652,7 @@ public class WebAuthenticationTests
         var extra = new { userName = "new", userId = "other" };
         using var rejected = await browser.PutAsJsonAsync("/api/account/username", extra, Token);
         Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
-        using var db = _host.OpenDatabase();
-        db.Users.Add(new()
-        {
-            UserId = "other",
-            UserName = "taken",
-            PasswordHash = _host.Owner().PasswordHash,
-            PasswordChangeRequired = false
-        });
-        db.SaveChanges();
+        AddExistingUser();
         Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, "taken"));
         await CheckAccount(browser, false);
         Assert.AreEqual("user", _host.Owner().UserName);

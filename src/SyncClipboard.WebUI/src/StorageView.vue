@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import FormFeedback from './FormFeedback.vue'
 import { useRoute } from 'vue-router'
+import SaveActions from './SaveActions.vue'
 import type { Message } from './preferences'
 import { request, requestError, useSession, type AdminUser } from './session'
 
@@ -27,10 +29,10 @@ interface Personal {
 }
 
 const { t, locale } = useI18n()
-const { pageSignal, submit, busy, notice, endSession } = useSession()
+const { pageSignal, submit, busy, endSession } = useSession()
 const { target } = defineProps<{ target?: AdminUser }>()
 const emit = defineEmits<{ forbidden: [] }>()
-// An expanded account can be closed or replaced without leaving the users page.
+// Refreshing the list can remove a row or replace its account revision.
 const panel = new AbortController()
 const { signal } = panel
 const page = pageSignal()
@@ -42,10 +44,14 @@ const path = target ? 'admin/storage/users/' + encodeURIComponent(target.userId)
 const instance = shallowRef<Instance>()
 const personal = shallowRef<Personal>()
 const loading = ref(false)
+const editor = ref<HTMLDialogElement>()
 const error = ref<Message>()
-const failure = computed(() => error.value ?? (target ? undefined : notice.value))
 const pending = ref<'POST' | 'PUT'>()
 const disabled = computed(() => busy.value || loading.value)
+const canEdit = computed(() => !disabled.value && !!personal.value?.overrides)
+const canRecalculate = computed(
+  () => !disabled.value && error.value !== 'storageForbidden' && error.value !== 'storageMissing',
+)
 
 function check(status: number) {
   if (status === 200) return
@@ -116,16 +122,22 @@ async function refresh() {
   )
     return check(500)
   personal.value = data
+  editor.value?.close()
   draft.value = undefined
 }
 
 async function openEditor() {
   const settings = await readServer()
-  if (settings && !signal.aborted) editAccount(settings.defaults)
+  if (!settings || signal.aborted) return
+  await refresh()
+  if (signal.aborted) return
+  editAccount(settings.defaults)
+  await nextTick()
+  if (!signal.aborted) editor.value?.showModal()
 }
 
 async function load(read: () => Promise<void>) {
-  if (signal.aborted || disabled.value) return
+  if (signal.aborted || loading.value) return
   loading.value = true
   error.value = undefined
   try {
@@ -261,14 +273,25 @@ function editAccount(defaults: Limits) {
 }
 
 function cancel() {
+  if (disabled.value) return
   error.value = undefined
   if (instance.value) editServer(instance.value)
-  else draft.value = undefined
+  else {
+    editor.value?.close()
+    draft.value = undefined
+  }
 }
 
 function parse(f: Field) {
   if (f.input === '' && f.fallback !== undefined) return null
   return /^\d+$/.test(f.input) ? Number(f.input) * (f.capacity ? units[f.unit] : 1) : NaN
+}
+
+function fieldError(f: Field, value = parse(f)): Message | undefined {
+  if (value === null) return
+  if (Number.isNaN(value)) return 'invalidLimit'
+  if (f.capacity && !validBytes(value)) return 'capacityTooLarge'
+  if (!f.capacity && !validCount(value)) return 'countTooLarge'
 }
 
 const changes = computed(() => {
@@ -279,7 +302,8 @@ const changes = computed(() => {
   const values: (number | null)[] = []
   for (const f of form) {
     const value = parse(f)
-    if (value !== null && !(f.capacity ? validBytes(value) : validCount(value))) return
+    const error = fieldError(f, value)
+    if (error) return { error }
     values.push(value)
     const next = value ?? f.fallback!
     if (next > 0 && (f.current === 0 || next < f.current)) {
@@ -302,24 +326,54 @@ function save() {
     void write('PUT', server ? 'admin/storage/limits' : path, changes.value.body, target?.revision)
 }
 
+function recalculate() {
+  if (canRecalculate.value) void write('POST', path + '/recalculate', {})
+}
+
+defineExpose({
+  canEdit,
+  canRecalculate,
+  recalculate,
+  edit() {
+    if (canEdit.value) void submit('storage', () => load(openEditor), error)
+  },
+})
+
 void load(refresh)
 </script>
 
 <template>
-  <section class="storage">
+  <section class="storage" :class="{ compact: target, empty: target && !summary }">
     <h1 v-if="!target">{{ t(server ? 'adminStorage' : 'storage') }}</h1>
-    <p v-if="failure" class="status failure" role="alert">{{ t(failure) }}</p>
-    <p v-if="loading && !summary" class="loading" role="status">{{ t('loadingSettings') }}</p>
+    <p v-if="error && !draft" class="status failure" role="alert">
+      {{ t(target && error === 'storageUnavailable' ? 'usageFailed' : error) }}
+    </p>
+    <div
+      v-if="target && !summary"
+      class="panel placeholder"
+      :class="{ reserved: error }"
+      role="status"
+      :aria-label="t(pending === 'POST' ? 'recalculatingUsage' : 'loadingUsage')"
+    >
+      <div v-for="label in ['fileUsage', 'recordUsage'] as const" :key="label" aria-hidden="true">
+        <div class="line">{{ t(label) }}</div>
+        <div class="unlimited" />
+      </div>
+    </div>
+    <p v-else-if="loading && !summary" class="loading" role="status">{{ t('loadingSettings') }}</p>
     <article v-if="summary">
-      <h2>{{ summary.title }}</h2>
-      <div class="panel" :aria-busy="pending === 'POST'">
+      <h2 v-if="!target">{{ summary.title }}</h2>
+      <div class="panel" :aria-busy="pending === 'POST' || loading">
         <div v-for="m in summary.meters" :key="m.label">
           <div class="line">
             <span
-              >{{ t(m.label) }}
-              <small v-if="m.override !== undefined">{{
-                t(m.override === null ? 'inheritedLimit' : 'customLimit')
-              }}</small>
+              :title="
+                m.override !== undefined
+                  ? t(m.override === null ? 'inheritedLimit' : 'customLimit')
+                  : undefined
+              "
+            >
+              {{ t(target ? (m.label === 'storageUsed' ? 'fileUsage' : 'recordUsage') : m.label) }}
             </span>
             <strong>{{ m.text }}</strong>
           </div>
@@ -330,79 +384,99 @@ void load(refresh)
             :value="Math.min(m.used, m.max)"
             :class="{ full: m.used >= m.max }"
           />
+          <div v-else-if="target" class="unlimited" />
           <p v-if="m.max && m.used >= m.max" class="status">
             {{ t(m.used === m.max ? 'limitReached' : 'limitExceeded') }}
           </p>
         </div>
       </div>
-      <p>{{ t('usageTime', { time: new Date(summary.usage.measuredAt).toLocaleString(locale) }) }}</p>
-      <p v-if="summary.meters.some(m => m.max && m.used >= m.max)">{{ t('growthHint') }}</p>
-      <button v-if="target && !draft" :disabled="disabled" :aria-busy="loading" @click="load(openEditor)">
-        {{ t('editOverrides') }}
-      </button>
-
-      <form v-if="draft" @submit.prevent="save">
-        <fieldset :disabled="disabled">
-          <legend>{{ t(server ? 'serverLimits' : 'editOverrides') }}</legend>
-          <p v-if="!server">{{ t('inheritHint') }}</p>
-          <p>{{ t('limitHint') }}</p>
-          <template v-for="f in draft" :key="f.label">
-            <template v-if="server && f.label === 'storageLimit'">
-              <h3>{{ t('defaultLimits') }}</h3>
-              <p>{{ t('defaultsHint') }}</p>
-            </template>
-            <div class="line">
-              <label :for="f.label">{{ t(f.label) }}</label>
-              <div class="quantity">
-                <input
-                  :id="f.label"
-                  v-model="f.input"
-                  inputmode="numeric"
-                  :placeholder="f.fallback !== undefined ? limit(f.fallback, f.capacity) : undefined"
-                />
-                <select
-                  v-if="f.capacity && (f.input || server)"
-                  v-model="f.unit"
-                  :aria-label="t('storageUnit', { field: t(f.label) })"
-                >
-                  <option v-for="unit in unitNames" :key="unit">{{ unit }}</option>
-                </select>
+      <p v-if="!target">
+        {{ t('usageTime', { time: new Date(summary.usage.measuredAt).toLocaleString(locale) }) }}
+      </p>
+      <p v-if="!target && summary.meters.some(m => m.max && m.used >= m.max)">{{ t('growthHint') }}</p>
+      <component
+        :is="target ? 'dialog' : 'div'"
+        v-if="draft"
+        ref="editor"
+        :aria-labelledby="target ? 'quota-title' : undefined"
+        @cancel.prevent="cancel"
+      >
+        <template v-if="target">
+          <h2 id="quota-title">{{ t('editOverrides') }}</h2>
+          <bdi>{{ target.userName }}</bdi>
+          <small>{{ target.userId }}</small>
+        </template>
+        <form @input="error = undefined" @submit.prevent="save">
+          <fieldset :disabled="disabled">
+            <legend v-if="server">{{ t('serverLimits') }}</legend>
+            <p>{{ t(server ? 'serverLimitHint' : 'inheritHint') }}</p>
+            <template v-for="f in draft" :key="f.label">
+              <template v-if="server && f.label === 'storageLimit'">
+                <h3>{{ t('defaultLimits') }}</h3>
+                <p>{{ t('defaultLimitHint') }}</p>
+              </template>
+              <div class="line">
+                <label :for="f.label">{{ t(f.label) }}</label>
+                <div class="quantity">
+                  <input
+                    :id="f.label"
+                    v-model="f.input"
+                    :aria-invalid="!!fieldError(f)"
+                    aria-describedby="limit-feedback"
+                    inputmode="numeric"
+                    :placeholder="f.fallback !== undefined ? limit(f.fallback, f.capacity) : undefined"
+                  />
+                  <select
+                    v-if="f.capacity"
+                    :class="{ reserved: !f.input && !server }"
+                    v-model="f.unit"
+                    :aria-label="t('storageUnit', { field: t(f.label) })"
+                  >
+                    <option v-for="unit in unitNames" :key="unit">{{ unit }}</option>
+                  </select>
+                </div>
               </div>
-            </div>
-          </template>
-          <p v-if="!changes" role="alert" class="status">{{ t('invalidLimit') }}</p>
-          <p v-else-if="changes.reduced" role="alert" class="status">
-            {{ t('lowerLimit') }}
-            <strong v-if="changes.blocked">{{ t('alreadyFull') }}</strong>
-          </p>
-          <div class="actions">
-            <button v-if="!server || !changes || changes.modified" type="button" @click="cancel">
-              {{ t(server ? 'undo' : 'cancel') }}
-            </button>
-            <button
-              type="submit"
-              class="action"
-              :aria-busy="pending === 'PUT'"
-              :disabled="!changes?.modified"
+            </template>
+            <FormFeedback
+              id="limit-feedback"
+              :reserve="[
+                'invalidLimit',
+                'capacityTooLarge',
+                'countTooLarge',
+                ['lowerLimit', 'alreadyFull'],
+                'storageTimeout',
+                'storageChanged',
+                'storageFailure',
+                'storageUnavailable',
+              ]"
             >
-              {{ t('quotaSave') }}
-            </button>
-          </div>
-        </fieldset>
-      </form>
+              <span v-if="changes?.error" role="alert">{{ t(changes.error) }}</span>
+              <span v-else-if="error" role="alert">{{ t(error) }}</span>
+              <span v-else-if="changes?.reduced" role="alert">
+                {{ t('lowerLimit') }}
+                <strong v-if="changes.blocked">{{ t('alreadyFull') }}</strong>
+              </span>
+            </FormFeedback>
+            <SaveActions :label="t('quotaSave')" :saving="pending === 'PUT'" :disabled="!changes?.modified">
+              <button
+                :class="{ reserved: server && changes?.modified === false }"
+                type="button"
+                @click="cancel"
+              >
+                {{ t(server ? 'undo' : 'cancel') }}
+              </button>
+            </SaveActions>
+          </fieldset>
+        </form>
+      </component>
     </article>
     <div
-      v-if="!server && !draft && error !== 'storageForbidden' && error !== 'storageMissing'"
+      v-if="!server && !target && error !== 'storageForbidden' && error !== 'storageMissing'"
       class="recalculate"
     >
-      <button
-        :disabled="disabled"
-        :aria-busy="pending === 'POST'"
-        @click="write('POST', path + '/recalculate', {})"
-      >
+      <button :disabled="disabled" :aria-busy="pending === 'POST'" @click="recalculate">
         {{ t('recalculate') }}
       </button>
-      <p>{{ t('recalculateHint') }}</p>
     </div>
   </section>
 </template>
@@ -456,7 +530,6 @@ form {
   border-radius: 16px;
 }
 .line,
-.actions,
 .quantity {
   display: flex;
   align-items: center;
@@ -466,9 +539,93 @@ form {
   flex-wrap: wrap;
   justify-content: space-between;
 }
-small {
-  margin-left: 6px;
+dialog {
+  color: var(--text);
+  background: var(--surface);
+  border: 0;
+  border-radius: 22px;
+  padding: clamp(16px, 4vw, 24px);
+  width: min(480px, 100% - 32px);
+  max-height: calc(100dvh - 32px);
 }
+dialog::backdrop {
+  background: rgb(0 0 0 / 38%);
+}
+dialog h2 {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: 22px;
+}
+dialog bdi {
+  font-weight: 600;
+  white-space: break-spaces;
+}
+dialog small {
+  margin-left: 8px;
+}
+dialog form {
+  margin-top: 12px;
+  padding: 14px;
+}
+dialog fieldset > p:first-child {
+  margin-top: 0;
+}
+.compact .panel {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px 24px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.empty {
+  display: grid;
+  align-items: center;
+}
+.empty > * {
+  grid-area: 1 / 1;
+}
+.placeholder {
+  opacity: 0.65;
+}
+.placeholder .line::after {
+  content: '';
+  width: 30%;
+  height: 0.75em;
+  border-radius: 4px;
+  background: var(--line);
+}
+.compact .panel strong {
+  font-weight: 550;
+  color: var(--text);
+}
+.compact .failure {
+  position: static;
+  background: none;
+  margin: 0;
+  padding: 0;
+}
+.compact .panel .status {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.compact .line {
+  gap: 4px 8px;
+}
+.compact progress,
+.unlimited {
+  height: 4px;
+  margin-top: 6px;
+}
+.unlimited {
+  background: var(--line);
+  border-radius: 4px;
+}
+.compact .panel[aria-busy='true']::before {
+  font-size: 16px;
+}
+
 progress {
   display: block;
   width: 100%;
@@ -491,12 +648,12 @@ progress::-webkit-progress-value {
 .full {
   accent-color: var(--error);
 }
-button:not(.action) {
+.recalculate button {
   color: var(--muted);
   min-height: 40px;
   font-weight: 600;
 }
-button:hover {
+.recalculate button:hover {
   text-decoration: underline;
 }
 .recalculate {
@@ -517,21 +674,13 @@ input {
 .quantity {
   width: min(100%, 268px);
 }
+input[aria-invalid='true'] {
+  border-color: var(--error);
+}
 input {
   flex: 1;
 }
-form .line,
-.actions {
+form .line {
   margin-top: 14px;
-}
-.actions {
-  justify-content: flex-end;
-}
-form .action {
-  margin-top: 0;
-  width: auto;
-}
-.actions button:first-child {
-  flex: none;
 }
 </style>

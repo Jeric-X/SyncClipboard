@@ -2,6 +2,23 @@ import { computed, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Message } from './preferences'
 
+function passwordError(code: unknown): Message {
+  switch (code) {
+    case 'incorrect_current_password':
+      return 'wrongPassword'
+    case 'empty_password':
+      return 'emptyPassword'
+    case 'unchanged_password':
+      return 'unchangedPassword'
+    case 'credentials_too_long':
+      return 'credentialsTooLong'
+    case 'username_taken':
+      return 'userTaken'
+    default:
+      return 'saveFailed'
+  }
+}
+
 interface Account {
   sessionMarker: string
   isOwner: boolean
@@ -69,6 +86,7 @@ function isHistorySettings(value: unknown): value is HistorySettings {
 }
 
 const historyDirty = ref(false)
+const saveUnconfirmed = ref(false)
 const account = shallowRef<Account | null>(null)
 type SessionAction =
   | 'login'
@@ -86,6 +104,7 @@ let verifiedLogin: Account | undefined
 type LoginNotice = 'changed' | 'renamed' | 'credentialsChanged' | 'expired'
 let pendingLoginNotice: LoginNotice | undefined
 const notice = ref<Message>()
+const toast = ref<{ message: Message; role: 'alert' | 'status' }>()
 const checking = ref(false)
 const checkError = ref<Message>()
 let page = new AbortController()
@@ -96,7 +115,9 @@ function leavePage() {
   page.abort()
   verifiedLogin = undefined
   historyDirty.value = false
+  saveUnconfirmed.value = false
   notice.value = undefined
+  toast.value = undefined
   activeAction.value = undefined
   checking.value = false
 }
@@ -251,8 +272,10 @@ export function useSession() {
       }
       account.value = current
       if (!current) {
-        if (route.name === 'login') notice.value = loginNotice
-        else await endSession(previous && !logoutError ? 'expired' : undefined)
+        if (route.name !== 'login') await endSession(previous && !logoutError ? 'expired' : undefined)
+        else if (loginNotice && loginNotice !== 'expired')
+          toast.value = { message: loginNotice, role: 'status' }
+        else notice.value = loginNotice
       } else if (
         route.name === 'login' ||
         (route.meta.owner && current.isOwner !== true) ||
@@ -260,7 +283,7 @@ export function useSession() {
       ) {
         await enterSettings(current)
       } else if (logoutError) {
-        notice.value = logoutError
+        toast.value = { message: logoutError, role: 'alert' }
       }
     } catch (error) {
       if (!signal.aborted) checkError.value = requestError(error)
@@ -276,6 +299,7 @@ export function useSession() {
   ) {
     const { signal } = page
     if (busy.value || signal.aborted) return
+    if (kind === 'login' || kind === 'logout') toast.value = undefined
     activeAction.value = kind
     errorNotice.value = undefined
     try {
@@ -310,8 +334,11 @@ export function useSession() {
   }
 
   function logout() {
-    if (busy.value || checking.value || page.signal.aborted) return
+    if (!account.value || activeAction.value === 'logout' || page.signal.aborted) return
+    // Sign-out supersedes all page requests, including writes whose responses may be lost.
+    if (savingHistory.value) saveUnconfirmed.value = true
     page.abort()
+    activeAction.value = undefined
     page = new AbortController()
     return submit('logout', async signal => {
       let failure: Message = 'logoutFailed'
@@ -330,7 +357,6 @@ export function useSession() {
 
   const historySettings = shallowRef<HistorySettings>()
   const historyError = ref<Message>()
-  const saveUnconfirmed = ref(false)
 
   async function loadHistory() {
     // Keep sign-out available while reading the policy. Leaving the page cancels the read.
@@ -384,7 +410,9 @@ export function useSession() {
         if (signal.aborted) return
         if (response.status === 204) await endSession('renamed')
         else if (response.status === 401) await endSession('expired')
-        else userNameError.value = response.status === 400 ? 'rejectedUserName' : 'renameFailed'
+        else if (response.status === 400)
+          userNameError.value = response.data?.code === 'username_taken' ? 'userTaken' : 'rejectedUserName'
+        else userNameError.value = 'renameFailed'
       },
       userNameError,
     )
@@ -403,11 +431,7 @@ export function useSession() {
       } else if (response.status === 401) {
         await endSession('expired')
       } else if (response.status === 400) {
-        notice.value = initial
-          ? 'invalidCredentials'
-          : response.data?.code === 'incorrect_current_password'
-            ? 'wrongPassword'
-            : 'invalidPassword'
+        notice.value = passwordError(response.data?.code)
       } else if (response.status === 429) {
         notice.value = 'tooManyAttempts'
       } else {
@@ -422,6 +446,7 @@ export function useSession() {
     activeAction,
     savingHistory,
     notice,
+    toast,
     checking,
     checkError,
     restore,

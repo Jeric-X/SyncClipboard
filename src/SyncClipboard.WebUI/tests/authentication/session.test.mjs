@@ -104,7 +104,7 @@ test('First sign-in replaces both credentials without resending the initial pass
       return changed ? { json: { userName: 'updated', passwordChangeRequired: false } } : firstLogin
     if (path !== '/api/account/initial-credentials' || method !== 'PUT') return { status: 404 }
     writes.push(data)
-    if (data.newPassword === 'initial') return { status: 400 }
+    if (data.newPassword === 'initial') return { status: 400, json: { code: 'unchanged_password' } }
     changed = true
     active = false
     return success
@@ -128,7 +128,7 @@ test('First sign-in replaces both credentials without resending the initial pass
   await page.getByLabel('New password', { exact: true }).fill('initial')
   await page.getByLabel('Confirm new password', { exact: true }).fill('initial')
   await save.click()
-  await page.getByText(/Choose a different password/).waitFor()
+  await page.getByText(/must be different from the current password/).waitFor()
   await name.fill('updated')
   await page.getByLabel('New password', { exact: true }).fill('replacement')
   await page.getByLabel('Confirm new password', { exact: true }).fill('replacement')
@@ -235,6 +235,7 @@ test(
     await signIn.waitFor()
     assert(await signIn.isEnabled())
     assert.equal(await page.getByRole('status').count(), 0)
+    assert.equal(await page.getByRole('alert').count(), 0)
   },
 )
 
@@ -257,7 +258,7 @@ test('A late 429 from a previous login cannot update the new form', async t => {
   await page.getByRole('link', { name: 'SyncClipboard' }).click()
   await page.getByRole('button', { name: 'Sign in' }).waitFor()
   await page.evaluate(() => window.finishLogin())
-  assert.equal(await page.getByRole('status').count(), 0)
+  assert.equal(await page.getByRole('alert').count(), 0)
 })
 
 test('Restoring a cached page replaces the old session check', { timeout: 15000 }, async t => {
@@ -284,7 +285,7 @@ test('A wrong password and a failed save allow retry, a successful change requir
     if (path === '/api/account') return active ? signedIn : unauthorized
     if (method !== 'PUT' || path !== '/api/account/password') return { status: 404 }
     if (data.currentPassword !== 'old') return { status: 400, json: { code: 'incorrect_current_password' } }
-    if (data.newPassword !== 'new') return { status: 400 }
+    if (data.newPassword !== 'new') return { status: 400, json: { code: 'credentials_too_long' } }
     if (failSave) return { status: 500 }
     active = false
     return success
@@ -300,10 +301,21 @@ test('A wrong password and a failed save allow retry, a successful change requir
   await save.click()
   await page.getByText('Incorrect current password.').waitFor()
   await current.fill('old')
-  await page.getByLabel('New password', { exact: true }).fill('rejected')
+  const replacement = page.getByLabel('New password', { exact: true })
+  const confirmation = page.getByLabel('Confirm new password', { exact: true })
+  for (const value of ['', '   ', 'old']) {
+    await replacement.fill(value)
+    await confirmation.fill(value)
+    await save.click()
+    await page
+      .getByRole('alert')
+      .filter({ hasText: value === 'old' ? /must be different/ : /Enter a new password/ })
+      .waitFor()
+  }
+  await replacement.fill('rejected')
   await page.getByLabel('Confirm new password', { exact: true }).fill('rejected')
   await save.click()
-  await page.getByText(/The server rejected the new password/).waitFor()
+  await page.getByText(/username and password are too long together/).waitFor()
   await page.getByLabel('New password', { exact: true }).fill('new')
   await page.getByLabel('Confirm new password', { exact: true }).fill('new')
   await save.click()
@@ -487,7 +499,7 @@ test('About keeps the settings navigation and preferences during session checks'
   const page = await openPage(t, (_, path) => (path === '/api/account' ? signedIn : historySettings))
   await page.setViewportSize({ width: 360, height: 740 })
   await page.goto(origin)
-  const navigation = await page.getByRole('navigation').elementHandle()
+  const navigation = await page.getByRole('button', { name: 'Menu' }).elementHandle()
   const owner = await page.getByText('owner', { exact: true }).elementHandle()
   const appearance = page.getByRole('combobox', { name: 'Appearance, System' })
   await appearance.click()
@@ -495,6 +507,13 @@ test('About keeps the settings navigation and preferences during session checks'
   const signOut = await page.getByRole('button', { name: 'Sign out' }).elementHandle()
   const pending = Promise.withResolvers()
   await page.route('**/api/account', route => pending.resolve(route), { times: 1 })
+  await navigation.click()
+  const panel = page.getByRole('dialog', { name: 'Menu' })
+  await panel.waitFor()
+  assert.notEqual(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)')
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  await navigation.click()
   await page.getByRole('link', { name: 'About' }).click()
   const check = await pending.promise
   assert(await navigation.isVisible())
@@ -514,6 +533,7 @@ test('About keeps the settings navigation and preferences during session checks'
     await page.getByRole('link', { name: '使用文档' }).getAttribute('href'),
     'https://syncclipboard.top/',
   )
+  await page.getByRole('button', { name: '菜单' }).click()
   await page.getByRole('link', { name: '账号与安全' }).click()
   await page.getByRole('heading', { name: '账号与安全' }).waitFor()
   assert(await navigation.isVisible())
