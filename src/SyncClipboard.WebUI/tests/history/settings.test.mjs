@@ -43,7 +43,7 @@ test('Limits, time units and independent protection switches round-trip', async 
   })
   async function commit(minutes) {
     await save.click()
-    await page.getByText('Settings saved').waitFor()
+    await page.getByRole('button', { name: 'Undo changes' }).waitFor({ state: 'detached' })
     assert(await save.isDisabled())
     assert.equal(stored.historyRetentionMinutes, minutes)
   }
@@ -128,7 +128,7 @@ test('Invalid numbers never save and retry preserves edits across server failure
   await page.getByText(/Could not save/).waitFor()
   assert.equal(await duration.inputValue(), '2')
   await save.click()
-  await page.getByText('Settings saved').waitFor()
+  await page.getByRole('button', { name: 'Undo changes' }).waitFor({ state: 'detached' })
   assert.deepEqual(
     writes,
     Array(3).fill({ ...defaults, maxSavedHistoryCount: 4294967295, historyRetentionMinutes: 120 }),
@@ -152,7 +152,7 @@ test('Undo reloads the committed settings after a lost save response', async t =
   assert.equal(await count.inputValue(), '2')
   await count.fill('1000')
   await undo.click()
-  await page.getByLabel('Record limit').waitFor()
+  await undo.waitFor({ state: 'detached' })
   assert.equal(await count.inputValue(), '2')
   assert(await save.isDisabled())
 })
@@ -176,6 +176,7 @@ test('Undo after a timed-out save allows retrying a failed reload', { timeout: 1
   await page.getByText(/Could not load/).waitFor()
   offline = false
   await page.getByRole('button', { name: 'Retry' }).click()
+  await page.getByRole('img', { name: 'Unsaved changes' }).waitFor({ state: 'detached' })
   assert.equal(await count.inputValue(), '1000')
   assert(await save.isDisabled())
 })
@@ -257,10 +258,12 @@ test(
     await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
     await save.click()
     const write = await pending.promise
+    assert.equal(await save.getAttribute('aria-busy'), 'true')
+    assert(await save.isDisabled())
     await account.click()
     assert.match(messages[2], /Leave while saving/)
     await write.fulfill(success)
-    await page.getByText('Settings saved').waitFor()
+    await page.getByRole('button', { name: 'Undo changes' }).waitFor({ state: 'detached' })
   },
 )
 

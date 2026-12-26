@@ -8,12 +8,14 @@ import { useSession, type HistorySettings } from './session'
 const { t } = useI18n()
 const {
   busy,
+  savingHistory,
   notice,
   historyDirty,
   historySettings,
   historyError,
   saveUnconfirmed,
-  restore,
+  submit,
+  activeAction,
   loadHistory,
   saveHistory,
 } = useSession()
@@ -37,7 +39,6 @@ function edit(settings: HistorySettings) {
 }
 
 const draft = ref<ReturnType<typeof edit>>()
-const saved = ref(false)
 
 function parseDigits(text: string) {
   return /^\d+$/.test(text) ? Number(text) : NaN
@@ -64,7 +65,6 @@ const invalidDuration = computed(() => {
 })
 
 watch(changes, () => {
-  saved.value = false
   historyError.value = undefined
 })
 
@@ -81,14 +81,12 @@ watch([changes, historySettings, saveUnconfirmed], ([next, original]) => {
 })
 
 function undo() {
-  if (saveUnconfirmed.value) void restore()
+  if (saveUnconfirmed.value) void submit('reloadHistory', loadHistory, historyError)
   else if (historySettings.value) draft.value = edit(historySettings.value)
 }
 
 watch(historySettings, (current, previous) => {
-  if (!current) return
-  if (!previous) draft.value = edit(current)
-  else saved.value = true
+  if (current && (!previous || activeAction.value === 'reloadHistory')) draft.value = edit(current)
 })
 
 function save() {
@@ -178,11 +176,24 @@ void loadHistory()
         {{ t('protectionHint') }}
       </p>
       <p v-if="historyError" role="alert" class="status">{{ t(historyError) }}</p>
-      <p v-if="saveUnconfirmed && !busy" role="status">{{ t('unconfirmedHint') }}</p>
+      <p v-if="saveUnconfirmed && !busy && historyError !== 'historyLoadFailed'" role="status">
+        {{ t('unconfirmedHint') }}
+      </p>
       <div class="actions">
-        <span v-if="saved" role="status">{{ t('saved') }}</span>
-        <button v-if="historyDirty" type="button" :disabled="busy" @click="undo">{{ t('undo') }}</button>
-        <button class="action" :disabled="busy || !historyDirty || invalidCount || invalidDuration">
+        <button
+          v-if="historyDirty"
+          type="button"
+          :disabled="busy"
+          :aria-busy="activeAction === 'reloadHistory'"
+          @click="undo"
+        >
+          {{ t(historyError === 'historyLoadFailed' ? 'retry' : 'undo') }}
+        </button>
+        <button
+          class="action"
+          :aria-busy="savingHistory"
+          :disabled="busy || !historyDirty || invalidCount || invalidDuration"
+        >
           {{ t('saveHistory') }}
         </button>
       </div>
@@ -191,7 +202,7 @@ void loadHistory()
       <p class="status" role="alert">{{ t(historyError) }}</p>
       <button class="action retry" :disabled="busy" @click="loadHistory">{{ t('retry') }}</button>
     </template>
-    <p v-else role="status">{{ t('loadingHistory') }}</p>
+    <p v-else class="loading" role="status">{{ t('loadingHistory') }}</p>
   </section>
 </template>
 
@@ -304,9 +315,6 @@ input[aria-invalid='true'] {
   color: var(--muted);
   opacity: 1;
   cursor: not-allowed;
-}
-.actions span {
-  margin-right: auto;
 }
 @media (max-width: 720px) {
   .group {

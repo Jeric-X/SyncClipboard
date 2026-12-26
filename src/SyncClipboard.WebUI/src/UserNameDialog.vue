@@ -16,7 +16,7 @@ import { useSession, validNewUserName } from './session'
 
 const props = defineProps<{ userName: string }>()
 const { t } = useI18n()
-const { busy, changeUserName, userNameError } = useSession()
+const { busy, activeAction, changeUserName, userNameError } = useSession()
 const open = ref(false)
 const draft = ref('')
 const limit = 64
@@ -64,7 +64,9 @@ function save() {
             <p v-else-if="userNameError" class="status" role="alert">{{ t(userNameError) }}</p>
             <div class="actions">
               <DialogClose>{{ t('cancel') }}</DialogClose>
-              <button class="action" :disabled="count > limit">{{ t('saveUserName') }}</button>
+              <button class="action" :aria-busy="activeAction === 'changeUserName'" :disabled="count > limit">
+                {{ t('saveUserName') }}
+              </button>
             </div>
           </fieldset>
         </form>

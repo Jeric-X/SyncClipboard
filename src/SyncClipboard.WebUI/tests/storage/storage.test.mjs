@@ -16,6 +16,10 @@ const account = '/api/account/storage'
 const usage = { usedBytes: 1024, activeHistoryCount: 5, state: 'ready', measuredAt: '2026-01-01T00:00:00Z' }
 const effectiveLimits = { storageBytes: 2048, historyCount: 10 }
 
+function quota(page, id = member.userId) {
+  return page.getByRole('listitem').filter({ hasText: id }).getByRole('button', { name: 'Account quota' })
+}
+
 test('Members can repair unavailable usage, without requesting any admin data', async t => {
   const paths = []
   let measured = false
@@ -71,17 +75,15 @@ test('Selected account, independent overrides, lower defaults and server totals 
     }
   })
   await page.setViewportSize({ width: 320, height: 640 })
-  await page.goto(origin + 'admin/storage')
-  const select = page.getByRole('combobox', { name: 'Account' })
-  const click = name => page.getByRole('button', { name }).click()
-  assert.equal(await select.inputValue(), owner.userId)
-  await select.selectOption(member.userId)
+  await page.goto(origin + 'admin/users')
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  await quota(page, owner.userId).click()
+  await page.getByText('5 / 10').waitFor()
+  await quota(page).click()
   await page.getByText('5 / Unlimited').waitFor()
   await click('Recalculate usage')
   await page.getByText('3 KiB / 2 KiB').waitFor()
-  await page.getByText('4 KiB / 4 KiB').waitFor()
   await page.getByText('Over limit').waitFor()
-  await page.getByText('Limit reached').waitFor()
   await click('Edit account limits')
   const count = page.getByRole('textbox', { name: 'Record limit' })
   await count.fill('2147483648')
@@ -92,15 +94,22 @@ test('Selected account, independent overrides, lower defaults and server totals 
   await click('Save limits')
   await page.getByText('3 KiB / Unlimited').waitFor()
   assert.deepEqual(overrides, { storageBytes: 0, historyCount: null })
-  await click('Edit server limits')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await page.getByRole('link', { name: 'Storage and quotas' }).click()
+  await page.getByText('4 KiB / 4 KiB').waitFor()
+  await page.getByText('Limit reached').waitFor()
+  await page.getByRole('heading', { name: 'Default limits per account' }).waitFor()
+  await page.getByRole('textbox', { name: 'Server capacity' }).fill('3')
   await count.fill('4')
   await page.getByText(/Lowering limits/).waitFor()
   await page.getByText(/Current usage already/).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   await click('Save limits')
+  await page.getByText('4 KiB / 3 KiB').waitFor()
+  assert.deepEqual(limits, { instanceBytes: 3072, defaults: { storageBytes: 2048, historyCount: 4 } })
+  await page.getByRole('link', { name: 'Users' }).click()
+  await quota(page).click()
   await page.getByText('5 / 4').waitFor()
-  assert.deepEqual(limits, { instanceBytes: 4096, defaults: { storageBytes: 2048, historyCount: 4 } })
-  assert.equal(await select.inputValue(), member.userId)
 })
 
 test('A cached page rechecks permissions and an expired recalculation cannot redirect a later page', async t => {
@@ -139,7 +148,6 @@ test('Loss of access during a save removes the previous admin data and controls'
     return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
   })
   await page.goto(origin + 'admin/storage')
-  await page.getByRole('button', { name: 'Edit server limits' }).click()
   const capacity = page.getByRole('textbox', { name: 'Server capacity' })
   await capacity.fill('9007199254740992')
   const save = page.getByRole('button', { name: 'Save limits' })
@@ -147,7 +155,6 @@ test('Loss of access during a save removes the previous admin data and controls'
   await capacity.fill('1')
   await save.click()
   await page.getByText(/Access denied/).waitFor()
-  assert.equal(await page.getByRole('combobox', { name: 'Account' }).count(), 0)
   assert.equal(await page.getByText('Server usage').count(), 0)
   assert.equal(await save.count(), 0)
 })
@@ -172,8 +179,8 @@ test('A stale account limit edit is rejected and only a new edit uses the replac
       },
     }
   })
-  await page.goto(origin + 'admin/storage')
-  await page.getByRole('combobox', { name: 'Account' }).selectOption(member.userId)
+  await page.goto(origin + 'admin/users')
+  await quota(page).click()
   const edit = page.getByRole('button', { name: 'Edit account limits' })
   const save = async value => {
     await page.getByRole('textbox', { name: 'Record limit' }).fill(value)
@@ -186,9 +193,90 @@ test('A stale account limit edit is rejected and only a new edit uses the replac
   assert.equal(await save('12'), '"' + 'b'.repeat(32) + '"')
   await page.getByText(/The account changed/).waitFor()
   await page.reload()
-  await page.getByRole('combobox', { name: 'Account' }).selectOption(member.userId)
+  await quota(page).click()
   await page.getByText('5 / 10').waitFor()
   await edit.click()
   assert.equal(await save('15'), '"' + revision + '"')
   await page.getByText('5 / 15').waitFor()
+})
+
+test('Recalculation keeps the last measurement visible until the updated account is read', async t => {
+  const read = Promise.withResolvers()
+  let scanning = false
+  const page = await openPage(t, (method, path) => {
+    if (path === '/api/account') return { json: member }
+    if (method === 'POST' && path === account + '/recalculate') {
+      scanning = true
+      return { json: {} }
+    }
+    if (path === account) return scanning ? read.promise : { json: { usage, effectiveLimits } }
+    return { status: 404 }
+  })
+  await page.goto(origin + 'settings/storage')
+  await page.getByText('1 KiB / 2 KiB').waitFor()
+  const recalculate = page.getByRole('button', { name: 'Recalculate usage' })
+  const refresh = page.waitForRequest('**/api/account/storage')
+  await recalculate.click()
+  await refresh
+  assert(await recalculate.isDisabled())
+  assert.equal(await recalculate.getAttribute('aria-busy'), 'true')
+  assert(await page.getByText('1 KiB / 2 KiB').isVisible())
+  read.resolve({ json: { usage: { ...usage, usedBytes: 512 }, effectiveLimits } })
+  await page.getByText('512 B / 2 KiB').waitFor()
+  assert(await recalculate.isEnabled())
+})
+
+test('A delayed server save keeps the same fields visible and prevents duplicate submission', async t => {
+  let limits = { instanceBytes: 4096, defaults: effectiveLimits }
+  const saved = Promise.withResolvers()
+  const page = await openPage(t, (method, path, body) => {
+    if (path === '/api/account') return { json: owner }
+    if (path === admin) return { json: { usage, ...limits } }
+    if (method === 'PUT' && path === admin + '/limits') {
+      limits = body
+      return saved.promise
+    }
+    return { status: 404 }
+  })
+  await page.goto(origin + 'admin/storage')
+  const capacity = page.getByRole('textbox', { name: 'Server capacity' })
+  await capacity.fill('8')
+  const save = page.getByRole('button', { name: 'Save limits' })
+  const sent = page.waitForRequest('**/api/admin/storage/limits')
+  await save.click()
+  await sent
+  assert.equal(await save.getAttribute('aria-busy'), 'true')
+  assert(await save.isDisabled())
+  assert(await capacity.isVisible())
+  assert.equal(await capacity.inputValue(), '8')
+  assert(await page.getByText('1 KiB / 4 KiB').isVisible())
+  saved.resolve({ json: limits })
+  await page.getByText('1 KiB / 8 KiB').waitFor()
+  assert(await capacity.isEnabled())
+  assert(await save.isDisabled())
+})
+
+test('Switching rows cancels the previous quota read without affecting the new account', async t => {
+  const page = await openPage(t, (_, path) => {
+    if (path === '/api/account') return { json: owner }
+    if (path === '/api/admin/users') return { json: [owner, member] }
+    if (path === admin + '/users/default_user')
+      return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    return { status: 404 }
+  })
+  await page.addInitScript(() => {
+    delete AbortSignal.any
+  })
+  const pending = Promise.withResolvers()
+  await page.route('**' + target, route => pending.resolve(route))
+  await page.goto(origin + 'admin/users')
+  await quota(page).click()
+  const first = await pending.promise
+  const cancelled = page.waitForEvent('requestfailed', request => request === first.request())
+  await quota(page, owner.userId).click()
+  await page.getByText('5 / 10').waitFor()
+  await first.fulfill(unauthorized)
+  await cancelled
+  assert.equal(page.url(), origin + 'admin/users')
+  assert.equal(await quota(page, owner.userId).getAttribute('aria-expanded'), 'true')
 })

@@ -67,7 +67,9 @@ test('Only the username is submitted and temporary passwords disappear on close 
     return { status: path === users ? 201 : 200, json: { user: created, temporaryPassword: 'test-only' } }
   })
   await page.getByText('Server owner').waitFor()
-  assert.equal(await page.getByRole('listitem').getByRole('button').count(), 0)
+  const ownerActions = page.getByRole('listitem').getByRole('button')
+  assert.equal(await ownerActions.count(), 1)
+  assert.equal(await ownerActions.innerText(), 'Account quota')
   await button(page, 'Create user').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox').fill(user.userName)
@@ -123,7 +125,6 @@ test('Disable, enable and deletion use the confirmed version and track cleanup t
   assert.equal(deletes, 1)
   await confirm(page, 'Retry cleanup', 'Delete permanently')
   await page.getByRole('list').getByText(user.userName).waitFor({ state: 'detached' })
-  await page.getByText('Account deleted.').waitFor()
   assert.equal(deletes, 2)
 })
 

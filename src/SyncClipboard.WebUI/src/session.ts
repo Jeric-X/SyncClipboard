@@ -71,7 +71,14 @@ function isHistorySettings(value: unknown): value is HistorySettings {
 const historyDirty = ref(false)
 const account = shallowRef<Account | null>(null)
 type SessionAction =
-  'login' | 'logout' | 'saveHistory' | 'changeUserName' | 'changePassword' | 'manageUser' | 'storage'
+  | 'login'
+  | 'logout'
+  | 'saveHistory'
+  | 'reloadHistory'
+  | 'changeUserName'
+  | 'changePassword'
+  | 'manageUser'
+  | 'storage'
 const activeAction = ref<SessionAction>()
 const busy = computed(() => activeAction.value !== undefined)
 const savingHistory = computed(() => activeAction.value === 'saveHistory')
@@ -334,8 +341,10 @@ export function useSession() {
       const response = await request(signal, 'account/history-settings')
       if (signal.aborted) return
       if (response.status === 401) await endSession('expired')
-      else if (response.ok && isHistorySettings(response.data)) historySettings.value = response.data
-      else historyError.value = 'historyLoadFailed'
+      else if (response.ok && isHistorySettings(response.data)) {
+        historySettings.value = response.data
+        saveUnconfirmed.value = false
+      } else historyError.value = 'historyLoadFailed'
     } catch (error) {
       if (!signal.aborted) historyError.value = requestError(error)
     }
@@ -410,6 +419,7 @@ export function useSession() {
   return {
     account,
     busy,
+    activeAction,
     savingHistory,
     notice,
     checking,

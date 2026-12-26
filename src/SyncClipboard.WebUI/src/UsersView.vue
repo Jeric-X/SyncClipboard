@@ -2,6 +2,7 @@
 import { nextTick, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import StorageView from './StorageView.vue'
 import type { Message } from './preferences'
 import {
   isAdminUser,
@@ -15,14 +16,14 @@ import {
 
 const { t } = useI18n()
 const router = useRouter()
-const { pageSignal, endSession, busy, submit, notice } = useSession()
+const { pageSignal, endSession, busy, activeAction, submit, notice } = useSession()
 const signal = pageSignal()
 const users = shallowRef<AdminUser[]>()
 const loading = ref(false)
 const loadError = ref<Message>()
 const result = ref<Message>()
 let poll: ReturnType<typeof setTimeout> | undefined
-let deletionId: string | undefined
+const expanded = ref<string>()
 
 const actions = {
   resetUser: 'reset-password',
@@ -61,13 +62,8 @@ function lostAccess(status: number) {
 }
 
 function trackDeletion(list: AdminUser[]) {
-  if (deletionId) {
-    const target = list.find(user => user.userId === deletionId)
-    if (target?.deletionFailed || target?.state !== 'deleting') {
-      result.value = target ? undefined : 'deleteComplete'
-      deletionId = undefined
-    }
-  }
+  if (!list.some(user => user.userId === expanded.value && user.state !== 'deleting'))
+    expanded.value = undefined
   if (list.some(user => user.state === 'deleting' && !user.deletionFailed)) {
     poll = setTimeout(refresh, 3000)
   }
@@ -97,7 +93,6 @@ async function open(action: Operation) {
   if (signal.aborted || loading.value || busy.value) return
   clearTimeout(poll)
   result.value = undefined
-  deletionId = undefined
   operation.value = action
   await nextTick()
   if (!signal.aborted) dialog.value?.showModal()
@@ -149,10 +144,8 @@ function confirm(action: Operation) {
           if (signal.aborted) return
           dialog.value?.querySelector('button')?.focus()
         } else result.value = 'userUnknown'
-      } else if (action.kind === 'deleteUser' && status === 202) {
-        deletionId = action.target.userId
-        result.value = 'deleteAccepted'
-      } else if (status !== 204) result.value = 'userUnknown'
+      } else if (status !== 204 && !(action.kind === 'deleteUser' && status === 202))
+        result.value = 'userUnknown'
     } catch (error) {
       if (signal.aborted) return
       result.value = requestError(error) === 'timeout' ? 'userTimeout' : 'userUnknown'
@@ -170,18 +163,17 @@ void refresh()
   <section>
     <div class="toolbar">
       <h1>{{ t('users') }}</h1>
-      <button :disabled="busy || loading" @click="refresh">{{ t('refreshUsers') }}</button>
+      <button :disabled="busy || loading" :aria-busy="loading && !!users" @click="refresh">
+        {{ t('refreshUsers') }}
+      </button>
       <button class="action" :disabled="busy || loading || !users" @click="open({ kind: 'createUser' })">
         {{ t('createUser') }}
       </button>
     </div>
     <p v-if="notice" role="alert" class="status">{{ t(notice) }}</p>
-    <p v-if="result === 'deleteAccepted' || result === 'deleteComplete'" role="status" class="success">
-      {{ t(result) }}
-    </p>
-    <p v-else-if="result" role="alert" class="status">{{ t(result) }}</p>
+    <p v-if="result" role="alert" class="status">{{ t(result) }}</p>
     <p v-if="loadError" role="alert" class="status">{{ t(loadError) }}</p>
-    <p v-else-if="loading && !users" role="status">{{ t('loadingUsers') }}</p>
+    <p v-else-if="loading && !users" class="loading" role="status">{{ t('loadingUsers') }}</p>
     <ul v-if="users">
       <li v-for="user in users" :key="user.userId">
         <div>
@@ -189,7 +181,7 @@ void refresh()
           <small class="identifier">{{ user.userId }}</small>
           <small v-if="user.isOwner">{{ t('owner') }}</small>
           <small v-else-if="user.deletionFailed" class="danger">{{ t('cleanupFailed') }}</small>
-          <small v-else-if="user.state === 'deleting'">{{ t('deleting') }}</small>
+          <small v-else-if="user.state === 'deleting'" class="loading">{{ t('deleting') }}</small>
           <small v-else-if="user.state === 'disabled' || !user.passwordChangeRequired">{{
             t(user.state)
           }}</small>
@@ -197,6 +189,16 @@ void refresh()
             t('pendingPassword')
           }}</small>
         </div>
+        <button
+          v-if="user.state !== 'deleting'"
+          class="quota"
+          :aria-expanded="expanded === user.userId"
+          :disabled="busy || loading"
+          @click="expanded = expanded === user.userId ? undefined : user.userId"
+        >
+          {{ t('accountQuota') }}
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
         <fieldset
           v-if="!user.isOwner"
           :disabled="busy || loading"
@@ -219,6 +221,12 @@ void refresh()
             {{ t(user.deletionFailed ? 'retryCleanup' : 'deleteUser') }}
           </button>
         </fieldset>
+        <StorageView
+          v-if="expanded === user.userId && user.state !== 'deleting'"
+          :key="user.revision"
+          :target="user"
+          @forbidden="lostAccess(403)"
+        />
       </li>
     </ul>
     <dialog
@@ -261,6 +269,7 @@ void refresh()
           </button>
           <button
             class="action"
+            :aria-busy="activeAction === 'manageUser'"
             :class="{ destructive: operation.kind !== 'createUser' && operation.kind !== 'enableUser' }"
           >
             {{ t(operation.kind) }}
@@ -309,7 +318,24 @@ li {
 li + li {
   border-top: 1px solid var(--line);
 }
-li div {
+li > .storage {
+  width: 100%;
+  background: var(--surface);
+  padding: 0 16px 16px;
+  border-radius: 14px;
+}
+.quota {
+  color: var(--blue);
+  gap: 4px;
+}
+.quota svg {
+  width: 16px;
+  height: 16px;
+}
+.quota[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+li > div {
   flex: 1 1 140px;
   min-width: 0;
 }

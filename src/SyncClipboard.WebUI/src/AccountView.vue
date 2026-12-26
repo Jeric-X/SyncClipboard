@@ -6,7 +6,7 @@ import UserNameDialog from './UserNameDialog.vue'
 import { useSession, validNewUserName } from './session'
 
 const { t } = useI18n()
-const { account, busy, notice, changePassword } = useSession()
+const { account, busy, activeAction, notice, changePassword } = useSession()
 const userName = ref(account.value?.userName ?? '')
 const current = ref('')
 const replacement = ref('')
@@ -73,7 +73,9 @@ function save() {
         <CredentialField v-model="confirmation" :row="3" :label="t('confirm')" autocomplete="new-password" />
         <p v-if="!account.passwordChangeRequired">{{ t('updateClients') }}</p>
         <p v-if="notice" class="status" role="alert">{{ t(notice, { limit: 64 }) }}</p>
-        <button class="action">{{ t(account.passwordChangeRequired ? 'saveCredentials' : 'save') }}</button>
+        <button class="action" :aria-busy="activeAction === 'changePassword'">
+          {{ t(account.passwordChangeRequired ? 'saveCredentials' : 'save') }}
+        </button>
         <div id="password-toggles"></div>
       </fieldset>
     </form>

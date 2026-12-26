@@ -12,6 +12,7 @@ const { language, theme } = usePreferences()
 const {
   account,
   busy,
+  activeAction,
   savingHistory,
   checking,
   checkError,
@@ -107,6 +108,7 @@ onUnmounted(() => {
         <button
           v-if="signedIn"
           class="logout"
+          :aria-busy="activeAction === 'logout'"
           :disabled="busy || checking"
           :aria-label="t('logout')"
           @click="confirmLeave() && logout()"
@@ -116,7 +118,7 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
-    <main v-if="checking && !signedIn" class="center" role="status">
+    <main v-if="checking && !signedIn" class="center loading" role="status">
       {{ t(page.name === 'login' ? 'loading' : 'loadingSettings') }}
     </main>
     <main v-else-if="checkError" class="center">
@@ -182,7 +184,7 @@ onUnmounted(() => {
           </RouterLink>
         </nav>
       </aside>
-      <section v-if="checking" role="status">{{ t('loadingSettings') }}</section>
+      <section v-if="checking" class="loading" role="status">{{ t('loadingSettings') }}</section>
       <RouterView
         v-else-if="!page.meta.owner || (account.isOwner === true && !account.passwordChangeRequired)"
       />
