@@ -34,6 +34,11 @@ public class AccountController(DatabaseCredentialChecker credentials,
             return StatusCode(StatusCodes.Status403Forbidden);
 
         token.ThrowIfCancellationRequested();
+        // Login allows anonymous requests, so a rejected cookie alone cannot stop a stale page.
+        var previous = await HttpContext.AuthenticateAsync(WebAuthentication.Cookie);
+        if (Request.Headers.ContainsKey(WebAuthentication.SessionMarker) && !previous.Succeeded)
+            return Conflict(new { code = WebAuthentication.SessionChanged });
+
         var source = AuthenticationSource.GetIpAddress(HttpContext);
         var (account, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
         if (retryAfter > TimeSpan.Zero)
@@ -44,7 +49,6 @@ public class AccountController(DatabaseCredentialChecker credentials,
         if (account is null)
             return Unauthorized();
 
-        var previous = await HttpContext.AuthenticateAsync(WebAuthentication.Cookie);
         var cookie = options.Get(WebAuthentication.Cookie);
         var now = (cookie.TimeProvider ?? TimeProvider.System).GetUtcNow();
         var expires = now + cookie.ExpireTimeSpan;
@@ -58,11 +62,15 @@ public class AccountController(DatabaseCredentialChecker credentials,
 
         var identity = WebAuthentication.CreateIdentity(WebAuthentication.Cookie, account);
         identity.AddClaim(new Claim(ClaimTypes.Sid, sessionId));
+        // A page can identify its login without learning the session ID or reading the cookie.
+        var marker = Guid.NewGuid().ToString("N");
+        identity.AddClaim(new Claim(WebAuthentication.SessionMarker, marker));
         if (!initial)
             identity.AddClaim(new Claim(WebAuthentication.PasswordChanged, "true"));
 
         await HttpContext.SignInAsync(WebAuthentication.Cookie, new ClaimsPrincipal(identity),
             new AuthenticationProperties { IsPersistent = !initial, IssuedUtc = now, ExpiresUtc = expires });
+        Response.Headers[WebAuthentication.SessionMarker] = marker;
         return NoContent();
     }
 
@@ -77,10 +85,14 @@ public class AccountController(DatabaseCredentialChecker credentials,
 
     [Authorize(Policy = WebAuthentication.Session)]
     [HttpGet("api/account")]
-    public IActionResult Account() => Ok(new
+    public IActionResult Account()
     {
-        UserName = User.Identity!.Name,
-        IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
-        PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
-    });
+        Response.Headers[WebAuthentication.SessionMarker] = User.FindFirstValue(WebAuthentication.SessionMarker);
+        return Ok(new
+        {
+            UserName = User.Identity!.Name,
+            IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
+            PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
+        });
+    }
 }

@@ -1,21 +1,17 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.ApplicationParts;
-using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Server.Core;
-using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using System.Net;
 using System.Net.Http.Json;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 
@@ -37,12 +33,6 @@ public class UserManagementTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
-    private sealed class ManagementFeature : IApplicationFeatureProvider<ControllerFeature>
-    {
-        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
-            feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
-    }
-
     private WebApplication Configure(bool embedded, bool verboseRequests = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
@@ -51,8 +41,6 @@ public class UserManagementTests
         if (verboseRequests)
             builder.Configuration["Logging:Serilog:LogLevel:Microsoft.AspNetCore"] = "Information";
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddControllers().ConfigureApplicationPartManager(parts =>
-            parts.FeatureProviders.Add(new ManagementFeature()));
         if (embedded)
         {
             return Web.Configure(builder, false, null,
@@ -115,6 +103,54 @@ public class UserManagementTests
         var response = await client.SendAsync(request, Token);
         Assert.AreEqual(expected, response.StatusCode);
         return response;
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SharedCookie_RejectsOldTabsWithoutChangingTheNewAccount(bool embedded)
+    {
+        const string header = "X-SyncClipboard-Session";
+        await using var app = Configure(embedded);
+        await app.StartAsync(Token);
+        using var browser = Client(app);
+        await InitializeOwner(browser);
+        var (member, password) = await Create(browser, "member");
+        using var original = await browser.GetAsync("/api/account", Token);
+        var marker = original.Headers.GetValues(header).Single();
+
+        // A second tab replaces the shared cookie. The first still displays the owner's settings.
+        await Login(browser, member.UserName, password);
+        browser.DefaultRequestHeaders.Add(header, marker);
+        var rename = new { userName = "unintended" };
+        using var pending = await browser.PutAsJsonAsync("/api/account/username", rename, Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, pending.StatusCode);
+
+        browser.DefaultRequestHeaders.Remove(header);
+        await Setup(browser, member.UserName, "member-password");
+        using var current = await browser.GetAsync("/api/account", Token);
+        browser.DefaultRequestHeaders.Add(header, marker);
+        using var read = await browser.GetAsync(Users, Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, read.StatusCode);
+        using var error = await read.Content.ReadFromJsonAsync<JsonDocument>(Token);
+        Assert.AreEqual("session_changed", error!.RootElement.GetProperty("code").GetString());
+        using var write = await browser.PutAsJsonAsync("/api/account/username", rename, Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, write.StatusCode);
+        using var logout = await browser.DeleteAsync("/api/session", Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, logout.StatusCode);
+        var login = new { userName = "owner", password = "ready" };
+        using var replacement = await browser.PostAsJsonAsync("/api/session", login, Token);
+        Assert.AreEqual(HttpStatusCode.Conflict, replacement.StatusCode);
+        Assert.IsFalse(replacement.Headers.TryGetValues("Set-Cookie", out _));
+        using var loginError = await replacement.Content.ReadFromJsonAsync<JsonDocument>(Token);
+        Assert.AreEqual("session_changed", loginError!.RootElement.GetProperty("code").GetString());
+
+        browser.DefaultRequestHeaders.Remove(header);
+        browser.DefaultRequestHeaders.Add(header, current.Headers.GetValues(header).Single());
+        using var account = await browser.GetFromJsonAsync<JsonDocument>("/api/account", Token);
+        Assert.AreEqual(member.UserName, account!.RootElement.GetProperty("userName").GetString());
+        using var signedOut = await browser.DeleteAsync("/api/session", Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, signedOut.StatusCode);
     }
 
     [TestMethod]
@@ -298,13 +334,15 @@ public class UserManagementTests
 
         await using var restarted = Configure(embedded);
         await restarted.StartAsync(Token);
+        using var member = Client(restarted);
+        await Login(member, "member", password, HttpStatusCode.Unauthorized);
         using var browser = Client(restarted);
         await Login(browser, "owner", "ready");
         await Change(browser, disabled, "/enable", HttpStatusCode.PreconditionFailed);
         var current = await Find(browser, "member");
         await Change(browser, current, "/reset-password", HttpStatusCode.Conflict);
+        await Login(member, "member", password, HttpStatusCode.Unauthorized);
         await Change(browser, current, "/enable");
-        using var member = Client(restarted);
         await Login(member, "member", password);
     }
 
@@ -399,7 +437,7 @@ public class UserManagementTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Upgrade_PreservesOwnerHistoryAndKeepsAdministrationOptIn(bool embedded)
+    public async Task Upgrade_PreservesOwnerHistoryAndAllowsIndependentMemberLoginAfterRestart(bool embedded)
     {
         var directory = Directory.CreateDirectory(Path.Combine(_host.Root, "server", "data"));
         using (var legacy = new ServerDbContext())
@@ -410,12 +448,17 @@ public class UserManagementTests
             legacy.SaveChanges();
         }
 
+        UserSummary member;
         await using (var app = Configure(embedded))
         {
             await app.StartAsync(Token);
             using var owner = Client(app);
             await InitializeOwner(owner);
-            await Create(owner, "second");
+            var issued = await Create(owner, "second");
+            using var browser = Client(app);
+            await Login(browser, "second", issued.TemporaryPassword);
+            await Setup(browser, "renamed", "secret");
+            member = await Find(owner, "renamed");
             await app.StopAsync(Token);
         }
 
@@ -429,8 +472,16 @@ public class UserManagementTests
             ? Web.ConfigureEmbedded(new ServerPara(0, _host.Root, false, "", "", true, path, false), _ => { })
             : _host.Configure();
         await production.StartAsync(Token);
-        using var browser = Client(production);
-        await Login(browser, "owner", "ready");
-        Assert.AreEqual(HttpStatusCode.NotFound, (await browser.GetAsync(Users, Token)).StatusCode);
+        using var user = Client(production);
+        await Login(user, "renamed", "secret");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await user.GetAsync(Users, Token)).StatusCode);
+        using var admin = Client(production);
+        await Login(admin, "owner", "ready");
+        await Change(admin, member, "/disable", HttpStatusCode.PreconditionFailed);
+        var current = await Find(admin, "renamed");
+        Assert.AreEqual(member.UserId, current.UserId);
+        Assert.AreNotEqual(member.Revision, current.Revision);
+        Assert.AreEqual(HttpStatusCode.OK, (await user.GetAsync("/api/account/storage", Token)).StatusCode);
+        await Login(user, "renamed", "secret");
     }
 }

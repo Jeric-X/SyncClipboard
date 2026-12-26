@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.Sqlite;
@@ -130,13 +129,8 @@ public class WebAuthenticationTests
 
     private WebApplication ConfigureMember(HubIdentity? hub = null)
     {
-        using var db = _host.OpenDatabase();
-        var member = db.Users.Single(user => user.UserId == MemberId);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        // Replace the sole account only in this test host. Production still loads the owner.
-        builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
-            services.AddSingleton(new DatabaseCredentialChecker(member)));
         if (hub is not null)
             builder.Services.AddSignalR(options => options.AddFilter(hub));
         return Web.ConfigureStandalone(builder, _ => null);
@@ -146,27 +140,11 @@ public class WebAuthenticationTests
     public async Task CurrentClipboard_InterleavedRequestsUseAuthenticatedIdAcrossRestart()
     {
         SeedMember();
-        var owner = _host.Owner();
-        owner.PasswordChangeRequired = false;
         using var db = _host.OpenDatabase();
-        var member = db.Users.Single(user => user.UserId == MemberId);
+        var owner = db.Users.Single(user => user.Role == UserRole.Owner);
+        owner.PasswordChangeRequired = false;
+        db.SaveChanges();
         var memberHeader = LoginHeader(MemberName, Original);
-
-        WebApplication Configure()
-        {
-            var ownerChecker = new DatabaseCredentialChecker(owner);
-            var memberChecker = new DatabaseCredentialChecker(member);
-            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _host.Root });
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            builder.Services.AddHttpContextAccessor();
-            builder.Host.ConfigureContainer<IServiceCollection>((_, services) =>
-                services.AddTransient(provider =>
-                {
-                    var request = provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request;
-                    return request?.Headers.Authorization.ToString() == memberHeader.ToString() ? memberChecker : ownerChecker;
-                }));
-            return Web.ConfigureStandalone(builder, _ => null);
-        }
 
         async Task<string?> Read(HttpClient client) =>
             (await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json?userId=default_user", Token))?.Text;
@@ -179,7 +157,7 @@ public class WebAuthenticationTests
         }
 
         string? lastOwnerText;
-        await using (var app = Configure())
+        await using (var app = _host.Configure())
         {
             await app.StartAsync(Token);
             using var first = Browser(app);
@@ -196,7 +174,7 @@ public class WebAuthenticationTests
             Assert.IsTrue(lastOwnerText is "owner A" or "owner B");
         }
 
-        await using var restarted = Configure();
+        await using var restarted = _host.Configure();
         await restarted.StartAsync(Token);
         using var client = Browser(restarted);
         client.DefaultRequestHeaders.Authorization = memberHeader;

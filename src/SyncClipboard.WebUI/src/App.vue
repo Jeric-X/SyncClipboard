@@ -5,12 +5,22 @@ import { RouterLink, useRouter } from 'vue-router'
 import Picker from './Picker.vue'
 import Artwork from './Artwork.vue'
 import { usePreferences } from './preferences'
-import { managementEnabled, server, useSession } from './session'
+import { server, useSession } from './session'
 
 const { t } = useI18n()
 const { language, theme } = usePreferences()
-const { account, busy, savingHistory, checking, checkError, restore, leavePage, logout, historyDirty } =
-  useSession()
+const {
+  account,
+  busy,
+  savingHistory,
+  checking,
+  checkError,
+  restore,
+  checkVisibleSession,
+  leavePage,
+  logout,
+  historyDirty,
+} = useSession()
 const router = useRouter()
 const page = router.currentRoute
 const firstChange = computed(() => page.value.name === 'changePassword')
@@ -62,11 +72,13 @@ watch(page, restore, { immediate: true, flush: 'sync' })
 function onPageShow(event: PageTransitionEvent) {
   if (event.persisted) void restore()
 }
+document.addEventListener('visibilitychange', checkVisibleSession)
 window.addEventListener('pagehide', leavePage)
 window.addEventListener('pageshow', onPageShow)
 onUnmounted(() => {
   removeGuard()
   leavePage()
+  document.removeEventListener('visibilitychange', checkVisibleSession)
   window.removeEventListener('pagehide', leavePage)
   window.removeEventListener('pageshow', onPageShow)
 })
@@ -109,7 +121,9 @@ onUnmounted(() => {
     </main>
     <main v-else-if="checkError" class="center">
       <p role="alert">{{ t(checkError) }}</p>
-      <button class="action" @click="restore">{{ t('retry') }}</button>
+      <button class="action" @click="restore">
+        {{ t(checkError === 'sessionChanged' ? 'refreshUsers' : 'retry') }}
+      </button>
     </main>
     <main v-else-if="account && page.name !== 'login'" class="settings">
       <aside>
@@ -130,7 +144,7 @@ onUnmounted(() => {
             <svg aria-hidden="true"><use href="#person" /></svg>
             {{ t('account') }}
           </RouterLink>
-          <RouterLink v-if="managementEnabled" to="/settings/storage">
+          <RouterLink to="/settings/storage">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <ellipse cx="12" cy="5" rx="8" ry="3" />
               <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
@@ -146,7 +160,7 @@ onUnmounted(() => {
           </RouterLink>
         </nav>
         <nav
-          v-if="managementEnabled && !firstChange && account.isOwner === true"
+          v-if="!firstChange && account.isOwner === true"
           class="admin"
           :aria-label="t('serverManagement')"
         >

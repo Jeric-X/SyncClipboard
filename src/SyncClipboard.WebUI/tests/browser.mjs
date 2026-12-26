@@ -31,17 +31,20 @@ async function openPage(t, respond) {
   const page = await browser.newPage({ locale: 'en-US' })
   t.after(() => page.close())
   page.setDefaultTimeout(5000)
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
     const request = route.request()
     if (request.method() !== 'GET' && request.headers()['x-syncclipboard-request'] !== '1') {
       return route.fulfill({ status: 403 })
     }
-    return route.fulfill(respond(request.method(), new URL(request.url()).pathname, request.postDataJSON()))
+    const path = new URL(request.url()).pathname
+    const response = await respond(request.method(), path, request.postDataJSON())
+    return route.fulfill(path === '/api/account' ? { headers: sessionHeaders, ...response } : response)
   })
   return page
 }
 
-const signedIn = { json: { userName: 'owner', passwordChangeRequired: false } }
+const sessionHeaders = { 'X-SyncClipboard-Session': 'login-one' }
+const signedIn = { headers: sessionHeaders, json: { userName: 'owner', passwordChangeRequired: false } }
 const unauthorized = { status: 401 }
 const success = { status: 204 }
 

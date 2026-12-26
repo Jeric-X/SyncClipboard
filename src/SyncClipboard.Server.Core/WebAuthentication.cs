@@ -17,6 +17,8 @@ internal static class WebAuthentication
     public const string Session = "WebSession";
     public const string Shared = "BasicOrWebCookie";
     public const string CredentialVersionClaim = "credential_version";
+    public const string SessionMarker = "X-SyncClipboard-Session";
+    public const string SessionChanged = "session_changed";
     public const string PasswordChanged = "password_changed";
 
     public static ClaimsIdentity CreateIdentity(string scheme, DatabaseCredentialChecker.AuthenticatedAccount account)
@@ -141,6 +143,14 @@ internal static class WebAuthentication
         {
             context.RejectPrincipal();
         }
+        // Tabs share a cookie. Detect switches before a role or setup policy can mask them with a 403.
+        // Direct API callers can omit the WebUI marker.
+        else if (http.Request.Headers.TryGetValue(SessionMarker, out var marker) &&
+            (marker.Count != 1 || marker[0] != context.Principal?.FindFirstValue(SessionMarker)))
+        {
+            context.RejectPrincipal();
+            http.Items[SessionMarker] = true;
+        }
         else
         {
             RegisterRevocation(http, revoked);
@@ -161,6 +171,11 @@ internal static class WebAuthentication
     private static Task Status(RedirectContext<CookieAuthenticationOptions> context, int status)
     {
         context.Response.Headers.CacheControl = "no-store";
+        if (context.HttpContext.Items.ContainsKey(SessionMarker))
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            return context.Response.WriteAsJsonAsync(new { code = SessionChanged }, context.HttpContext.RequestAborted);
+        }
         context.Response.StatusCode = status;
         return Task.CompletedTask;
     }

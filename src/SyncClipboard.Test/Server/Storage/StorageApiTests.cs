@@ -66,8 +66,6 @@ public class StorageApiTests
         }
 
         var app = Configure(embedded);
-        using var accounts = _host.OpenDatabase();
-        AuthenticationTestHost.Credentials(app).AddAccount(accounts.Users.Single(u => u.UserId == Member));
         await app.StartAsync(Token);
         return app;
     }
@@ -258,8 +256,6 @@ public class StorageApiTests
         }
 
         await using var restarted = Configure(embedded);
-        using (var accounts = _host.OpenDatabase())
-            AuthenticationTestHost.Credentials(restarted).AddAccount(accounts.Users.Single(u => u.UserId == Member));
         await restarted.StartAsync(Token);
         using var admin = await LoginAsync(restarted);
         var instance = await SendAsync(admin, Admin);

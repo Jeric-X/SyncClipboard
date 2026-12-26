@@ -1,15 +1,24 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.User;
 using System.Data.Common;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
-// Keep the controller out of default MVC discovery until multi-account login is enabled.
+// MVC discovers public controllers by default. Keep the management services internal.
+internal sealed class UserManagementFeature : IApplicationFeatureProvider<ControllerFeature>
+{
+    public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
+        feature.Controllers.Add(typeof(UserManagementController).GetTypeInfo());
+}
+
 [ApiController]
 [Route("api/admin/users")]
 [Authorize(Policy = WebAuthentication.CookieOnly, Roles = WebAuthentication.OwnerRole)]

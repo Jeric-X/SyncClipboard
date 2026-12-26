@@ -66,10 +66,6 @@ public class AccountRoleTests
         Assert.IsNotNull(owner);
         Assert.IsTrue(owner.IsOwner);
         Assert.AreEqual(ownerId, owner.UserId);
-        Assert.IsNull(checker.Authenticate(null, memberId, "member").Account);
-
-        // Only this test host loads a second account before multi-user login is enabled.
-        checker.AddAccount(ordinary);
         var member = checker.Authenticate(null, memberId, "member").Account;
         Assert.IsNotNull(member);
         Assert.IsFalse(member.IsOwner);

@@ -319,3 +319,48 @@ test('Settings navigation keeps the shared controls while rechecking the session
   assert(await navigation.isVisible())
   assert(await signOut.isVisible())
 })
+
+test('An old tab cannot replay a history draft after switching sign-ins', async t => {
+  const conflict = { status: 409, json: { code: 'session_changed' } }
+  let writes = 0
+  const { page, count, save } = await historyPage(t, method => {
+    if (method === 'GET') return { json: defaults }
+    writes++
+    return conflict
+  })
+  await count.fill('321')
+  const write = page.waitForRequest(request => request.method() === 'PUT')
+  await save.click()
+  assert.equal((await write).headers()['x-syncclipboard-session'], 'login-one')
+  await page.getByText(/sign-in has changed/).waitFor()
+  assert.equal(await count.count(), 0)
+  await page.route('**/api/account', route =>
+    route.fulfill({
+      json: { ...signedIn.json, userName: 'other' },
+      headers: { 'X-SyncClipboard-Session': 'login-two' },
+    }),
+  )
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await page.getByText('other', { exact: true }).waitFor()
+  assert.equal(await count.inputValue(), '1000')
+  assert.equal(writes, 1)
+})
+
+test('Returning to a tab preserves drafts only for the same sign-in', async t => {
+  const { page, count } = await historyPage(t, () => ({ json: defaults }))
+  await count.fill('321')
+  async function resume() {
+    const checked = page.waitForResponse('**/api/account')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    return checked
+  }
+  await resume()
+  assert.equal(await count.inputValue(), '321')
+  await page.route('**/api/account', route =>
+    route.fulfill({ status: 409, json: { code: 'session_changed' } }),
+  )
+  const response = await resume()
+  assert.equal(response.request().headers()['x-syncclipboard-session'], 'login-one')
+  await page.getByText(/sign-in has changed/).waitFor()
+  assert.equal(await count.count(), 0)
+})
