@@ -83,11 +83,15 @@ public class UserAccountTests
         db.UserHistorySettings.Single().MaxSavedHistoryCount = 12;
         db.SaveChanges();
 
-        foreach (var invalid in new[] { null, " ", "a:b", "a\nb", new string('a', 65) })
+        string?[] invalidNames = [null, " ", "a:b", "a\nb", " a", "b ", "a\u200Bb", "a\u200Db", "a\uFEFFb",
+            "\u2800", "a\u2800b", "\u2065", "a\u17B4b", "a\uFFF8b", "a\U000E0FFFb",
+            "\u115F", "\u1160", "a\u115Fb", "a\u1160b",
+            "\u3164", "\uFFA0", "a\u3164b", "a\uFFA0b", "a\u034Fb", "a\uFE0Fb", "a\U000E0100b", new string('a', 65)];
+        foreach (var invalid in invalidNames)
             AssertStatus(400, () => _accounts.Create(_owner, invalid, Token));
         var (first, firstPassword) = _accounts.Create(_owner, "Alice", Token);
         Assert.AreEqual("alice", first.UserId);
-        var names = new[] { "alice", "alice", "小猫/🐾", " I🐱-/1_ ", "X", "CON", "lpt3" };
+        var names = new[] { "alice", "alice", "小猫/🐾", "I 🐱-/1_", "X", "CON", "lpt3" };
         var created = await Task.WhenAll(names.Select(name => Task.Run(() =>
         {
             try
@@ -104,7 +108,7 @@ public class UserAccountTests
         Assert.StartsWith("alice", ids["alice"]);
         Assert.AreEqual(6, ids["alice"].Length);
         Assert.AreEqual(6, ids["小猫/🐾"].Length);
-        Assert.AreEqual("i-1_", ids[" I🐱-/1_ "]);
+        Assert.AreEqual("i-1_", ids["I 🐱-/1_"]);
         Assert.AreEqual("x", ids["X"]);
         Assert.AreEqual(4, ids["CON"].Length);
         Assert.AreEqual(5, ids["lpt3"].Length);

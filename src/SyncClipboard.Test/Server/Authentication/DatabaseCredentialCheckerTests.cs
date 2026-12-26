@@ -183,10 +183,26 @@ public class DatabaseCredentialCheckerTests
     }
 
     [TestMethod]
+    [DataRow("bad:name", null, "':'")]
+    [DataRow("bad\tname", null, "U+0009")]
+    [DataRow("u\u200Bser", "secret", "U+200B")]
+    public void UnsupportedUserNameCharacter_IdentifiesCharacterWithoutPrintingCredentials(
+        string name, string? password, string character)
+    {
+        using var output = new StringWriter();
+        var error = Assert.ThrowsExactly<InvalidDataException>(() => _host.Open(name, password, output));
+        Assert.Contains("SYNCCLIPBOARD_USERNAME", error.Message);
+        Assert.Contains(character, error.Message);
+        Assert.DoesNotContain(name, error.Message);
+        Assert.AreEqual(0, output.GetStringBuilder().Length);
+    }
+
+    [TestMethod]
     [DataRow("", null)]
     [DataRow(" ", null)]
-    [DataRow("bad:name", null)]
-    [DataRow("bad\tname", null)]
+    [DataRow(" user", null)]
+    [DataRow("user\u3000", "secret")]
+    [DataRow("u\u2060ser", null)]
     [DataRow("\r\n", "secret")]
     [DataRow("user", "\n")]
     [DataRow(null, "")]

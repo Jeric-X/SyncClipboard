@@ -12,7 +12,7 @@ import {
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CredentialField from './CredentialField.vue'
-import { useSession } from './session'
+import { useSession, validNewUserName } from './session'
 
 const props = defineProps<{ userName: string }>()
 const { t } = useI18n()
@@ -31,7 +31,7 @@ function toggle(value: boolean) {
 
 function save() {
   if (count.value > limit) return
-  if (!draft.value.trim() || /[:\p{Cc}]/u.test(draft.value)) {
+  if (!validNewUserName(draft.value)) {
     userNameError.value = 'invalidUserName'
   } else if (draft.value === props.userName) {
     userNameError.value = 'sameUserName'

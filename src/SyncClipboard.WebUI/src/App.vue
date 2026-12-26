@@ -5,7 +5,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import Picker from './Picker.vue'
 import Artwork from './Artwork.vue'
 import { usePreferences } from './preferences'
-import { server, useSession } from './session'
+import { managementEnabled, server, useSession } from './session'
 
 const { t } = useI18n()
 const { language, theme } = usePreferences()
@@ -15,7 +15,11 @@ const router = useRouter()
 const page = router.currentRoute
 const firstChange = computed(() => page.value.name === 'changePassword')
 const settings = computed(
-  () => page.value.name === 'history' || page.value.name === 'account' || page.value.name === 'about',
+  () =>
+    page.value.name === 'history' ||
+    page.value.name === 'account' ||
+    page.value.name === 'about' ||
+    page.value.meta.owner,
 )
 const signedIn = computed(
   () =>
@@ -133,9 +137,25 @@ onUnmounted(() => {
             {{ t('about') }}
           </RouterLink>
         </nav>
+        <nav
+          v-if="managementEnabled && !firstChange && account.isOwner === true"
+          class="admin"
+          :aria-label="t('serverManagement')"
+        >
+          <strong>{{ t('serverManagement') }}</strong>
+          <RouterLink to="/admin/users">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="9" cy="8" r="4" />
+              <path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 8m2 2a6 6 0 0 1 4 6v1" />
+            </svg>
+            {{ t('users') }}
+          </RouterLink>
+        </nav>
       </aside>
       <section v-if="checking" role="status">{{ t('loadingSettings') }}</section>
-      <RouterView v-else />
+      <RouterView
+        v-else-if="!page.meta.owner || (account.isOwner === true && !account.passwordChangeRequired)"
+      />
     </main>
     <RouterView v-else-if="page.name === 'login'" />
   </template>
@@ -146,6 +166,12 @@ nav {
   display: grid;
   gap: 4px;
   margin-top: 28px;
+}
+.admin strong {
+  text-align: left;
+  color: var(--secondary);
+  padding: 0 16px 4px;
+  font-size: 14px;
 }
 nav a {
   display: flex;
@@ -185,6 +211,13 @@ nav a[aria-current] {
     grid-template-columns: auto auto auto;
     background: var(--panel);
     border-radius: 26px;
+  }
+  aside .admin {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+  .admin strong {
+    padding: 0 10px;
   }
   nav a {
     padding: 10px 4px;

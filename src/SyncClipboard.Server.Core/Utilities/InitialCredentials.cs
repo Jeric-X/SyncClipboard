@@ -1,4 +1,4 @@
-using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Services.User;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -47,7 +47,7 @@ internal sealed class InitialCredentials
         name = name?.Replace("\r", "").Replace("\n", "");
         password = password?.Replace("\r", "").Replace("\n", "");
 
-        if (name is not null && DatabaseCredentialChecker.IsUserNameTooLong(name))
+        if (name is not null && UserNameValidator.IsTooLong(name))
         {
             name = null;
             password = null;
@@ -56,9 +56,6 @@ internal sealed class InitialCredentials
         {
             return (name, password, false);
         }
-
-        if (name?.Any(char.IsControl) == true)
-            throw new InvalidDataException("Remove control characters from SYNCCLIPBOARD_USERNAME.");
 
         _displayName = name ?? GenerateUserName();
         if (password is not null)

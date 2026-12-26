@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Services.User;
 
 namespace SyncClipboard.Server.Core.Utilities;
 
@@ -91,6 +92,10 @@ public sealed class ServerAccountInitializer(Func<string, string?> getEnvironmen
             throw new InvalidDataException("The initial server account is not the owner. Restore server.db.");
 
         var (name, password, settings, allowSync) = readInitial();
+        // Only the owner imported from a legacy installation keeps the original login name.
+        if (!allowSync && UserNameValidator.GetNewNameError(name) is { } error)
+            throw new InvalidDataException($"SYNCCLIPBOARD_USERNAME {error}");
+
         db.Users.Add(new UserEntity
         {
             UserId = InitialOwnerId,

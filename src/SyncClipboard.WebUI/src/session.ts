@@ -3,8 +3,52 @@ import { useRouter } from 'vue-router'
 import type { Message } from './preferences'
 
 interface Account {
+  isOwner: boolean
   userName: string
   passwordChangeRequired: boolean
+}
+
+// Enable the management routes in production together with the server endpoints.
+export const managementEnabled = import.meta.env.DEV
+
+// Match UserNameValidator.IsValidNewName without modifying the submitted name.
+export function validNewUserName(name: string) {
+  return (
+    name.length > 0 &&
+    name === name.trim() &&
+    !/[:\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u.test(name)
+  )
+}
+
+export interface AdminUser {
+  userId: string
+  userName: string
+  isOwner: boolean
+  state: 'enabled' | 'disabled' | 'deleting'
+  passwordChangeRequired: boolean
+  revision: string
+  deletionFailed?: boolean
+}
+
+export function isAdminUser(value: unknown): value is AdminUser {
+  const user = value as Partial<AdminUser> | null
+  return (
+    !!user &&
+    typeof user.userId === 'string' &&
+    typeof user.userName === 'string' &&
+    typeof user.isOwner === 'boolean' &&
+    (user.state === 'enabled' || user.state === 'disabled' || user.state === 'deleting') &&
+    typeof user.passwordChangeRequired === 'boolean' &&
+    typeof user.revision === 'string' &&
+    (user.deletionFailed === undefined || typeof user.deletionFailed === 'boolean')
+  )
+}
+
+export async function listUsers(signal: AbortSignal) {
+  const { status, ok, data } = await request(signal, 'admin/users')
+  const users: AdminUser[] | undefined =
+    ok && Array.isArray(data) && data.every(isAdminUser) ? data : undefined
+  return { status, ok, data: users }
 }
 
 export interface HistorySettings {
@@ -28,7 +72,7 @@ function isHistorySettings(value: unknown): value is HistorySettings {
 
 const historyDirty = ref(false)
 const account = shallowRef<Account | null>(null)
-type SessionAction = 'login' | 'logout' | 'saveHistory' | 'changeUserName' | 'changePassword'
+type SessionAction = 'login' | 'logout' | 'saveHistory' | 'changeUserName' | 'changePassword' | 'manageUser'
 const activeAction = ref<SessionAction>()
 const busy = computed(() => activeAction.value !== undefined)
 const savingHistory = computed(() => activeAction.value === 'saveHistory')
@@ -44,15 +88,22 @@ const requestTimeoutMs = 60_000
 
 class RequestTimeout extends Error {}
 
-function requestError(error: unknown) {
+export function requestError(error: unknown) {
   return error instanceof RequestTimeout ? 'timeout' : 'unavailable'
 }
 
 // Use the deployment base, never the current (possibly nested) route.
 const api = new URL('api/', document.querySelector('base')?.href || location.origin)
 
-async function request(pageSignal: AbortSignal, path: string, method = 'GET', body?: object) {
+export async function request(
+  pageSignal: AbortSignal,
+  path: string,
+  method = 'GET',
+  body?: object,
+  revision?: string,
+) {
   const headers = new Headers()
+  if (revision !== undefined) headers.set('If-Match', `"${revision}"`)
   if (method !== 'GET') headers.set('X-SyncClipboard-Request', '1')
   if (body) headers.set('Content-Type', 'application/json')
 
@@ -71,10 +122,11 @@ async function request(pageSignal: AbortSignal, path: string, method = 'GET', bo
       cache: 'no-store',
       signal: controller.signal,
     })
-    // Keep cancellation active while reading account data and form errors.
-    const formError =
-      response.status === 400 && response.headers.get('content-type')?.startsWith('application/json')
-    const data = (response.ok && method === 'GET') || formError ? await response.json() : undefined
+    // Keep cancellation active while reading responses, including one-time credentials.
+    const json = response.headers.get('content-type')?.startsWith('application/json')
+    const readJson =
+      response.status === 400 || (method === 'POST' && [200, 201, 409].includes(response.status))
+    const data = (response.ok && method === 'GET') || (readJson && json) ? await response.json() : undefined
     return { status: response.status, ok: response.ok, data }
   } catch (error) {
     if (controller.signal.aborted && !pageSignal.aborted) throw new RequestTimeout()
@@ -118,10 +170,19 @@ export function useSession() {
     return router.replace({ name: destination(current) })
   }
 
-  async function restore() {
+  function restore(): Promise<void> {
+    return restorePage()
+  }
+
+  async function restorePage(logoutError?: Message) {
     const verified = verifiedLogin
-    leavePage()
-    page = new AbortController()
+    // A failed sign-out already has a fresh signal. Keep an unsaved history form
+    // mounted until we know whether the same account is still signed in.
+    const keepDraft = !!logoutError && historyDirty.value
+    if (!logoutError) {
+      leavePage()
+      page = new AbortController()
+    }
     const { signal } = page
     const route = router.currentRoute.value
     const loginNotice = pendingLoginNotice
@@ -132,20 +193,30 @@ export function useSession() {
       account.value = verified
       return
     }
-    checking.value = true
+    checking.value = !keepDraft
     try {
       const current = await readAccount(signal)
       if (signal.aborted) return
       const previous = account.value
+      if (
+        keepDraft &&
+        current &&
+        (current.userName !== previous?.userName || current.passwordChangeRequired)
+      ) {
+        return restore()
+      }
       account.value = current
       if (!current) {
         if (route.name === 'login') notice.value = loginNotice
-        else await endSession(previous ? 'expired' : undefined)
+        else await endSession(previous && !logoutError ? 'expired' : undefined)
       } else if (
         route.name === 'login' ||
+        (route.meta.owner && current.isOwner !== true) ||
         current.passwordChangeRequired !== (route.name === 'changePassword')
       ) {
         await enterSettings(current)
+      } else if (logoutError) {
+        notice.value = logoutError
       }
     } catch (error) {
       if (!signal.aborted) checkError.value = requestError(error)
@@ -195,11 +266,21 @@ export function useSession() {
   }
 
   function logout() {
+    if (busy.value || checking.value || page.signal.aborted) return
+    page.abort()
+    page = new AbortController()
     return submit('logout', async signal => {
-      const response = await request(signal, 'session', 'DELETE')
-      if (signal.aborted) return
-      if (response.status === 204 || response.status === 401) await endSession()
-      else notice.value = 'logoutFailed'
+      let failure: Message = 'logoutFailed'
+      try {
+        const response = await request(signal, 'session', 'DELETE')
+        if (signal.aborted) return
+        if (response.status === 204 || response.status === 401) return endSession()
+      } catch (error) {
+        if (signal.aborted) return
+        failure = requestError(error)
+      }
+      // A missing response can also mean the server has already signed us out.
+      await restorePage(failure)
     })
   }
 
@@ -215,7 +296,7 @@ export function useSession() {
     try {
       const response = await request(signal, 'account/history-settings')
       if (signal.aborted) return
-      if (response.status === 401) await endSession(activeAction.value === 'logout' ? undefined : 'expired')
+      if (response.status === 401) await endSession('expired')
       else if (response.ok && isHistorySettings(response.data)) historySettings.value = response.data
       else historyError.value = 'historyLoadFailed'
     } catch (error) {
@@ -298,6 +379,9 @@ export function useSession() {
     checkError,
     restore,
     leavePage,
+    pageSignal: () => page.signal,
+    endSession,
+    submit,
     login,
     logout,
     historyDirty,

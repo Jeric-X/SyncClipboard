@@ -23,7 +23,6 @@ internal enum CredentialChangeResult
 public sealed class DatabaseCredentialChecker : ICredentialChecker
 {
     private const int MaxWebSessions = 32;
-    private const int MaxUserNameRunes = 64;
 
     // Leave room for Base64 expansion and other headers in subsequent Basic requests.
     private const int MaxCredentialBytes = 16 * 1024;
@@ -102,7 +101,8 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         lock (_indexGate)
         {
             var account = _byId.GetValueOrDefault(user.UserId);
-            if (!ValidName(user.UserName) || (!created && _byName.ContainsKey(user.UserName))
+            if (!UserNameValidator.IsValidExistingName(user.UserName)
+                || (!created && _byName.ContainsKey(user.UserName))
                 || account?.Version is { State: not UserState.Deleting })
                 throw new InvalidDataException("Invalid server account. Repair or restore server.db.");
 
@@ -345,7 +345,7 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
             return (CredentialChangeResult.Unauthorized, retryAfter);
 
         if (userName != version.UserName)
-            ValidateNewName(version, userName, MaxCredentialBytes);
+            UserNameValidator.ValidateRename(version.UserName, userName, MaxCredentialBytes);
         if (string.IsNullOrWhiteSpace(newPassword) ||
             Encoding.UTF8.GetByteCount(userName) + Encoding.UTF8.GetByteCount(newPassword) > MaxCredentialBytes ||
             VerifyPassword(version, newPassword))
@@ -401,20 +401,11 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         if (version is null || version.PasswordChangeRequired)
             return CredentialChangeResult.Unauthorized;
 
-        ValidateNewName(version, userName, version.MaxUserNameBytes);
+        UserNameValidator.ValidateRename(version.UserName, userName, version.MaxUserNameBytes);
         var updated = version.WithCredentials(userName, version.PasswordHash);
         return CommitChange(db, version, webSessionId, updated, users => users.ExecuteUpdate(setters => setters
             .SetProperty(user => user.UserName, userName)), token);
     }
-
-    private static void ValidateNewName(CredentialVersion version, string userName, int maxBytes)
-    {
-        if (!IsValidNewName(userName) || userName == version.UserName || Encoding.UTF8.GetByteCount(userName) > maxBytes)
-            throw new ArgumentException("Choose a different, valid username that fits in the Basic header.", nameof(userName));
-    }
-
-    internal static bool IsValidNewName([NotNullWhen(true)] string? name) =>
-        ValidName(name) && !name.Any(char.IsControl) && !IsUserNameTooLong(name);
 
     public (string UserName, string Password) ResetOwner(ServerDbContext db, CancellationToken expectedVersion)
     {
@@ -635,17 +626,12 @@ public sealed class DatabaseCredentialChecker : ICredentialChecker
         }
     }
 
-    internal static bool IsUserNameTooLong(string name) => name.EnumerateRunes().Count() > MaxUserNameRunes;
-
     internal static string HashInitialPassword([NotNull] string? name, string? password)
     {
-        if (!ValidName(name) || string.IsNullOrWhiteSpace(password))
+        if (!UserNameValidator.IsValidExistingName(name) || string.IsNullOrWhiteSpace(password))
             throw new InvalidDataException(
                 "Check SYNCCLIPBOARD_USERNAME (non-blank, without ':') and SYNCCLIPBOARD_PASSWORD (non-blank).");
 
         return Hasher.HashPassword(name, password);
     }
-
-    private static bool ValidName([NotNullWhen(true)] string? name) =>
-        !string.IsNullOrWhiteSpace(name) && !name.Contains(':');
 }
