@@ -19,6 +19,8 @@ The official clients support Windows, macOS, Linux, and Android. On iOS, you can
 
 SyncClipboard also lets you manage and sync clipboard history and improves clipboard compatibility with different image formats.
 
+You can [deploy the standalone server](https://syncclipboard.top/en/server/) or [enable the desktop client’s built-in server](https://syncclipboard.top/en/desktop/builtin-server.html). Both support multiple accounts and provide a web interface for managing users, history retention, and storage quotas.
+
 [Start syncing](https://syncclipboard.top/en/getting-started.html).
 
 ## Open Source Dependencies

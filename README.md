@@ -19,6 +19,8 @@ SyncClipboard 是一款跨平台剪贴板同步工具，在一台设备复制文
 
 SyncClipboard 还支持剪贴板历史记录管理与同步，并提供图片格式兼容等剪贴板优化功能。
 
+可以[独立部署 SyncClipboard 服务器](https://syncclipboard.top/server/)，也可以启用[桌面客户端内置服务器](https://syncclipboard.top/desktop/builtin-server.html)。两者都支持多账号同步，可在 WebUI 中管理用户、历史记录保留规则和存储配额。
+
 立刻[开始同步](https://syncclipboard.top/getting-started.html)。
 
 ## 项目依赖
