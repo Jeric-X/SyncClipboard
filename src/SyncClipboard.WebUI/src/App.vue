@@ -19,6 +19,7 @@ const settings = computed(
     page.value.name === 'history' ||
     page.value.name === 'account' ||
     page.value.name === 'about' ||
+    page.value.name === 'storage' ||
     page.value.meta.owner,
 )
 const signedIn = computed(
@@ -129,6 +130,13 @@ onUnmounted(() => {
             <svg aria-hidden="true"><use href="#person" /></svg>
             {{ t('account') }}
           </RouterLink>
+          <RouterLink v-if="managementEnabled" to="/settings/storage">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="8" ry="3" />
+              <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
+            </svg>
+            {{ t('storage') }}
+          </RouterLink>
           <RouterLink to="/settings/about">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="9" />
@@ -149,6 +157,14 @@ onUnmounted(() => {
               <path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 8m2 2a6 6 0 0 1 4 6v1" />
             </svg>
             {{ t('users') }}
+          </RouterLink>
+          <RouterLink to="/admin/storage">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="7" rx="2" />
+              <rect x="3" y="14" width="18" height="7" rx="2" />
+              <path d="M7 6.5h.1M7 17.5h.1" />
+            </svg>
+            {{ t('adminStorage') }}
           </RouterLink>
         </nav>
       </aside>
@@ -208,16 +224,18 @@ nav a[aria-current] {
     order: 2;
     margin: 0;
     padding: 4px;
-    grid-template-columns: auto auto auto;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, auto);
     background: var(--panel);
     border-radius: 26px;
   }
   aside .admin {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
   }
   .admin strong {
-    padding: 0 10px;
+    padding: 0 6px;
+    text-align: center;
   }
   nav a {
     padding: 10px 4px;
@@ -232,7 +250,7 @@ nav a[aria-current] {
     box-shadow: 0 1px 5px rgb(0 0 0 / 8%);
   }
 }
-@media (max-width: 460px) {
+@media (max-width: 540px) {
   nav svg {
     display: none;
   }

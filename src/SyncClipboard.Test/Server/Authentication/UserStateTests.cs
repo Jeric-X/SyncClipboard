@@ -276,6 +276,7 @@ public class UserStateTests
         using var scan = await owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
         Assert.AreEqual(HttpStatusCode.Conflict, scan.StatusCode);
         Assert.IsNull(db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
+        owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{Version(app, Owner)}\"");
         using var other = await owner.PutAsJsonAsync("/api/admin/storage/users/" + Owner, limits, Token);
         Assert.AreEqual(HttpStatusCode.OK, other.StatusCode);
 
@@ -327,7 +328,9 @@ public class UserStateTests
         var memberRead = member.GetAsync("/member-read", Token);
         owner.DefaultRequestHeaders.Add("Hold-Request", "1");
         var read = owner.GetAsync(Target, Token);
+        owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{Version(app)}\"");
         var write = owner.PutAsJsonAsync(Target, new UserQuotaOverrides(2048, 10), Token);
+        owner.DefaultRequestHeaders.IfMatch.Clear();
         var scan = owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
         owner.DefaultRequestHeaders.Remove("Hold-Request");
         try
@@ -361,6 +364,38 @@ public class UserStateTests
         var overrides = replacement.GetProperty("overrides");
         Assert.AreEqual(JsonValueKind.Null, overrides.GetProperty("storageBytes").ValueKind);
         Assert.AreEqual(JsonValueKind.Null, overrides.GetProperty("historyCount").ValueKind);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QuotaWrite_RejectsOldFormAfterAccountIdIsReused(bool embedded)
+    {
+        await using var app = Prepare(embedded);
+        await app.StartAsync(Token);
+        using var owner = await Login(app);
+        var original = Version(app);
+        var disabled = Change(app, original, UserState.Disabled);
+        var pending = Change(app, disabled, UserState.Deleting);
+        await app.Services.GetRequiredService<UserDeletionService>().ScheduleAsync(Member, pending).WaitAsync(Timeout, Token);
+        using var db = _host.OpenDatabase();
+        AuthenticationTestHost.Credentials(app).AddAccount(AddMember(db, Member));
+
+        var limits = new UserQuotaOverrides(2048, 10);
+        owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{original}\"");
+        using var stale = await owner.PutAsJsonAsync(Target, limits, Token);
+        Assert.AreEqual(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        var quota = db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member);
+        Assert.IsNull(quota.MaxStorageBytes);
+        Assert.IsNull(quota.MaxHistoryCount);
+
+        owner.DefaultRequestHeaders.IfMatch.Clear();
+        owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{Version(app)}\"");
+        using var save = await owner.PutAsJsonAsync(Target, limits, Token);
+        Assert.AreEqual(HttpStatusCode.OK, save.StatusCode);
+        using var later = await owner.PutAsJsonAsync(Target, limits with { HistoryCount = 20 }, Token);
+        Assert.AreEqual(HttpStatusCode.OK, later.StatusCode);
+        Assert.AreEqual(20, db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxHistoryCount);
     }
 
     [TestMethod]
