@@ -13,10 +13,6 @@ internal static class ServerLogging
     // Never render exception messages, request scopes or arbitrary properties into the file.
     private const string Output = "{Timestamp:O} [{Level:u3}] {SourceContext} {Message:lj} {ExceptionType}{NewLine}";
 
-    private static bool IsServerSource(string? category) =>
-        category is "MigrationHelper" or "SyncClipboard" or "Serilog.AspNetCore.RequestLoggingMiddleware" ||
-        category?.StartsWith("SyncClipboard.", StringComparison.Ordinal) == true;
-
     internal static void AddServerLogging(this WebApplicationBuilder builder, bool standalone)
     {
         if (!standalone)
@@ -26,10 +22,12 @@ internal static class ServerLogging
         builder.Services.AddSingleton<Serilog.ILogger>(services =>
         {
             var root = services.GetRequiredService<ServerEnvProvider>().GetDataRootPath();
-            // A more specific Logging:Serilog rule can enable framework logs containing raw URLs.
+            // Keep framework request URLs out of the file even if the host enables verbose logging.
             var config = new LoggerConfiguration()
-                .Filter.ByIncludingOnly(e => e.Properties.TryGetValue(Serilog.Core.Constants.SourceContextPropertyName, out var source)
-                    && source is ScalarValue { Value: string category } && IsServerSource(category))
+                .MinimumLevel.Warning()
+                .MinimumLevel.Override("SyncClipboard", LogEventLevel.Information)
+                .MinimumLevel.Override("MigrationHelper", LogEventLevel.Information)
+                .MinimumLevel.Override("Serilog.AspNetCore.RequestLoggingMiddleware", LogEventLevel.Information)
                 .Enrich.With<ExceptionDetails>();
             try
             {
@@ -52,8 +50,7 @@ internal static class ServerLogging
         });
         builder.Services.AddSingleton<DiagnosticContext>();
         builder.Services.AddSingleton<ILoggerProvider>(sp => new SerilogLoggerProvider(sp.GetRequiredService<Serilog.ILogger>()));
-        builder.Logging.AddFilter<SerilogLoggerProvider>((category, level) =>
-            level >= LogLevel.Information && IsServerSource(category));
+        builder.Logging.AddFilter<SerilogLoggerProvider>(null, LogLevel.Information);
     }
 
     internal static void ConfigureRequestLogging(IApplicationBuilder branch, Func<RouteValueDictionary, string?> getTarget)
