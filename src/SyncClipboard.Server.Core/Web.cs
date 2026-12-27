@@ -141,7 +141,7 @@ public class Web
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             initializeEmbedded?.Invoke(db);
             var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
-            quotas.InitializeUsage(scope.ServiceProvider.GetRequiredService<HistoryService>(), app.Lifetime.ApplicationStopping);
+            quotas.InitializeUsage(app.Lifetime.ApplicationStopping);
             app.Services.GetRequiredService<DatabaseCredentialChecker>();
         }
         catch

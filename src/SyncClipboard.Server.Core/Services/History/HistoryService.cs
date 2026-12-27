@@ -28,7 +28,7 @@ public class HistoryService(ServerDbContext dbContext,
     private readonly ServerDbContext _dbContext = dbContext;
     private readonly IProfileEnv _profileEnv = profileEnv;
     private readonly StorageQuotaService? _quotas = quotas;
-    private readonly HistoryStorageUsage _usage = new(dbContext, profileEnv, logger, quotas);
+    private readonly HistoryStorageUsage _usage = new(dbContext, logger, quotas);
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext = hubContext;
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
@@ -817,9 +817,8 @@ public class HistoryService(ServerDbContext dbContext,
         }
     }
 
-    internal long GetHistoryFileBytes(string userId, CancellationToken token) => _usage.Scan(userId, token);
-
-    internal long? MeasureHistoryFileBytes(string userId, CancellationToken token) => _usage.MeasureUser(userId, token);
+    internal long GetHistoryFileBytes(string userId, CancellationToken token) =>
+        HistoryDirectoryScanner.Measure(_profileEnv.GetUserHistoryDir(userId), _logger, token, bestEffort: true) ?? 0;
 
     internal Task<long> CountActiveAsync(string? userId, CancellationToken token)
     {
@@ -893,7 +892,7 @@ public class HistoryService(ServerDbContext dbContext,
         {
             try
             {
-                await _quotas.RecalculateUsageAsync(this, userId, token);
+                await _quotas.RecalculateUsageAsync(userId, token);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
             {

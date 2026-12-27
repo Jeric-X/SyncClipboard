@@ -123,8 +123,8 @@ public sealed class UserDeletionService(
             // A partial directory deletion may already have freed some capacity.
             try
             {
-                var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                if (history.MeasureHistoryFileBytes(id, CancellationToken.None) is { } bytes)
+                var directory = env.GetUserHistoryDir(id);
+                if (HistoryDirectoryScanner.Measure(directory, logger, CancellationToken.None) is { } bytes)
                     db.UserStorageQuotas.Where(q => q.UserId == id).ExecuteUpdate(s => s.SetProperty(q => q.UsedBytes, bytes));
             }
             catch (Exception ex)
