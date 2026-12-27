@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SyncClipboard.Server.Core.CredentialChecker;
-using SyncClipboard.Server.Core.Log;
+using static SyncClipboard.Server.Core.Log.LoggerExtensions;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Utilities;
@@ -32,7 +32,7 @@ public sealed class UserDeletionService(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Cannot resume deletion for account {UserId}.", user.UserId);
+                logger.LogError(ex, "Cannot resume deletion for account {UserId}.", ValidId(user.UserId));
             }
         }
         return Task.CompletedTask;
@@ -71,7 +71,7 @@ public sealed class UserDeletionService(
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "Cannot delete account {UserId}. Will retry at startup.", id);
+                    logger.LogError(ex, "Cannot delete account {UserId}. Will retry at startup.", ValidId(id));
                     MarkFailed(id, revision);
                 }
                 finally
@@ -129,7 +129,7 @@ public sealed class UserDeletionService(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Could not reconcile storage for account {UserId}.", id);
+                logger.LogError(ex, "Could not reconcile storage for account {UserId}.", ValidId(id));
             }
 
             if (Pending(db, id).ExecuteUpdate(s => s.SetProperty(u => u.State, UserState.DeletionFailed)) == 1)
@@ -138,7 +138,7 @@ public sealed class UserDeletionService(
         catch (Exception ex)
         {
             // The original deleting state alone is sufficient for recovery.
-            logger.LogError(ex, "Could not persist cleanup failure for account {UserId}.", id);
+            logger.LogError(ex, "Could not persist cleanup failure for account {UserId}.", ValidId(id));
         }
     }
 }
