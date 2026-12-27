@@ -273,6 +273,10 @@ public class HistoryService(ServerDbContext dbContext,
         // Orphan cleanup must not see the new directory before the record is saved.
         using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
         var existing = await Query(userId, type, hash, token);
+        // SQLite matches hashes case-insensitively, but the attachment directory may be case-sensitive.
+        if (existing is not null && existing.Hash != hash)
+            hash = profile.UseHashCasing(existing.Hash);
+
         var directory = Profile.QueryGetWorkingDir(historyDir, type, hash);
         var addsRecord = existing is null || existing.IsDeleted;
         await _usage.CheckUploadAsync(userId, profile, directory, transferData?.Path, addsRecord, token);

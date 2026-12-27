@@ -179,6 +179,57 @@ public class HistoryQuotaTests
     }
 
     [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    public async Task ClipboardRestore_ReusesStoredHashCasingForDownloadsAndUsage(bool embedded, bool fromHistory)
+    {
+        await PrepareAccountAsync(embedded);
+        await using var app = Configure(embedded);
+        using var client = await StartAsync(app);
+        using var scope = app.Services.CreateScope();
+        var quota = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var root = app.Services.GetRequiredService<ServerEnvProvider>().GetUserHistoryDir(Owner);
+        var source = Path.Combine(_host.Root, "restore.bin");
+        const string data = "hello";
+        await File.WriteAllTextAsync(source, data, Token);
+        var file = await new FileProfile(source).ToProfileDto(Token);
+        var lower = file with { Hash = file.Hash.ToLowerInvariant() };
+        var fileRoute = "/file/" + file.DataName;
+        var recordRoute = "/api/history/File/" + file.Hash;
+
+        async Task PutClipboard(ProfileDto dto)
+        {
+            using var content = new StringContent(data);
+            (await client.PutAsync(fileRoute, content, Token)).EnsureSuccessStatusCode();
+            (await client.PutAsJsonAsync("/SyncClipboard.json", dto, Token)).EnsureSuccessStatusCode();
+        }
+
+        if (fromHistory)
+            (await UploadAsync(client, file, data)).EnsureSuccessStatusCode();
+        else
+            await PutClipboard(lower);
+
+        var directory = Directory.GetDirectories(root).Single();
+        (await client.PatchAsJsonAsync(recordRoute, new { isDelete = true }, Token)).EnsureSuccessStatusCode();
+        Assert.AreEqual(0L, await quota.GetUserUsedBytesAsync(Owner, Token));
+
+        await PutClipboard(fromHistory ? lower : file);
+        Assert.AreEqual(data, await client.GetStringAsync(fileRoute, Token));
+        Assert.AreEqual(data, await client.GetStringAsync($"/api/history/File-{file.Hash}/data", Token));
+        Assert.AreEqual(directory, Directory.GetDirectories(root).Single());
+        Assert.AreEqual(5L, history.GetHistoryFileBytes(Owner, Token));
+        Assert.AreEqual(5L, await quota.GetUserUsedBytesAsync(Owner, Token));
+
+        (await client.PatchAsJsonAsync(recordRoute, new { isDelete = true }, Token)).EnsureSuccessStatusCode();
+        Assert.IsEmpty(Directory.GetDirectories(root));
+        Assert.AreEqual(0L, await quota.GetUserUsedBytesAsync(Owner, Token));
+        await app.StopAsync(Token);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task Restore_ChargesOnlyGrowthAndNotifiesOnlyAfterCommit(bool embedded)
