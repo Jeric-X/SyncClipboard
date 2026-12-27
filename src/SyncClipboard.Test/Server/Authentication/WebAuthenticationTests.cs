@@ -470,9 +470,15 @@ public class WebAuthenticationTests
         using var second = Browser(app);
         await CheckAccount(first, null);
         Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(first, "wrong"));
+        await CheckAccount(first, null);
         first.DefaultRequestHeaders.Remove(Header);
+        using var incomplete = await first.PostAsJsonAsync("/api/session", new { userName = "user" }, Token);
+        Assert.AreEqual(HttpStatusCode.BadRequest, incomplete.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, await Login(first));
+        first.DefaultRequestHeaders.Add(Header, "0");
         Assert.AreEqual(HttpStatusCode.Forbidden, await Login(first));
         await CheckAccount(first, null);
+        first.DefaultRequestHeaders.Remove(Header);
         first.DefaultRequestHeaders.Add(Header, "1");
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(first));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(second));

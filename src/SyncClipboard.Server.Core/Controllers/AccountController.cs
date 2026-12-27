@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Log;
@@ -28,11 +29,9 @@ public class AccountController(DatabaseCredentialChecker credentials,
     [HttpPost("api/session")]
     [Consumes("application/json")]
     [RequestSizeLimit(256 * 1024)]
+    [RequireWebRequestHeader]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken token)
     {
-        if (!WebAuthentication.HasRequestHeader(Request))
-            return StatusCode(StatusCodes.Status403Forbidden);
-
         token.ThrowIfCancellationRequested();
         var source = AuthenticationSource.GetIpAddress(HttpContext);
         var (account, retryAfter) = credentials.Authenticate(source, request.UserName, request.Password);
@@ -90,5 +89,16 @@ public class AccountController(DatabaseCredentialChecker credentials,
             IsOwner = User.IsInRole(WebAuthentication.OwnerRole),
             PasswordChangeRequired = !User.HasClaim(WebAuthentication.PasswordChanged, "true")
         });
+    }
+}
+
+// Require a CORS preflight for cross-origin scripts before Login authenticates the credentials.
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class RequireWebRequestHeaderAttribute : ActionFilterAttribute
+{
+    public override void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (!WebAuthentication.HasRequestHeader(context.HttpContext.Request))
+            context.Result = new StatusCodeResult(StatusCodes.Status403Forbidden);
     }
 }
