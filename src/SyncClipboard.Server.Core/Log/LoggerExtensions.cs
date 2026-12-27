@@ -1,8 +1,6 @@
-using System.Text.RegularExpressions;
-
 namespace SyncClipboard.Server.Core.Log;
 
-internal static partial class LoggerExtensions
+internal static class LoggerExtensions
 {
     internal static void LogOperation(this ILogger logger, string? actor, string? target, string operation,
         string result, string reason = "ok")
@@ -20,9 +18,6 @@ internal static partial class LoggerExtensions
         }
     }
 
-    [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,255}\z")]
-    private static partial Regex AccountId { get; }
-
     internal static string? ValidId(string? id) =>
-        id is not null && AccountId.Match(id) is { Success: true } match ? match.Value : null;
+        id is { Length: > 0 and <= 255 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? id : null;
 }
