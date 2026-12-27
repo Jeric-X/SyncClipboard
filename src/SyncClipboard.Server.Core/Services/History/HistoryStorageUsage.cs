@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Utilities;
 
@@ -34,29 +35,38 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
         {
             var quota = await quotas.GetUserAsync(userId, token) ?? throw new HistoryQuotaException("storage_unavailable");
             var limits = quota.EffectiveLimits;
-            if (addsRecord && limits.HistoryCount > 0)
-            {
-                var count = await db.HistoryRecords.LongCountAsync(r => r.UserId == userId && !r.IsDeleted, token);
-                if (count >= limits.HistoryCount)
-                    throw new HistoryQuotaException("history_limit_exceeded");
-            }
-
-            if (delta <= 0)
-                return;
-
-            var used = quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
-
-            var total = quota.InstanceBytes > 0 ? await quotas.GetInstanceUsedBytesAsync(token) : 0;
-            if (limits.StorageBytes > 0 && used > limits.StorageBytes - delta)
-                throw new HistoryQuotaException("user_quota_exceeded");
-            if (quota.InstanceBytes > 0 && total > quota.InstanceBytes - delta)
-                throw new HistoryQuotaException("instance_quota_exceeded");
+            if (addsRecord)
+                await CheckHistoryCountAsync(userId, limits.HistoryCount, token);
+            if (delta > 0)
+                await CheckStorageGrowthAsync(quotas, quota, limits.StorageBytes, delta, token);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or System.Data.Common.DbException or OverflowException)
         {
             throw new HistoryQuotaException("storage_unavailable", ex);
         }
+    }
+
+    private async Task CheckHistoryCountAsync(string userId, int limit, CancellationToken token)
+    {
+        if (limit <= 0)
+            return;
+
+        var count = await db.HistoryRecords.LongCountAsync(r => r.UserId == userId && !r.IsDeleted, token);
+        if (count >= limit)
+            throw new HistoryQuotaException("history_limit_exceeded");
+    }
+
+    private static async Task CheckStorageGrowthAsync(
+        StorageQuotaService service, UserQuota quota, long userLimit, long delta, CancellationToken token)
+    {
+        var used = quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
+        // Missing instance usage takes precedence over either capacity error.
+        var total = quota.InstanceBytes > 0 ? await service.GetInstanceUsedBytesAsync(token) : 0;
+        if (userLimit > 0 && used > userLimit - delta)
+            throw new HistoryQuotaException("user_quota_exceeded");
+        if (quota.InstanceBytes > 0 && total > quota.InstanceBytes - delta)
+            throw new HistoryQuotaException("instance_quota_exceeded");
     }
 
     public async Task CheckUploadAsync(

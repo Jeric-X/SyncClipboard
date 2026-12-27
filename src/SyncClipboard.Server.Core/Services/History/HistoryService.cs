@@ -690,14 +690,13 @@ public class HistoryService(ServerDbContext dbContext,
         return records.Count;
     }
 
-    private async Task<ProfileDto?> ReadCurrentForCleanupAsync(string userId, CancellationToken token)
+    private async Task<HistoryRecordEntity?> FindCurrentAttachmentAsync(
+        CurrentClipboardStore clipboard, string userId, IReadOnlyCollection<HistoryRecordEntity> records, CancellationToken token)
     {
-        if (_clipboard is null)
-            return null;
-
+        ProfileDto? current;
         try
         {
-            return await _clipboard.ReadAsync(userId, token);
+            current = await clipboard.ReadAsync(userId, token);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -705,6 +704,12 @@ public class HistoryService(ServerDbContext dbContext,
             _logger?.LogWarning(ex, "Cannot read the current clipboard. Continuing history cleanup for {UserId}.", userId);
             return null;
         }
+
+        if (current is not { HasData: true })
+            return null;
+
+        return records.FirstOrDefault(r => r.Type == current.Type
+            && string.Equals(r.Hash, current.Hash, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<int> SaveDeletionsAsync(string userId, IReadOnlyCollection<HistoryRecordEntity> records,
@@ -716,12 +721,7 @@ public class HistoryService(ServerDbContext dbContext,
         HistoryRecordEntity? attachment = null;
         if (!clearAll)
         {
-            var current = await ReadCurrentForCleanupAsync(userId, token);
-            if (current is not { HasData: true })
-                return await _dbContext.SaveChangesAsync(token);
-
-            attachment = records.FirstOrDefault(r => r.Type == current.Type
-                && string.Equals(r.Hash, current.Hash, StringComparison.OrdinalIgnoreCase));
+            attachment = await FindCurrentAttachmentAsync(_clipboard, userId, records, token);
             if (attachment is null)
                 return await _dbContext.SaveChangesAsync(token);
         }
@@ -873,9 +873,7 @@ public class HistoryService(ServerDbContext dbContext,
             foreach (var directory in Directory.EnumerateDirectories(root))
             {
                 token.ThrowIfCancellationRequested();
-                var name = Path.GetFileName(directory);
-                var parts = name.Split('_', 2);
-                if (parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name))
+                if (IsOrphanedFolder(directory, active))
                 {
                     foundOrphans = true;
                     DeleteOrphanedFolder(directory);
@@ -888,16 +886,29 @@ public class HistoryService(ServerDbContext dbContext,
         }
 
         // Orphans may predate the account and have never been charged. Count what remains once per user.
-        if (foundOrphans && _quotas is not null)
+        if (foundOrphans)
+            await RecalculateAfterCleanupAsync(userId, token);
+    }
+
+    private static bool IsOrphanedFolder(string directory, HashSet<string> active)
+    {
+        var name = Path.GetFileName(directory);
+        var parts = name.Split('_', 2);
+        return parts.Length == 2 && Enum.TryParse<ProfileType>(parts[0], out _) && !active.Contains(name);
+    }
+
+    private async Task RecalculateAfterCleanupAsync(string userId, CancellationToken token)
+    {
+        if (_quotas is null)
+            return;
+
+        try
         {
-            try
-            {
-                await _quotas.RecalculateUsageAsync(userId, token);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
-            {
-                _logger?.LogWarning(ex, "Cannot recalculate history usage after orphan cleanup for {UserId}.", userId);
-            }
+            await _quotas.RecalculateUsageAsync(userId, token);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
+        {
+            _logger?.LogWarning(ex, "Cannot recalculate history usage after orphan cleanup for {UserId}.", userId);
         }
     }
 
