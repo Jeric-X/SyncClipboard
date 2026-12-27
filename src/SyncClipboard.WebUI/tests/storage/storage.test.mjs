@@ -15,6 +15,12 @@ const target = admin + '/users/stable-id'
 const account = '/api/account/storage'
 const usage = { usedBytes: 1024, activeHistoryCount: 5, state: 'ready', measuredAt: '2026-01-01T00:00:00Z' }
 const effectiveLimits = { storageBytes: 2048, historyCount: 10 }
+const inherited = {
+  usage,
+  effectiveLimits,
+  defaults: effectiveLimits,
+  overrides: { storageBytes: null, historyCount: null },
+}
 
 function row(page, id = member.userId) {
   return page.getByRole('listitem').filter({ hasText: id })
@@ -59,8 +65,7 @@ test('Selected account, independent overrides, lower defaults and server totals 
     if (path === '/api/admin/users') return { json: [member, owner] }
     if (path === admin) return { json: { ...limits, usage: { ...usage, usedBytes: usedBytes + 1024 } } }
     if (path === admin + '/limits' && method === 'PUT') return { json: (limits = body) }
-    if (path === admin + '/users/default_user')
-      return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    if (path === admin + '/users/default_user') return { json: inherited }
     if (path === target + '/recalculate' && method === 'POST') {
       assert.deepEqual(body, {})
       usedBytes = 3072
@@ -71,6 +76,7 @@ test('Selected account, independent overrides, lower defaults and server totals 
     return {
       json: {
         usage: { ...usage, usedBytes },
+        defaults: limits.defaults,
         overrides,
         effectiveLimits: {
           storageBytes: overrides.storageBytes ?? limits.defaults.storageBytes,
@@ -126,6 +132,49 @@ test('Selected account, independent overrides, lower defaults and server totals 
   await click('Menu')
   await page.getByRole('link', { name: 'Users' }).click()
   await page.getByText('5 / 4').waitFor()
+})
+
+test('Editing a healthy account refreshes only its quota when another measurement is missing', async t => {
+  const requests = []
+  let quota = inherited
+  const page = await openPage(t, (method, path, body) => {
+    if (path === '/api/account') return { json: owner }
+    if (path === '/api/admin/users') return { json: [owner, member] }
+    requests.push([method, path])
+    if (path === admin || path === admin + '/users/default_user') return { status: 503 }
+    if (path !== target) return { status: 404 }
+    if (method === 'PUT') {
+      assert.deepEqual(body, { storageBytes: null, historyCount: 0 })
+      quota = { ...quota, overrides: body, effectiveLimits: { storageBytes: 4096, historyCount: 0 } }
+      return { json: body }
+    }
+    return { json: quota }
+  })
+  await page.goto(origin + 'admin/users')
+  await row(page, owner.userId).getByText('Usage unavailable').waitFor()
+  await row(page).getByText('1 KiB / 2 KiB').waitFor()
+  requests.length = 0
+  quota = {
+    usage: { ...usage, usedBytes: 5120 },
+    defaults: { storageBytes: 4096, historyCount: 20 },
+    overrides: { storageBytes: 8192, historyCount: null },
+    effectiveLimits: { storageBytes: 8192, historyCount: 20 },
+  }
+  await choose(page, 'Edit account limits')
+  const capacity = page.getByRole('textbox', { name: 'Storage limit' })
+  assert.equal(await capacity.inputValue(), '8')
+  assert.equal(await capacity.getAttribute('placeholder'), '4 KiB')
+  await capacity.fill('')
+  await page.getByRole('textbox', { name: 'Record limit' }).fill('0')
+  await page.getByText(/Current usage already meets or exceeds/).waitFor()
+  await page.getByRole('button', { name: 'Save limits' }).click()
+  await row(page).getByText('5 KiB / 4 KiB').waitFor()
+  await row(page).getByText('5 / Unlimited').waitFor()
+  assert.deepEqual(requests, [
+    ['GET', target],
+    ['PUT', target],
+    ['GET', target],
+  ])
 })
 
 test('A cached page rechecks permissions and an expired recalculation cannot redirect a later page', async t => {
@@ -198,7 +247,7 @@ test('Loss of access during a save removes the previous admin data and controls'
     if (path === '/api/admin/users') return { json: [owner, member] }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
     if (method === 'PUT') return { status: 403 }
-    return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    return { json: inherited }
   })
   await page.goto(origin + 'admin/storage')
   const capacity = page.getByRole('textbox', { name: 'Server capacity' })
@@ -218,16 +267,12 @@ test('Loss of access during a save removes the previous admin data and controls'
   assert.equal(await save.count(), 0)
 })
 
-test('Signing out cancels a delayed account limit read before the dialog opens', async t => {
+async function delayEditor(t) {
   let signedIn = true
-  const accountUsage = {
-    json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } },
-  }
   const page = await openPage(t, (method, path) => {
     if (path === '/api/account') return signedIn ? { json: owner } : unauthorized
     if (path === '/api/admin/users') return { json: [member] }
-    if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
-    if (path === target) return accountUsage
+    if (path === target) return { json: inherited }
     if (method === 'DELETE' && path === '/api/session') {
       signedIn = false
       return { status: 204 }
@@ -241,9 +286,23 @@ test('Signing out cancels a delayed account limit read before the dialog opens',
   await choose(page, 'Edit account limits')
   const read = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', request => request === read.request())
+  return { page, read, cancelled }
+}
+
+test('Leaving the page cancels a delayed account limit read before the dialog opens', async t => {
+  const { page, read, cancelled } = await delayEditor(t)
+  await page.getByRole('link', { name: 'About' }).click()
+  await cancelled
+  await read.fulfill(unauthorized)
+  await page.getByRole('heading', { name: 'About' }).waitFor()
+  assert.equal(page.url(), origin + 'settings/about')
+})
+
+test('Signing out cancels a delayed account limit read before the dialog opens', async t => {
+  const { page, read, cancelled } = await delayEditor(t)
   await page.getByRole('button', { name: 'Sign out' }).click()
   await cancelled
-  await read.fulfill(accountUsage)
+  await read.fulfill({ json: inherited })
   await page.waitForURL('**/login')
   await page.getByRole('button', { name: 'Sign in' }).waitFor()
   assert.equal(await page.getByRole('dialog').count(), 0)
@@ -265,6 +324,7 @@ test('A capacity edit preserves the history limit changed before opening the dia
     return {
       json: {
         usage,
+        defaults: effectiveLimits,
         effectiveLimits: { ...effectiveLimits, historyCount },
         overrides: { storageBytes, historyCount },
       },
@@ -309,6 +369,7 @@ test('A stale account limit edit is rejected and only a new edit uses the replac
     return {
       json: {
         usage,
+        defaults: effectiveLimits,
         effectiveLimits: { ...effectiveLimits, historyCount: count ?? 10 },
         overrides: { storageBytes: null, historyCount: count },
       },
@@ -400,8 +461,7 @@ test('A slow quota read does not hide other rows and is cancelled when the accou
   const page = await openPage(t, (_, path) => {
     if (path === '/api/account') return { json: owner }
     if (path === '/api/admin/users') return { json: users }
-    if (path === admin + '/users/default_user')
-      return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    if (path === admin + '/users/default_user') return { json: inherited }
     return { status: 404 }
   })
   await page.addInitScript(() => {
@@ -431,8 +491,7 @@ test('Recalculating unavailable usage shows progress on the affected account', a
       ready = true
       return scan.promise
     }
-    if (path === target && ready)
-      return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    if (path === target && ready) return { json: inherited }
     if (path === target) return first.promise
     return { status: 404 }
   })
@@ -461,8 +520,7 @@ test('A temporary user list failure preserves a quota draft until deletion track
     if (path === '/api/account') return { json: owner }
     if (path === '/api/admin/users') return list
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
-    if (path === target)
-      return { json: { usage, effectiveLimits, overrides: { storageBytes: null, historyCount: null } } }
+    if (path === target) return { json: inherited }
     return { status: 404 }
   })
   await page.clock.install()
