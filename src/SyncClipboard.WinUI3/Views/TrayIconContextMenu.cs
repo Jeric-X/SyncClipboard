@@ -6,27 +6,33 @@ using Microsoft.UI.Xaml.Controls;
 using SyncClipboard.Core.AbstractClasses;
 using SyncClipboard.Core.Interfaces;
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 
 namespace SyncClipboard.WinUI3.Views
 {
-    public class TrayIconContextMenu : ContextMenuBase
+    public sealed class TrayIconContextMenu : ContextMenuBase, IDisposable
     {
-        private readonly TrayIcon _trayIcon;
+        private readonly TaskbarIcon _trayIcon;
+        private readonly ILogger _logger;
+        // Keep a hidden sizing item at the end so it never counts as a menu command.
+        private readonly MenuFlyoutSeparator _separator = new() { MinWidth = 200, Visibility = Visibility.Collapsed };
+        private IList<MenuFlyoutItemBase> _items;
 
         # region H.NotifyIcon.TaskbarIcon反射信息
 
-        private readonly PropertyInfo _pInfoContextMenuFlyout;
-        private readonly PropertyInfo _pInfoIsContextMenuVisible;
-        private readonly PropertyInfo _pInfoContextMenuWindowHandle;
+        private static readonly PropertyInfo _pInfoContextMenuFlyout;
+        private static readonly PropertyInfo _pInfoIsContextMenuVisible;
+        private static readonly PropertyInfo _pInfoContextMenuWindowHandle;
 
-        private readonly MenuFlyout _menuFlyout;
-        private readonly nint _handle;
+        private MenuFlyout? _menuFlyout;
+        private nint _handle;
 
         private void InsertItem(ushort index, MenuFlyoutItemBase flyoutItemBase)
         {
-            PrepareItemForSecondWindow(flyoutItemBase);
-            _menuFlyout.Items.Insert(index, flyoutItemBase);
+            if (_menuFlyout is not null)
+                PrepareItemForSecondWindow(flyoutItemBase);
+            _items.Insert(index, flyoutItemBase);
         }
 
         private void PrepareItemForSecondWindow(MenuFlyoutItemBase flyoutItemBase)
@@ -40,17 +46,15 @@ namespace SyncClipboard.WinUI3.Views
             flyoutItemBase.Tapped += (_, _) =>
             {
                 _pInfoIsContextMenuVisible.SetValue(_trayIcon, false);
-                _menuFlyout.Hide();
+                _menuFlyout?.Hide();
                 _ = WindowUtilities.HideWindow(_handle);
             };
         }
 
         #endregion
 
-        public TrayIconContextMenu(TrayIcon trayIcon)
+        static TrayIconContextMenu()
         {
-            _trayIcon = trayIcon;
-
             #region 初始化H.NotifyIcon.TaskbarIcon反射信息
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
 
@@ -64,29 +68,66 @@ namespace SyncClipboard.WinUI3.Views
             }
             else
             {
-                throw new Exception("Can not get PropertyInfo? of TrayIcon");
+                throw new MissingMemberException("Cannot get context menu properties of TaskbarIcon.");
+            }
+            # endregion
+        }
+
+        public TrayIconContextMenu(TaskbarIcon trayIcon, ILogger logger)
+        {
+            _trayIcon = trayIcon;
+            _logger = logger;
+            _items = [_separator];
+            _trayIcon.ContextMenuMode = ContextMenuMode.SecondWindow;
+            _trayIcon.TrayIcon.Created += OnTrayIconCreated;
+            if (_trayIcon.IsCreated)
+                InitializeMenu();
+        }
+
+        public void Dispose() => _trayIcon.TrayIcon.Created -= OnTrayIconCreated;
+
+        private void OnTrayIconCreated(object? sender, EventArgs args) => InitializeMenu();
+
+        private void InitializeMenu()
+        {
+            // Assigning ContextFlyout creates SecondWindow and requires a working Explorer shell.
+            var source = new MenuFlyout { AreOpenCloseAnimationsEnabled = false };
+            foreach (var item in _items)
+                source.Items.Add(item);
+
+            try
+            {
+                _trayIcon.ContextFlyout = source;
+            }
+            catch (NotImplementedException ex)
+            {
+                // Explorer can disappear between tray registration and IsShownInSwitchers.
+                _logger.Write(nameof(TrayIconContextMenu), $"Will retry menu creation on the next tray registration. {ex}");
+                return;
             }
 
+            // H.NotifyIcon 2.4.1 copies the initial items into a separate flyout. Later inserts must target it.
             var handle = _pInfoContextMenuWindowHandle.GetValue(_trayIcon) as nint?;
             if (_pInfoContextMenuFlyout.GetValue(_trayIcon, null) is MenuFlyout menuFlyout && handle is not null)
             {
                 _menuFlyout = menuFlyout;
                 _handle = handle.Value;
+                _items = menuFlyout.Items;
+                _trayIcon.TrayIcon.Created -= OnTrayIconCreated;
             }
             else
             {
-                throw new Exception("Can not get Property of TrayIcon");
+                _logger.Write(nameof(TrayIconContextMenu), "SecondWindow did not initialize. Waiting for the next tray registration.");
             }
-            # endregion
         }
 
         private MenuFlyoutSeparator CreateSeparator()
         {
-            return new MenuFlyoutSeparator
-            {
-                Height = _trayIcon.SeparatorSize.Height,
-                MinWidth = _trayIcon.SeparatorSize.Width
-            };
+            _separator.Visibility = Visibility.Visible;
+            _separator.Measure(new(10000.0, 10000.0));
+            var size = _separator.DesiredSize;
+            _separator.Visibility = Visibility.Collapsed;
+            return new MenuFlyoutSeparator { Height = size.Height, MinWidth = size.Width };
         }
 
         protected override void InsertToggleMenuItem(int index, ToggleMenuItem menuitem)
@@ -126,7 +167,7 @@ namespace SyncClipboard.WinUI3.Views
 
         protected override int MenuItemsCount()
         {
-            return _menuFlyout.Items.Count - 1;
+            return _items.Count - 1;
         }
     }
 }

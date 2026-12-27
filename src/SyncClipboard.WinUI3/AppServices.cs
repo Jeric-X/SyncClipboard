@@ -1,3 +1,4 @@
+using H.NotifyIcon;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using SyncClipboard.Core;
@@ -48,7 +49,7 @@ public class AppServices
         services.AddSingleton<IClipboardChangingListener>(sp => sp.GetRequiredService<ClipboardListener>());
         services.AddSingleton<IClipboardMoniter>(sp => sp.GetRequiredService<ClipboardListener>());
         services.AddSingleton<IClipboardFactory, ClipboardFactory>();
-        services.AddSingleton<TrayIcon>(sp => ((MainWindow)sp.GetRequiredService<IMainWindow>()).TrayIcon);
+        services.AddSingleton<TaskbarIcon>();
         services.AddSingleton<ITrayIcon, TrayIconImpl>();
         services.AddSingleton<IContextMenu, TrayIconContextMenu>();
         services.AddSingleton<INativeHotkeyRegistry>(sp => new NativeHotkeyRegistry((MainWindow)sp.GetRequiredService<IMainWindow>()));
