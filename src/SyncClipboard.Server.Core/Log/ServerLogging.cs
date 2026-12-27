@@ -92,7 +92,7 @@ public static class ServerLogging
         Console.Error.WriteLine($"Cannot write server logs ({error?.GetType().Name ?? "unknown error"}).");
     }
 
-    internal static void ConfigureRequestLogging(IApplicationBuilder branch, Func<RouteValueDictionary, string?> getTarget)
+    internal static void ConfigureRequestLogging(IApplicationBuilder branch, Func<HttpContext, string?> getTarget)
     {
         branch.UseSerilogRequestLogging(options =>
         {
@@ -108,7 +108,7 @@ public static class ServerLogging
                 var route = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText
                     ?? (http.Request.Path.StartsWithSegments("/assets") ? "/assets/{*path}" : "<unrouted>");
                 var actor = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-                var target = status is 401 or 403 or 404 ? null : getTarget(http.Request.RouteValues);
+                var target = status is 401 or 403 or 404 ? null : getTarget(http);
                 return [
                     new("Method", new ScalarValue(http.Request.Method)),
                     new("Route", new ScalarValue(route)),
