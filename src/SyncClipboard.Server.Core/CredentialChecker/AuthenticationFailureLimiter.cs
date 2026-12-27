@@ -98,15 +98,13 @@ public sealed class AuthenticationFailureLimiter(TimeProvider clock)
         Func<bool?> verifyPassword)
     {
         var key = SourceKey(address);
-        object? passwordVersion = null;
+        object? passwordVersion;
         lock (_gate)
         {
             var retryAfter = GetRetryAfter(key, userId, Now());
             if (retryAfter > TimeSpan.Zero)
                 return (null, retryAfter);
-            // Distinct lifetimes let us forget a deleted ID without accepting a late result after reuse.
-            if (userId is not null && !_passwordVersions.TryGetValue(userId, out passwordVersion))
-                _passwordVersions[userId] = passwordVersion = new object();
+            passwordVersion = GetOrCreatePasswordVersion(userId);
         }
 
         // Password verification can be expensive and must not serialize independent requests.
@@ -120,19 +118,32 @@ public sealed class AuthenticationFailureLimiter(TimeProvider clock)
             if (userId is not null && passwordVersion != _passwordVersions.GetValueOrDefault(userId))
                 return (null, TimeSpan.Zero);
 
-            if (verified.Value)
-                return (true, TimeSpan.Zero);
-
-            var now = Now();
-            RecordSourceFailure(key, now);
-            if (userId is not null)
-            {
-                if (!_accounts.TryGetValue(userId, out var account))
-                    _accounts[userId] = account = new Failures();
-                account.Record(now, isIp: false);
-            }
+            if (!verified.Value)
+                RecordFailure(key, userId);
         }
         return (verified, TimeSpan.Zero);
+    }
+
+    // Distinct lifetimes let us forget a deleted ID without accepting a late result after reuse.
+    private object? GetOrCreatePasswordVersion(string? userId)
+    {
+        if (userId is null)
+            return null;
+        if (!_passwordVersions.TryGetValue(userId, out var version))
+            _passwordVersions[userId] = version = new object();
+        return version;
+    }
+
+    private void RecordFailure(string key, string? userId)
+    {
+        var now = Now();
+        RecordSourceFailure(key, now);
+        if (userId is null)
+            return;
+
+        if (!_accounts.TryGetValue(userId, out var account))
+            _accounts[userId] = account = new Failures();
+        account.Record(now, isIp: false);
     }
 
     private void RecordSourceFailure(string key, TimeSpan now)

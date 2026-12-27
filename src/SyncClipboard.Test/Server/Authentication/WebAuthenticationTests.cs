@@ -706,7 +706,7 @@ public class WebAuthenticationTests
         await using var app = _host.Configure("user", Original);
         await app.StartAsync(Token);
         using var browser = Browser(app);
-        var password = new string('a', 16 * 1024 - 4);
+        var password = new string('a', (16 * 1024) - 4);
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser));
         Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser, password));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, password));
