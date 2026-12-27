@@ -128,6 +128,7 @@ public class SyncClipboardController(
         {
             dto = dto with
             {
+                Hash = dto.Hash?.ToUpperInvariant() ?? string.Empty,
                 TransferDataHash = Utility.NormalizeSHA256(dto.TransferDataHash)
             };
         }

@@ -208,13 +208,26 @@ public class HistoryQuotaTests
         }
 
         if (fromHistory)
-            (await UploadAsync(client, file, data)).EnsureSuccessStatusCode();
+            (await UploadAsync(client, lower, data)).EnsureSuccessStatusCode();
         else
+        {
             await PutClipboard(lower);
+            Assert.AreEqual(file.Hash, (await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json", Token))?.Hash);
+        }
 
-        var directory = Directory.GetDirectories(root).Single();
+        using var db = _host.OpenDatabase();
+        Assert.AreEqual(file.Hash, await db.HistoryRecords.Select(r => r.Hash).SingleAsync(Token));
+        var directory = Profile.QueryGetWorkingDir(root, file.Type, file.Hash);
+        Assert.AreEqual(directory, Directory.GetDirectories(root).Single());
         (await client.PatchAsJsonAsync(recordRoute, new { isDelete = true }, Token)).EnsureSuccessStatusCode();
         Assert.AreEqual(0L, await quota.GetUserUsedBytesAsync(Owner, Token));
+
+        if (!fromHistory)
+        {
+            // v3.3.6 could store a lowercase hash received through the clipboard endpoint.
+            await db.HistoryRecords.ExecuteUpdateAsync(s => s.SetProperty(r => r.Hash, lower.Hash), Token);
+            directory = Profile.QueryGetWorkingDir(root, file.Type, lower.Hash);
+        }
 
         await PutClipboard(fromHistory ? lower : file);
         Assert.AreEqual(data, await client.GetStringAsync(fileRoute, Token));
