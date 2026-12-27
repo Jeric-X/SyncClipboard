@@ -276,6 +276,33 @@ public class StorageApiTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task QuotaEdit_UsesTargetDefaultsWhenAnotherAccountHasNoMeasurement(bool embedded)
+    {
+        await using var app = await StartAsync(embedded);
+        using var owner = await LoginAsync(app);
+        using var db = _host.OpenDatabase();
+        await SendAsync(owner, Limits, Config);
+        await db.UserStorageQuotas.Where(q => q.UserId == Owner).ExecuteDeleteAsync(Token);
+
+        await SendAsync(owner, Admin, null, HttpStatusCode.ServiceUnavailable);
+        var target = await SendAsync(owner, Target);
+        AssertUsage(target, 0, 0);
+        Assert.AreEqual(22L, target.GetProperty("defaults").GetProperty("storageBytes").GetInt64());
+        Assert.AreEqual(3, target.GetProperty("defaults").GetProperty("historyCount").GetInt32());
+
+        MatchMember(owner, app);
+        await SendAsync(owner, Target, Overrides);
+        var updated = await SendAsync(owner, Target);
+        Assert.AreEqual(22L, updated.GetProperty("defaults").GetProperty("storageBytes").GetInt64());
+        Assert.AreEqual(0L, updated.GetProperty("effectiveLimits").GetProperty("storageBytes").GetInt64());
+        Assert.AreEqual(3, updated.GetProperty("effectiveLimits").GetProperty("historyCount").GetInt32());
+        Assert.AreEqual(JsonValueKind.Null, updated.GetProperty("overrides").GetProperty("historyCount").ValueKind);
+        await SendAsync(owner, Admin, null, HttpStatusCode.ServiceUnavailable);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task FailedMeasurement_PreservesLastTotalAndAllowsManualRetry(bool embedded)
     {
         await using var app = await StartAsync(embedded);

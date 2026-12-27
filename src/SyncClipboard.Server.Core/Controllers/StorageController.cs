@@ -29,7 +29,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
     [HttpGet(Target)]
     public Task<IActionResult> GetUser(string userId, CancellationToken token) => GetUserAsync(userId, true, token);
 
-    private Task<IActionResult> GetUserAsync(string userId, bool includeOverrides, CancellationToken token) =>
+    private Task<IActionResult> GetUserAsync(string userId, bool includeAdminDetails, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
             var quota = await quotas.GetUserAsync(userId, token);
@@ -40,8 +40,8 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
                 return Unavailable();
 
             var usage = await UsageAsync(userId, bytes, token);
-            return includeOverrides
-                ? Ok(new { usage, quota.EffectiveLimits, quota.Overrides })
+            return includeAdminDetails
+                ? Ok(new { usage, quota.EffectiveLimits, quota.Overrides, quota.Defaults })
                 : Ok(new { usage, quota.EffectiveLimits });
         });
 

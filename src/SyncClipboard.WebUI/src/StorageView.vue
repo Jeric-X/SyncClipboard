@@ -26,6 +26,7 @@ interface Instance {
 interface Personal {
   usage: Usage
   effectiveLimits: Limits
+  defaults?: Limits
   overrides?: { storageBytes: number | null; historyCount: number | null }
 }
 
@@ -90,34 +91,27 @@ function validLimits(limits?: Limits) {
   return limits && validBytes(limits.storageBytes) && validCount(limits.historyCount)
 }
 
-async function readServer() {
-  const response = await request(signal, 'admin/storage')
+async function refresh() {
+  const response = await request(signal, server ? 'admin/storage' : path)
   if (signal.aborted) return
   check(response.status)
-  const data: Instance = response.data
-  if (!validUsage(data?.usage) || !validBytes(data.instanceBytes) || !validLimits(data.defaults))
-    return check(500)
-  return data
-}
+  if (!validUsage(response.data?.usage)) return check(500)
 
-async function refresh() {
   if (server) {
-    const settings = await readServer()
-    if (!settings || signal.aborted) return
-    instance.value = settings
-    editServer(settings)
+    const data: Instance = response.data
+    if (!validBytes(data.instanceBytes) || !validLimits(data.defaults)) return check(500)
+    instance.value = data
+    editServer(data)
     return
   }
 
-  const response = await request(signal, path)
-  if (signal.aborted) return
-  check(response.status)
   const data: Personal = response.data
-  if (!validUsage(data?.usage) || !validLimits(data.effectiveLimits)) return check(500)
+  if (!validLimits(data.effectiveLimits)) return check(500)
   const overrides = data.overrides
   if (
     target &&
-    (!overrides ||
+    (!validLimits(data.defaults) ||
+      !overrides ||
       (overrides.storageBytes !== null && !validBytes(overrides.storageBytes)) ||
       (overrides.historyCount !== null && !validCount(overrides.historyCount)))
   )
@@ -128,11 +122,14 @@ async function refresh() {
 }
 
 async function openEditor() {
-  const settings = await readServer()
-  if (!settings || signal.aborted) return
   await refresh()
   if (signal.aborted) return
-  editAccount(settings.defaults)
+  const { defaults, overrides, usage } = personal.value ?? {}
+  if (!defaults || !overrides || !usage) return
+  draft.value = [
+    field('storageLimit', overrides.storageBytes, usage.usedBytes, defaults.storageBytes),
+    field('historyLimit', overrides.historyCount, usage.activeHistoryCount, defaults.historyCount),
+  ]
   await nextTick()
   if (!signal.aborted) editor.value?.showModal()
 }
@@ -262,15 +259,6 @@ function editServer(settings: Instance) {
     field('instanceLimit', settings.instanceBytes, settings.usage.usedBytes),
     field('storageLimit', settings.defaults.storageBytes),
     field('historyLimit', settings.defaults.historyCount),
-  ]
-}
-
-function editAccount(defaults: Limits) {
-  const { overrides, usage } = personal.value ?? {}
-  if (!overrides || !usage) return
-  draft.value = [
-    field('storageLimit', overrides.storageBytes, usage.usedBytes, defaults.storageBytes),
-    field('historyLimit', overrides.historyCount, usage.activeHistoryCount, defaults.historyCount),
   ]
 }
 
