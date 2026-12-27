@@ -252,21 +252,7 @@ public class HistoryService(ServerDbContext dbContext,
     public async Task AddProfile(string userId, Profile profile, CancellationToken token, FileHashInfo? transferData = null)
     {
         var historyDir = _profileEnv.GetUserHistoryDir(userId);
-        if (transferData is not null)
-        {
-            try
-            {
-                await profile.SetTransferData(transferData, true, token);
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested)
-            {
-                throw new HistoryTransferDataException("Hash is not match data.", ex);
-            }
-        }
-
-        using var extraction = transferData is not null && profile is GroupProfile group
-            ? new ScopeGuard(group.DiscardPendingExtraction) : null;
-
+        using var extraction = await ValidateTransferDataAsync(profile, transferData, token);
         var type = profile.Type;
         var hash = await profile.GetHash(token);
 
@@ -280,15 +266,8 @@ public class HistoryService(ServerDbContext dbContext,
         HistoryRecordEntity entity;
         using (profile.HasTransferData ? _usage.Track(userId, directory, token) : null)
         {
-            try
-            {
-                if (transferData is not null)
-                    profile.MoveTransferData(historyDir);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                throw new HistoryTransferDataException("Cannot move the uploaded attachment.", ex);
-            }
+            if (transferData is not null)
+                MoveAttachment(profile, historyDir);
 
             entity = await profile.ToHistoryEntity(historyDir, userId, token);
         }
@@ -299,17 +278,52 @@ public class HistoryService(ServerDbContext dbContext,
         }
         else
         {
-            existing.LastAccessed = DateTime.UtcNow;
-            existing.IsDeleted = false;
-            existing.LastModified = DateTime.UtcNow;
-            existing.TransferDataFile = entity.TransferDataFile;
-            existing.TransferDataHash = entity.TransferDataHash;
-            existing.FilePaths = entity.FilePaths;
-            existing.Version++;
+            RefreshExistingRecord(existing, entity);
         }
 
         await _dbContext.SaveChangesAsync(token);
         await NotifyProfileChangeAsync(existing ?? entity);
+    }
+
+    private static async Task<ScopeGuard?> ValidateTransferDataAsync(
+        Profile profile, FileHashInfo? transferData, CancellationToken token)
+    {
+        if (transferData is null)
+            return null;
+
+        try
+        {
+            await profile.SetTransferData(transferData, true, token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            throw new HistoryTransferDataException("Hash is not match data.", ex);
+        }
+
+        return profile is GroupProfile group ? new ScopeGuard(group.DiscardPendingExtraction) : null;
+    }
+
+    private static void MoveAttachment(Profile profile, string historyDir)
+    {
+        try
+        {
+            profile.MoveTransferData(historyDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new HistoryTransferDataException("Cannot move the uploaded attachment.", ex);
+        }
+    }
+
+    private static void RefreshExistingRecord(HistoryRecordEntity existing, HistoryRecordEntity entity)
+    {
+        existing.LastAccessed = DateTime.UtcNow;
+        existing.IsDeleted = false;
+        existing.LastModified = DateTime.UtcNow;
+        existing.TransferDataFile = entity.TransferDataFile;
+        existing.TransferDataHash = entity.TransferDataHash;
+        existing.FilePaths = entity.FilePaths;
+        existing.Version++;
     }
 
     public async Task<string?> GetRecentTransferFile(string userId, string fileName, CancellationToken token = default)

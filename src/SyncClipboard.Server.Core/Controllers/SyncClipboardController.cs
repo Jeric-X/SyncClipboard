@@ -168,6 +168,16 @@ public class SyncClipboardController(
             return BadRequest("Inline data does not match the profile hash.");
         }
 
+        var error = await AddToHistoryAsync(dto, newProfile, token);
+        if (error is not null)
+            return error;
+
+        await SaveAndNotifyCurrentProfile(newProfile, token);
+        return Ok();
+    }
+
+    private async Task<IActionResult?> AddToHistoryAsync(ProfileDto dto, Profile profile, CancellationToken token)
+    {
         var userId = User.GetUserId();
         PendingUploadStore.Lease? upload = null;
         if (dto.HasData)
@@ -192,7 +202,7 @@ public class SyncClipboardController(
 
             try
             {
-                await _historyService.AddProfile(userId, newProfile, token, upload?.File);
+                await _historyService.AddProfile(userId, profile, token, upload?.File);
             }
             catch (HistoryQuotaException ex)
             {
@@ -204,8 +214,7 @@ public class SyncClipboardController(
             }
         }
 
-        await SaveAndNotifyCurrentProfile(newProfile, token);
-        return Ok();
+        return null;
     }
 
     private async Task SaveAndNotifyCurrentProfile(Profile profile, CancellationToken token)

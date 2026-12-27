@@ -12,7 +12,12 @@ namespace SyncClipboard.Server.Core.Services;
 public sealed class PendingUploadStore(
     IProfileEnv env, TimeProvider? clock = null, ILogger<PendingUploadStore>? logger = null)
 {
-    private sealed record UploadInfo(string FileName, string TransferDataHash, DateTimeOffset CompletedAt);
+    private sealed record UploadInfo(string FileName, string TransferDataHash, DateTimeOffset CompletedAt)
+    {
+        public bool Matches(string name, string? expectedHash, DateTimeOffset cutoff) =>
+            FileName == name && CompletedAt > cutoff
+            && (expectedHash is null || Utility.SHA256Same(TransferDataHash, expectedHash));
+    }
 
     private const string InfoFile = "info.json";
     private const string DataFolder = "data";
@@ -110,34 +115,7 @@ public sealed class PendingUploadStore(
         var active = _active.GetOrAdd(root, static _ => []);
         lock (active)
         {
-            string? selected = null;
-            string? contentHash = null;
-            var cutoff = _clock.GetUtcNow() - Lifetime;
-            foreach (var directory in Directory.EnumerateDirectories(root))
-            {
-                token.ThrowIfCancellationRequested();
-                if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
-                    || !File.Exists(Path.Combine(directory, DataFolder, name)))
-                    continue;
-
-                if (!TryReadInfo(directory, out var info))
-                {
-                    if (expectedHash is null)
-                        throw new InvalidOperationException("Cannot confirm the contents of all matching uploads.");
-                    continue;
-                }
-                if (info is null || info.FileName != name || info.CompletedAt <= cutoff
-                    || (expectedHash is not null && !Utility.SHA256Same(info.TransferDataHash, expectedHash)))
-                    continue;
-
-                if (contentHash is not null && !Utility.SHA256Same(contentHash, info.TransferDataHash))
-                    throw new InvalidOperationException("Multiple uploads match this name. Specify TransferDataHash.");
-
-                contentHash = info.TransferDataHash;
-                if (!active.Contains(directory))
-                    selected ??= directory;
-            }
-
+            var (selected, contentHash) = FindAvailableUpload(root, name, expectedHash, active, token);
             if (selected is null)
                 return null;
 
@@ -153,6 +131,43 @@ public sealed class PendingUploadStore(
                 }
             });
         }
+    }
+
+    private (string? Directory, string? Hash) FindAvailableUpload(
+        string root, string name, string? expectedHash, HashSet<string> active, CancellationToken token)
+    {
+        string? selected = null;
+        string? contentHash = null;
+        var cutoff = _clock.GetUtcNow() - Lifetime;
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            token.ThrowIfCancellationRequested();
+            var hash = GetMatchingHash(directory, name, expectedHash, cutoff);
+            if (hash is null)
+                continue;
+
+            // Leased uploads still count towards ambiguity, even after finding an available copy.
+            if (contentHash is not null && !Utility.SHA256Same(contentHash, hash))
+                throw new InvalidOperationException("Multiple uploads match this name. Specify TransferDataHash.");
+
+            contentHash = hash;
+            if (!active.Contains(directory))
+                selected ??= directory;
+        }
+
+        return (selected, contentHash);
+    }
+
+    private string? GetMatchingHash(string directory, string name, string? expectedHash, DateTimeOffset cutoff)
+    {
+        if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
+            || !File.Exists(Path.Combine(directory, DataFolder, name)))
+            return null;
+
+        if (!TryReadInfo(directory, out var info) && expectedHash is null)
+            throw new InvalidOperationException("Cannot confirm the contents of all matching uploads.");
+
+        return info is not null && info.Matches(name, expectedHash, cutoff) ? info.TransferDataHash : null;
     }
 
     // A missing or corrupt manifest invalidates this upload. A transient read error must not delete it.
