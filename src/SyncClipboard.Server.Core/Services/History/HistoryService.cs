@@ -272,10 +272,10 @@ public class HistoryService(ServerDbContext dbContext,
 
         // Orphan cleanup must not see the new directory before the record is saved.
         using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+        var existing = await Query(userId, type, hash, token);
         var directory = Profile.QueryGetWorkingDir(historyDir, type, hash);
-        var active = await RecordsFor(userId).AnyAsync(r => !r.IsDeleted && r.Type == type
-            && EF.Functions.Collate(r.Hash, "NOCASE") == hash, token);
-        await _usage.CheckUploadAsync(userId, profile, directory, transferData?.Path, !active, token);
+        var addsRecord = existing is null || existing.IsDeleted;
+        await _usage.CheckUploadAsync(userId, profile, directory, transferData?.Path, addsRecord, token);
 
         HistoryRecordEntity entity;
         using (profile.HasTransferData ? _usage.Track(userId, directory, token) : null)
@@ -293,8 +293,11 @@ public class HistoryService(ServerDbContext dbContext,
             entity = await profile.ToHistoryEntity(historyDir, userId, token);
         }
 
-        var existing = await Query(userId, type, hash, token);
-        if (existing is not null)
+        if (existing is null)
+        {
+            await _dbContext.HistoryRecords.AddAsync(entity, token);
+        }
+        else
         {
             existing.LastAccessed = DateTime.UtcNow;
             existing.IsDeleted = false;
@@ -303,14 +306,10 @@ public class HistoryService(ServerDbContext dbContext,
             existing.TransferDataHash = entity.TransferDataHash;
             existing.FilePaths = entity.FilePaths;
             existing.Version++;
-            await _dbContext.SaveChangesAsync(token);
-            await NotifyProfileChangeAsync(existing);
-            return;
         }
 
-        await _dbContext.HistoryRecords.AddAsync(entity, token);
         await _dbContext.SaveChangesAsync(token);
-        await NotifyProfileChangeAsync(entity);
+        await NotifyProfileChangeAsync(existing ?? entity);
     }
 
     public async Task<string?> GetRecentTransferFile(string userId, string fileName, CancellationToken token = default)
@@ -383,9 +382,12 @@ public class HistoryService(ServerDbContext dbContext,
     private IQueryable<HistoryRecordEntity> RecordsFor(string userId) =>
         _dbContext.HistoryRecords.Where(r => r.UserId == userId);
 
-    private Task<HistoryRecordEntity?> Query(string userId, ProfileType type, string hash, CancellationToken token, bool track = true)
+    private Task<HistoryRecordEntity?> Query(
+        string userId, ProfileType type, string hash, CancellationToken token, bool track = true, bool activeOnly = false)
     {
         var records = RecordsFor(userId);
+        if (activeOnly)
+            records = records.Where(r => !r.IsDeleted);
         if (!track)
             records = records.AsNoTracking();
 
@@ -420,9 +422,14 @@ public class HistoryService(ServerDbContext dbContext,
     {
         using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
 
-        var entity = await Query(userId, type, hash, token);
-        if (entity is null || entity.IsDeleted || !AttachmentPathsAreLocal(entity))
+        // AddProfile reacquires the lock after upload validation. Don't track a record we cannot reuse.
+        var entity = await Query(userId, type, hash, token, activeOnly: true);
+        if (entity is null)
+            return null;
+
+        if (!AttachmentPathsAreLocal(entity))
         {
+            _dbContext.Entry(entity).State = EntityState.Detached;
             return null;
         }
 

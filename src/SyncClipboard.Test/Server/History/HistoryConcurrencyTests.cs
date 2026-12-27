@@ -1,6 +1,10 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using SyncClipboard.Server.Core;
+using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
@@ -37,6 +41,80 @@ public class HistoryConcurrencyTests
             await afterWrite();
             return info;
         }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ClipboardAfterConcurrentRestore_IncrementsLatestVersionAtHistoryLimit(bool embedded)
+    {
+        await using var app = Configure(embedded);
+        var profile = new TextProfile("restore");
+        var hash = await profile.GetHash(Token);
+        using var db = _host.OpenDatabase();
+        var incoming = new HistoryRecordDto
+        {
+            Type = profile.Type,
+            Hash = hash,
+            Text = profile.DisplayText,
+            Version = 1,
+            IsDeleted = true
+        };
+        db.HistoryRecords.Add(incoming.ToEntity(Owner));
+        await db.SaveChangesAsync(Token);
+
+        using var request = app.Services.CreateScope();
+        var clipboard = request.ServiceProvider.GetRequiredService<HistoryService>();
+        var quota = request.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        await quota.SaveInstanceAsync(new(0, new(0, 1)), Token);
+        Assert.IsNull(await clipboard.GetExistingProfileAsync(Owner, profile.Type, hash, Token));
+
+        using (var other = app.Services.CreateScope())
+        {
+            var history = other.ServiceProvider.GetRequiredService<HistoryService>();
+            incoming.IsDeleted = false;
+            incoming.Version = 12;
+            var restored = await history.AddRecordDto(Owner, incoming, null, null, Token);
+            Assert.AreEqual(12, restored.Version);
+        }
+
+        await clipboard.AddProfile(Owner, profile, Token);
+        var record = await db.HistoryRecords.AsNoTracking().SingleAsync(Token);
+        Assert.IsFalse(record.IsDeleted);
+        Assert.AreEqual(13, record.Version);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AddProfile_NotifiesOncePerCommittedInsertOrUpdate(bool embedded)
+    {
+        await using var app = Configure(embedded);
+        var client = new Mock<ISyncClipboardClient>();
+        var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
+        hub.Setup(h => h.Clients.User(Owner)).Returns(client.Object);
+        var profile = new TextProfile("notify");
+        var hash = await profile.GetHash(Token);
+
+        async Task Save()
+        {
+            using var request = app.Services.CreateScope();
+            var history = ActivatorUtilities.CreateInstance<HistoryService>(request.ServiceProvider, hub.Object);
+            await history.AddProfile(Owner, profile, Token);
+        }
+
+        await Save();
+        client.Verify(c => c.RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.Hash == hash && r.Version == 0)), Times.Once);
+        await Save();
+        client.Verify(c => c.RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.Hash == hash && r.Version == 1)), Times.Once);
+
+        using var db = _host.OpenDatabase();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER block_update BEFORE UPDATE ON HistoryRecords
+            BEGIN SELECT RAISE(ABORT, 'write failed'); END;
+            """, Token);
+        await Assert.ThrowsAsync<DbUpdateException>(Save);
+        client.VerifyNoOtherCalls();
     }
 
     [TestMethod]
