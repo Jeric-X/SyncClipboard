@@ -1,9 +1,10 @@
 using SyncClipboard.Core.Interfaces;
+using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.Web;
 using System.Net;
 using System.Net.Http.Headers;
 
-namespace SyncClipboard.Test;
+namespace SyncClipboard.Test.Client.RemoteServer;
 
 [TestClass]
 public class WebDavBaseTest
@@ -76,6 +77,41 @@ public class WebDavBaseTest
 
         Assert.AreEqual("ok", payload?.Value);
         Assert.AreEqual("\"version-1\"", version);
+    }
+
+    [TestMethod]
+    public async Task PutJsonReportsInsufficientStorage()
+    {
+        using var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.InsufficientStorage));
+        using var webDav = new TestWebDav(handler);
+
+        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            webDav.PutJson("SyncClipboard.json", new TestPayload("new"), TestContext.CancellationTokenSource.Token));
+
+        Assert.AreEqual(HttpStatusCode.InsufficientStorage, error.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PutFileReportsForbidden(bool withProgress)
+    {
+        using var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        using var webDav = new TestWebDav(handler);
+        var token = TestContext.CancellationTokenSource.Token;
+        var path = Path.GetTempFileName();
+        try
+        {
+            var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => withProgress
+                ? webDav.PutFile("file/test", path, new Progress<HttpDownloadProgress>(), token)
+                : webDav.PutFile("file/test", path, token));
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, error.StatusCode);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [TestMethod]

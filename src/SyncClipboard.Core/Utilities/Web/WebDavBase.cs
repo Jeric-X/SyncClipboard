@@ -124,12 +124,9 @@ namespace SyncClipboard.Core.Utilities.Web
             await HttpClient.GetFile(url, localFilePath, progress, cancellationSource.Token);
         }
 
-        public async Task PutFile(string url, string localFilePath, CancellationToken? cancelToken = null)
+        public Task PutFile(string url, string localFilePath, CancellationToken? cancelToken = null)
         {
-            using var cancellationSource = CreateRequestCancellationSource(cancelToken);
-            using var fileStream = new FileStream(localFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var streamContent = new StreamContent(fileStream);
-            using var response = await HttpClient.PutAsync(url, streamContent, cancellationSource.Token);
+            return PutFile(url, localFilePath, null, cancelToken);
         }
 
         public async Task PutFile(string url, string localFilePath, IProgress<HttpDownloadProgress>? progress, CancellationToken? cancelToken = null)
@@ -140,6 +137,7 @@ namespace SyncClipboard.Core.Utilities.Web
                 ? new StreamContent(fileStream)
                 : new ProgressableStreamContent(fileStream, progress, cancellationSource.Token);
             using var response = await HttpClient.PutAsync(url, streamContent, cancellationSource.Token);
+            response.EnsureSuccessStatusCode();
         }
 
         public async Task<string> GetText(string url, CancellationToken? cancelToken = null)
@@ -189,6 +187,7 @@ namespace SyncClipboard.Core.Utilities.Web
                 content,
                 cancellationSource.Token
             );
+            response.EnsureSuccessStatusCode();
         }
 
         public async Task<bool> PutJsonIfVersion<Type>(
