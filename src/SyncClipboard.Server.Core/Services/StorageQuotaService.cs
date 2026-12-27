@@ -5,7 +5,8 @@ using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services;
 
-public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore store)
+public sealed class StorageQuotaService(
+    ServerDbContext db, ServerSettingsStore store, IProfileEnv env, ILogger<StorageQuotaService> logger)
 {
     private const string Section = "storageQuota";
     private static readonly InstanceQuota DefaultQuota = new(20L << 30, new(2L << 30, 10_000));
@@ -23,7 +24,7 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
             UsedBytes = quota.UsedBytes
         };
 
-    internal void InitializeUsage(HistoryService history, CancellationToken token)
+    internal void InitializeUsage(CancellationToken token)
     {
         var missing = UserQuotas.Where(q => q.UsedBytes == null).Select(q => q.UserId).ToList();
         foreach (var userId in missing)
@@ -31,7 +32,7 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
             token.ThrowIfCancellationRequested();
             try
             {
-                var bytes = history.MeasureHistoryFileBytes(userId, token);
+                var bytes = HistoryDirectoryScanner.Measure(env.GetUserHistoryDir(userId), logger, token);
                 if (bytes.HasValue)
                     db.Database.ExecuteSql(UpsertUsage(userId, bytes.Value, overwrite: false));
             }
@@ -43,13 +44,14 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
         }
     }
 
-    internal async Task<long?> RecalculateUsageAsync(HistoryService history, string userId, CancellationToken token)
+    internal async Task<long?> RecalculateUsageAsync(string userId, CancellationToken token)
     {
         if (!await db.Users.AnyAsync(user => user.UserId == userId, token))
             return null;
 
         // Manual scans may overlap file changes. A later scan can correct any concurrent deltas.
-        var bytes = history.MeasureHistoryFileBytes(userId, token) ?? throw new IOException("History usage is unavailable.");
+        var bytes = HistoryDirectoryScanner.Measure(env.GetUserHistoryDir(userId), logger, token)
+            ?? throw new IOException("History usage is unavailable.");
         token.ThrowIfCancellationRequested();
         var updated = await db.Database.ExecuteSqlAsync(UpsertUsage(userId, bytes, overwrite: true), token);
         return updated == 1 ? bytes : null;

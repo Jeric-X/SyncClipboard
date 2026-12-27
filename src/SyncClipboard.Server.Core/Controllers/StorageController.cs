@@ -91,7 +91,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
     private Task<IActionResult> RecalculateAsync(string userId, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
-            var bytes = await quotas.RecalculateUsageAsync(history, userId, token);
+            var bytes = await quotas.RecalculateUsageAsync(userId, token);
             return bytes is null ? NotFound() : Ok(new { usage = await UsageAsync(userId, bytes.Value, token) });
         });
 

@@ -9,6 +9,7 @@ using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Services.User;
 using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
@@ -99,6 +100,106 @@ public class StorageUsageTests
         Assert.AreEqual(9L, await restartedQuotas.GetInstanceUsedBytesAsync(Token));
     }
 
+    [TestMethod]
+    public async Task Restart_PreservesZeroUntilManualRecalculation()
+    {
+        await using (var app = Configure(false))
+        {
+            var root = Directory.CreateDirectory(app.Services.GetRequiredService<IProfileEnv>().GetUserHistoryDir(Owner));
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "untracked"), "data", Token);
+        }
+
+        await using var restarted = Configure(false);
+        using var scope = restarted.Services.CreateScope();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        Assert.AreEqual(0L, await quotas.GetUserUsedBytesAsync(Owner, Token));
+        Assert.AreEqual(4L, await quotas.RecalculateUsageAsync(Owner, Token));
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformMacOS")]
+    [TestCategory("PlatformLinux")]
+    public async Task UnreadableSubdirectory_OnlyStatisticsReportPartialUsage()
+    {
+        if ((!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) || Environment.UserName == "root")
+        {
+            Assert.Inconclusive("Requires Unix directory permissions without root privileges.");
+            return;
+        }
+
+        await using var app = Configure(false);
+        using var scope = app.Services.CreateScope();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        var history = scope.ServiceProvider.GetRequiredService<HistoryService>();
+        var root = app.Services.GetRequiredService<IProfileEnv>().GetUserHistoryDir(Owner);
+        var hidden = Directory.CreateDirectory(Path.Combine(root, "hidden")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(root, "visible"), "abc", Token);
+        await File.WriteAllTextAsync(Path.Combine(hidden, "file"), "data", Token);
+        Assert.AreEqual(7L, await quotas.RecalculateUsageAsync(Owner, Token));
+        var mode = File.GetUnixFileMode(hidden);
+        try
+        {
+            File.SetUnixFileMode(hidden, UnixFileMode.None);
+            Assert.AreEqual(3L, history.GetHistoryFileBytes(Owner, Token));
+            await Assert.ThrowsAsync<IOException>(() => quotas.RecalculateUsageAsync(Owner, Token));
+            Assert.AreEqual(7L, await quotas.GetUserUsedBytesAsync(Owner, Token));
+        }
+        finally
+        {
+            File.SetUnixFileMode(hidden, mode);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformMacOS")]
+    [TestCategory("PlatformLinux")]
+    public async Task FailedDeletion_ChargesRemainingHistoryFiles()
+    {
+        if ((!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) || Environment.UserName == "root")
+        {
+            Assert.Inconclusive("Requires Unix directory permissions without root privileges.");
+            return;
+        }
+
+        await using var app = Configure(false);
+        using var db = _host.OpenDatabase();
+        db.Users.Add(new()
+        {
+            UserId = Member,
+            UserName = Member,
+            PasswordHash = "unused",
+            PasswordChangeRequired = false,
+            State = UserState.Deleting
+        });
+        db.UserStorageQuotas.Add(new() { UserId = Member, UsedBytes = 17 });
+        await db.SaveChangesAsync(Token);
+
+        var root = app.Services.GetRequiredService<IProfileEnv>().GetUserHistoryDir(Member);
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(Path.Combine(root, "remaining"), "data", Token);
+        var mode = File.GetUnixFileMode(root);
+        try
+        {
+            File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            var deletions = app.Services.GetRequiredService<UserDeletionService>();
+            await deletions.StartAsync(Token);
+            await deletions.StopAsync(Token);
+            Assert.AreEqual(UserState.DeletionFailed, db.Users.AsNoTracking().Single(u => u.UserId == Member).State);
+            Assert.AreEqual(4L, db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).UsedBytes);
+        }
+        finally
+        {
+            File.SetUnixFileMode(root, mode);
+        }
+    }
+
+    [TestMethod]
+    public void CancelledScan_StopsBeforeReadingTheDirectory()
+    {
+        var cancelled = new CancellationToken(canceled: true);
+        Assert.Throws<OperationCanceledException>(() => HistoryDirectoryScanner.Measure(_host.Root, null, cancelled));
+    }
+
     private sealed class PausedText(string text) : TextProfile(text)
     {
         public TaskCompletionSource Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -129,7 +230,6 @@ public class StorageUsageTests
 
         var profile = new PausedText(new string('b', 15000));
         var upload = writer.AddProfile(Owner, profile, Token);
-        var history = readerScope.ServiceProvider.GetRequiredService<HistoryService>();
         try
         {
             await Task.WhenAny(profile.Written.Task, upload).WaitAsync(Token);
@@ -137,7 +237,7 @@ public class StorageUsageTests
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             Assert.AreEqual(12000L, await reader.GetInstanceUsedBytesAsync(timeout.Token));
             if (recalculate)
-                Assert.IsNotNull(await reader.RecalculateUsageAsync(history, Owner, timeout.Token));
+                Assert.IsNotNull(await reader.RecalculateUsageAsync(Owner, timeout.Token));
         }
         finally
         {
@@ -147,7 +247,7 @@ public class StorageUsageTests
 
         // Concurrent changes can skew a scan. A repeat after the upload must reflect the settled files.
         if (recalculate)
-            Assert.AreEqual(27000L, await reader.RecalculateUsageAsync(history, Owner, Token));
+            Assert.AreEqual(27000L, await reader.RecalculateUsageAsync(Owner, Token));
         Assert.AreEqual(27000L, await reader.GetInstanceUsedBytesAsync(Token));
     }
 
