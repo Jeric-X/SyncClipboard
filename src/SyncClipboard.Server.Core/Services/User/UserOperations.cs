@@ -6,6 +6,19 @@ using System.Security.Claims;
 
 namespace SyncClipboard.Server.Core.Services.User;
 
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class TrackTargetUserAttribute(string routeParameter) : Attribute
+{
+    internal static string? GetTargetId(HttpContext http)
+    {
+        var tracking = http.GetEndpoint()?.Metadata.GetMetadata<TrackTargetUserAttribute>();
+        return tracking?.Resolve(http.Request.RouteValues);
+    }
+
+    private string Resolve(RouteValueDictionary values) => values[routeParameter] as string
+        ?? throw new InvalidOperationException($"Missing target user route parameter '{routeParameter}'.");
+}
+
 // One per account, shared across credential changes. A reused ID gets a new instance.
 internal sealed class UserOperations
 {
@@ -64,7 +77,7 @@ internal sealed class UserOperations
         }
 
         // Owner quota requests also hold the target, starting before MVC reads the body.
-        if (http.Request.RouteValues["userId"] is not string targetId || id == targetId)
+        if (TrackTargetUserAttribute.GetTargetId(http) is not string targetId || id == targetId)
         {
             await next(http);
             return;

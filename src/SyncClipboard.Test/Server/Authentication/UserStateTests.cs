@@ -286,6 +286,38 @@ public class UserStateTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task QuotaTracking_UsesDeclaredTargetAndAuditsAccountManagementSeparately(bool embedded)
+    {
+        await using (var app = Prepare(embedded))
+        {
+            app.MapGet("/quota/{accountId}", (string accountId) => accountId)
+                .WithMetadata(new TrackTargetUserAttribute("accountId")).RequireAuthorization(WebAuthentication.Cookie);
+            app.MapGet("/lookup/{userId}", (string userId) => userId).RequireAuthorization(WebAuthentication.Cookie);
+            await app.StartAsync(Token);
+            using var owner = await Login(app);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await owner.GetAsync("/quota/missing", Token)).StatusCode);
+            Assert.AreEqual("missing", await owner.GetStringAsync("/lookup/missing", Token));
+            Assert.AreEqual(Member, await owner.GetStringAsync("/quota/" + Member, Token));
+            Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync(Target, Token)).StatusCode);
+
+            var disabled = Change(app, Version(app), UserState.Disabled);
+            owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{disabled}\"");
+            using var deletion = await owner.DeleteAsync("/api/admin/users/" + Member, Token);
+            Assert.AreEqual(HttpStatusCode.Accepted, deletion.StatusCode);
+            await app.StopAsync(Token);
+        }
+
+        var directory = Path.Combine(_host.Root, "server", "logs");
+        var lines = Directory.GetFiles(directory, "*.log").SelectMany(File.ReadLines).ToArray();
+        var actorAndTarget = $"actor={Owner} target={Member}";
+        Assert.Contains(line => line.Contains("GET /quota/") && line.Contains($"{actorAndTarget} status=200"), lines);
+        Assert.Contains(line => line.Contains("GET api/admin/storage/users/") && line.Contains($"{actorAndTarget} status=200"), lines);
+        Assert.Contains(line => line.Contains("DELETE api/admin/users/") && line.Contains($"{actorAndTarget} status=202"), lines);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task Delete_CancelsOwnerOperationsOnTargetAndWaitsForExit(bool embedded)
     {
         await using var app = Prepare(embedded);

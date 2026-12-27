@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Serilog.Extensions.Hosting;
+using SyncClipboard.Server.Core.Services.User;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -18,7 +19,7 @@ internal static class RequestLogging
     internal static void UseRequestLogging(this IApplicationBuilder app)
     {
         app.UseWhen(ShouldLogRequest, branch => ServerLogging.ConfigureRequestLogging(branch,
-            values => values["id"] as string ?? values["userId"] as string));
+            http => TrackTargetUserAttribute.GetTargetId(http) ?? http.Request.RouteValues["id"] as string));
     }
 }
 

@@ -27,6 +27,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpGet(Target)]
+    [TrackTargetUser(nameof(userId))]
     public Task<IActionResult> GetUser(string userId, CancellationToken token) => GetUserAsync(userId, true, token);
 
     private Task<IActionResult> GetUserAsync(string userId, bool includeAdminDetails, CancellationToken token) =>
@@ -65,6 +66,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPut(Target)]
+    [TrackTargetUser(nameof(userId))]
     public Task<IActionResult> SaveOverrides(string userId, [FromBody] UserQuotaOverrides overrides, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
@@ -84,6 +86,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPost(Target + "/recalculate")]
+    [TrackTargetUser(nameof(userId))]
     public Task<IActionResult> RecalculateUser([FromRoute] string userId, [FromBody] RecalculateRequest _,
         CancellationToken token) => RecalculateAsync(userId, token);
 
