@@ -47,8 +47,7 @@ internal sealed class HistoryStorageUsage(
             if (delta <= 0)
                 return;
 
-            var used = await quotas.GetUserUsedBytesAsync(userId, token)
-                ?? throw new HistoryQuotaException("storage_unavailable");
+            var used = quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
 
             var total = quota.InstanceBytes > 0 ? await quotas.GetInstanceUsedBytesAsync(token) : 0;
             if (limits.StorageBytes > 0 && used > limits.StorageBytes - delta)

@@ -103,16 +103,13 @@ public sealed class StorageQuotaService(ServerDbContext db, ServerSettingsStore 
 
     public async Task<UserQuota?> GetUserAsync(string userId, CancellationToken token)
     {
-        var overrides = await UserQuotas.Where(q => q.UserId == userId)
-            .Select(q => new UserQuotaOverrides(q.MaxStorageBytes, q.MaxHistoryCount))
-            .SingleOrDefaultAsync(token);
-        if (overrides is null)
+        var quota = await UserQuotas.SingleOrDefaultAsync(q => q.UserId == userId, token);
+        if (quota is null)
             return null;
 
         var settings = await GetInstanceAsync(token);
-        return new UserQuota(settings.InstanceBytes, overrides, new UserQuotaLimits(
-            overrides.StorageBytes ?? settings.Defaults.StorageBytes,
-            overrides.HistoryCount ?? settings.Defaults.HistoryCount));
+        var overrides = new UserQuotaOverrides(quota.MaxStorageBytes, quota.MaxHistoryCount);
+        return new UserQuota(settings.InstanceBytes, settings.Defaults, overrides, quota.UsedBytes);
     }
 
     public async Task<bool> SaveOverridesAsync(string userId, UserQuotaOverrides overrides, CancellationToken token)

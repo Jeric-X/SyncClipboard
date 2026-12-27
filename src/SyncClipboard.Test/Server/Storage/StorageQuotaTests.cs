@@ -29,6 +29,17 @@ public class StorageQuotaTests
     [TestCleanup]
     public void Cleanup() => _host.Dispose();
 
+    private static void AssertQuota(UserQuota? quota, InstanceQuota instance, UserQuotaOverrides overrides,
+        UserQuotaLimits effective, long? usedBytes)
+    {
+        Assert.IsNotNull(quota);
+        Assert.AreEqual(instance.InstanceBytes, quota.InstanceBytes);
+        Assert.AreEqual(instance.Defaults, quota.Defaults);
+        Assert.AreEqual(overrides, quota.Overrides);
+        Assert.AreEqual(effective, quota.EffectiveLimits);
+        Assert.AreEqual(usedBytes, quota.UsedBytes);
+    }
+
     private WebApplication Configure(bool embedded)
     {
         if (!embedded)
@@ -86,8 +97,7 @@ public class StorageQuotaTests
             using var scope = app.Services.CreateScope();
             var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
             Assert.AreEqual(Initial, await quotas.GetInstanceAsync(Token));
-            Assert.AreEqual(new UserQuota(Initial.InstanceBytes, new(null, null), Initial.Defaults),
-                await quotas.GetUserAsync(Owner, Token));
+            AssertQuota(await quotas.GetUserAsync(Owner, Token), Initial, new(null, null), Initial.Defaults, 0);
             var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
             Assert.IsFalse(db.Database.HasPendingModelChanges());
             var policy = await db.UserHistorySettings.SingleAsync(Token);
@@ -105,7 +115,7 @@ public class StorageQuotaTests
         using var reopened = restarted.Services.CreateScope();
         var service = reopened.ServiceProvider.GetRequiredService<StorageQuotaService>();
         Assert.AreEqual(lowered, await service.GetInstanceAsync(Token));
-        Assert.AreEqual(new UserQuota(100, overrides, new(0, 1)), await service.GetUserAsync(Owner, Token));
+        AssertQuota(await service.GetUserAsync(Owner, Token), lowered, overrides, new(0, 1), 0);
         var current = reopened.ServiceProvider.GetRequiredService<ServerDbContext>();
         Assert.AreEqual(Owner, (await current.Users.SingleAsync(u => u.Role == UserRole.Owner, Token)).UserId);
         Assert.AreEqual(73u, (await current.UserHistorySettings.SingleAsync(p => p.UserId == Owner, Token)).MaxSavedHistoryCount);
@@ -131,16 +141,16 @@ public class StorageQuotaTests
         await db.Users.Where(u => u.UserId == member).ExecuteUpdateAsync(s => s.SetProperty(u => u.UserName, "renamed"), Token);
         var limits = new InstanceQuota(MaxBytes, new(MaxBytes, int.MaxValue));
         await quotas.SaveInstanceAsync(limits, Token);
-        Assert.AreEqual(new UserQuota(MaxBytes, new(null, 0), new(MaxBytes, 0)), await quotas.GetUserAsync(member, Token));
-        Assert.AreEqual(new UserQuota(MaxBytes, new(null, null), limits.Defaults), await quotas.GetUserAsync(Owner, Token));
+        AssertQuota(await quotas.GetUserAsync(member, Token), limits, new(null, 0), new(MaxBytes, 0), null);
+        AssertQuota(await quotas.GetUserAsync(Owner, Token), limits, new(null, null), limits.Defaults, 0);
 
         Assert.IsTrue(await quotas.SaveOverridesAsync(member, new(MaxBytes, int.MaxValue), Token));
         var unlimited = new InstanceQuota(0, new(0, 0));
         await quotas.SaveInstanceAsync(unlimited, Token);
         await quotas.SaveInstanceAsync(unlimited, Token);
-        Assert.AreEqual(new UserQuota(0, new(MaxBytes, int.MaxValue), limits.Defaults), await quotas.GetUserAsync(member, Token));
+        AssertQuota(await quotas.GetUserAsync(member, Token), unlimited, new(MaxBytes, int.MaxValue), limits.Defaults, null);
         Assert.IsTrue(await quotas.SaveOverridesAsync(member, new(null, null), Token));
-        Assert.AreEqual(new UserQuota(0, new(null, null), unlimited.Defaults), await quotas.GetUserAsync(member, Token));
+        AssertQuota(await quotas.GetUserAsync(member, Token), unlimited, new(null, null), unlimited.Defaults, null);
     }
 
     [TestMethod]
@@ -165,7 +175,7 @@ public class StorageQuotaTests
         db.ChangeTracker.Clear();
         db.Users.Add(Member());
         await db.SaveChangesAsync(Token);
-        Assert.AreEqual(new UserQuota(Initial.InstanceBytes, new(null, null), Initial.Defaults), await quotas.GetUserAsync(id, Token));
+        AssertQuota(await quotas.GetUserAsync(id, Token), Initial, new(null, null), Initial.Defaults, null);
     }
 
     [TestMethod]
@@ -275,7 +285,7 @@ public class StorageQuotaTests
             await db.Database.ExecuteSqlRawAsync("PRAGMA query_only = OFF", Token);
         }
         Assert.AreEqual(Initial, await quotas.GetInstanceAsync(Token));
-        Assert.AreEqual(new UserQuota(Initial.InstanceBytes, saved, new(12, 34)), await quotas.GetUserAsync(Owner, Token));
+        AssertQuota(await quotas.GetUserAsync(Owner, Token), Initial, saved, new(12, 34), 0);
     }
 
     [TestMethod]
@@ -314,7 +324,7 @@ public class StorageQuotaTests
         Assert.IsTrue(await later.SaveOverridesAsync(Owner, user.Overrides with { StorageBytes = 7 }, Token));
 
         Assert.AreEqual(replacement, await earlier.GetInstanceAsync(Token));
-        Assert.AreEqual(new UserQuota(6, new(7, null), new(7, 10_000)), await earlier.GetUserAsync(Owner, Token));
+        AssertQuota(await earlier.GetUserAsync(Owner, Token), replacement, new(7, null), new(7, 10_000), 0);
     }
 
     [TestMethod]

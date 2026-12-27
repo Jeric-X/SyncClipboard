@@ -173,7 +173,11 @@ public class HistoryQuotaTests
         (await client.PatchAsJsonAsync(textRoute, new { isDelete = false }, Token)).EnsureSuccessStatusCode();
         Assert.IsTrue(db.HistoryRecords.AsNoTracking().Single(r => !r.IsDeleted).Pinned);
         await db.UserStorageQuotas.ExecuteUpdateAsync(u => u.SetProperty(q => q.UsedBytes, (long?)null), Token);
+        var next = await new TextProfile("next").ToProfileDto(Token);
+        await AssertError(await client.PutAsJsonAsync(clipboard, next, Token), "history_limit_exceeded");
         await quota.SaveOverridesAsync(Owner, new(0, 0), Token);
+        (await client.PutAsJsonAsync(clipboard, next, Token)).EnsureSuccessStatusCode();
+        await quota.SaveInstanceAsync(new(0, new(0, 0)), Token);
         await AssertError(await UploadAsync(client, file, "hello"), "storage_unavailable", HttpStatusCode.ServiceUnavailable);
         await app.StopAsync(Token);
     }

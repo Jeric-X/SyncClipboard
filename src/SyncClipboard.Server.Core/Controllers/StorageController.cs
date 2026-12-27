@@ -36,11 +36,10 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
             if (quota is null)
                 return NotFound();
 
-            var bytes = await quotas.GetUserUsedBytesAsync(userId, token);
-            if (bytes is null)
+            if (quota.UsedBytes is not long bytes)
                 return Unavailable();
 
-            var usage = await UsageAsync(userId, bytes.Value, token);
+            var usage = await UsageAsync(userId, bytes, token);
             return includeOverrides
                 ? Ok(new { usage, quota.EffectiveLimits, quota.Overrides })
                 : Ok(new { usage, quota.EffectiveLimits });

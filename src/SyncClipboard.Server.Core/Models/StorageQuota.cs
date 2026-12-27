@@ -45,4 +45,9 @@ public sealed record UserQuotaOverrides(
     [property: JsonRequired] long? StorageBytes,
     [property: JsonRequired] int? HistoryCount);
 
-public sealed record UserQuota(long InstanceBytes, UserQuotaOverrides Overrides, UserQuotaLimits EffectiveLimits);
+public sealed record UserQuota(long InstanceBytes, UserQuotaLimits Defaults, UserQuotaOverrides Overrides, long? UsedBytes)
+{
+    public UserQuotaLimits EffectiveLimits => new(
+        Overrides.StorageBytes ?? Defaults.StorageBytes,
+        Overrides.HistoryCount ?? Defaults.HistoryCount);
+}
