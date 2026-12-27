@@ -293,6 +293,38 @@ test(
   },
 )
 
+for (const outcome of ['401', 'network error']) {
+  test(`Leaving history cancels the save and ignores a late ${outcome} after returning`, async t => {
+    const { page, count, save } = await historyPage(t, () => ({ json: defaults }))
+    await count.fill('27')
+    await page.evaluate(() => {
+      const fetch = window.fetch
+      window.fetch = (url, options) => {
+        if (options.method !== 'PUT') return fetch(url, options)
+        // Simulate a response that still reaches the caller after cancellation.
+        return new Promise((resolve, reject) => {
+          window.finishSave = outcome => {
+            if (outcome === '401') resolve(new Response(null, { status: 401 }))
+            else reject(new TypeError('Network error'))
+            return options.signal.aborted
+          }
+        })
+      }
+    })
+    await save.click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('link', { name: 'Account and security' }).click()
+    await page.getByRole('heading', { name: 'Account and security' }).waitFor()
+    await page.goBack()
+    await count.fill('42')
+    assert(await page.evaluate(result => window.finishSave(result), outcome))
+    assert.equal(await count.inputValue(), '42')
+    assert.equal(await page.getByRole('alert').count(), 0)
+    await count.fill('1000')
+    assert(await save.isDisabled())
+  })
+}
+
 test('Cache restoration cancels a pending save and reloads server values', { timeout: 15000 }, async t => {
   let stored = defaults
   const { page, count, save } = await historyPage(t, () => ({ json: stored }))

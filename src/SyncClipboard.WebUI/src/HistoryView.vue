@@ -1,25 +1,41 @@
 <script setup lang="ts">
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FormFeedback from './FormFeedback.vue'
 import QuantityInput from './QuantityInput.vue'
 import SaveActions from './SaveActions.vue'
-import { useSession, type HistorySettings } from './session'
+import type { Message } from './preferences'
+import { request, requestError, useSession } from './session'
+
+interface HistorySettings {
+  maxSavedHistoryCount: number
+  historyRetentionMinutes: number
+  protectTaggedRecords: boolean
+  protectTitledRecords: boolean
+}
+
+function isUInt(n: unknown) {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 0xffffffff
+}
+
+function isHistorySettings(value: unknown): value is HistorySettings {
+  const settings = value as Partial<HistorySettings> | null
+  return (
+    !!settings &&
+    isUInt(settings.maxSavedHistoryCount) &&
+    isUInt(settings.historyRetentionMinutes) &&
+    typeof settings.protectTaggedRecords === 'boolean' &&
+    typeof settings.protectTitledRecords === 'boolean'
+  )
+}
 
 const { t } = useI18n()
-const {
-  busy,
-  savingHistory,
-  historyDirty,
-  historySettings,
-  historyError,
-  saveUnconfirmed,
-  submit,
-  activeAction,
-  loadHistory,
-  saveHistory,
-} = useSession()
+const { busy, savingHistory, historyDirty, saveUnconfirmed, submit, activeAction, pageSignal, endSession } =
+  useSession()
+const historyPath = 'account/history-settings'
+const historySettings = shallowRef<HistorySettings>()
+const historyError = ref<Message>()
 const day = 1440
 const units = computed(() => [
   { value: 1, label: t('minutes') },
@@ -58,11 +74,11 @@ const changes = computed(() => {
 
 const invalidCount = computed(() => {
   const count = changes.value?.maxSavedHistoryCount
-  return count !== undefined && (!Number.isInteger(count) || count > 0xffffffff)
+  return count !== undefined && !isUInt(count)
 })
 const invalidDuration = computed(() => {
   const minutes = changes.value?.historyRetentionMinutes
-  return minutes !== undefined && (!Number.isInteger(minutes) || minutes > 0xffffffff)
+  return minutes !== undefined && !isUInt(minutes)
 })
 
 watch(changes, () => {
@@ -86,14 +102,49 @@ function undo() {
   else if (historySettings.value) draft.value = edit(historySettings.value)
 }
 
-watch(historySettings, (current, previous) => {
-  if (current && (!previous || activeAction.value === 'reloadHistory')) draft.value = edit(current)
-})
+async function loadHistory() {
+  // Keep sign-out available while reading the policy. Leaving the page cancels the read.
+  const signal = pageSignal()
+  if (signal.aborted) return
+  historyError.value = undefined
+  try {
+    const response = await request(signal, historyPath)
+    if (signal.aborted) return
+    if (response.status === 401) await endSession('expired')
+    else if (response.ok && isHistorySettings(response.data)) {
+      historySettings.value = response.data
+      draft.value = edit(response.data)
+      saveUnconfirmed.value = false
+    } else historyError.value = 'historyLoadFailed'
+  } catch (error) {
+    if (!signal.aborted) historyError.value = requestError(error)
+  }
+}
 
 function save() {
-  if (historyDirty.value && !invalidCount.value && !invalidDuration.value && changes.value) {
-    void saveHistory(changes.value)
-  }
+  const settings = changes.value
+  if (!historyDirty.value || invalidCount.value || invalidDuration.value || !settings) return
+  void submit(
+    'saveHistory',
+    async signal => {
+      const response = await request(signal, historyPath, 'PUT', settings).catch(error => {
+        // The server may have committed the write before we lost its response.
+        if (!signal.aborted) saveUnconfirmed.value = true
+        throw error
+      })
+      if (signal.aborted) return
+      if (response.status === 204) {
+        saveUnconfirmed.value = false
+        historySettings.value = settings
+      } else if (response.status === 401) {
+        await endSession('expired')
+      } else {
+        if (response.status >= 500) saveUnconfirmed.value = true
+        historyError.value = response.status === 400 ? 'historyRejected' : 'historySaveFailed'
+      }
+    },
+    historyError,
+  )
 }
 
 void loadHistory()
