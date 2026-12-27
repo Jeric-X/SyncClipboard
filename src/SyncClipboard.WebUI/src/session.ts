@@ -66,25 +66,6 @@ export async function listUsers(signal: AbortSignal) {
   return { status, ok, data: users }
 }
 
-export interface HistorySettings {
-  maxSavedHistoryCount: number
-  historyRetentionMinutes: number
-  protectTaggedRecords: boolean
-  protectTitledRecords: boolean
-}
-
-function isHistorySettings(value: unknown): value is HistorySettings {
-  const isUInt = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 0xffffffff
-  const settings = value as Partial<HistorySettings> | null
-  return (
-    !!settings &&
-    isUInt(settings.maxSavedHistoryCount) &&
-    isUInt(settings.historyRetentionMinutes) &&
-    typeof settings.protectTaggedRecords === 'boolean' &&
-    typeof settings.protectTitledRecords === 'boolean'
-  )
-}
-
 const historyDirty = ref(false)
 const saveUnconfirmed = ref(false)
 const account = shallowRef<Account | null>(null)
@@ -355,51 +336,6 @@ export function useSession() {
     })
   }
 
-  const historySettings = shallowRef<HistorySettings>()
-  const historyError = ref<Message>()
-
-  async function loadHistory() {
-    // Keep sign-out available while reading the policy. Leaving the page cancels the read.
-    const { signal } = page
-    if (signal.aborted) return
-    historyError.value = undefined
-    try {
-      const response = await request(signal, 'account/history-settings')
-      if (signal.aborted) return
-      if (response.status === 401) await endSession('expired')
-      else if (response.ok && isHistorySettings(response.data)) {
-        historySettings.value = response.data
-        saveUnconfirmed.value = false
-      } else historyError.value = 'historyLoadFailed'
-    } catch (error) {
-      if (!signal.aborted) historyError.value = requestError(error)
-    }
-  }
-
-  function saveHistory(settings: HistorySettings) {
-    return submit(
-      'saveHistory',
-      async signal => {
-        const response = await request(signal, 'account/history-settings', 'PUT', settings).catch(error => {
-          // The server may have committed the write before we lost its response.
-          if (!signal.aborted) saveUnconfirmed.value = true
-          throw error
-        })
-        if (signal.aborted) return
-        if (response.status === 204) {
-          saveUnconfirmed.value = false
-          historySettings.value = settings
-        } else if (response.status === 401) {
-          await endSession('expired')
-        } else {
-          if (response.status >= 500) saveUnconfirmed.value = true
-          historyError.value = response.status === 400 ? 'historyRejected' : 'historySaveFailed'
-        }
-      },
-      historyError,
-    )
-  }
-
   const userNameError = ref<Message>()
 
   function changeUserName(userName: string) {
@@ -458,11 +394,7 @@ export function useSession() {
     login,
     logout,
     historyDirty,
-    historySettings,
-    historyError,
     saveUnconfirmed,
-    loadHistory,
-    saveHistory,
     changePassword,
     changeUserName,
     userNameError,
