@@ -22,12 +22,27 @@ internal sealed class HistoryCleaner(IServiceScopeFactory scopes, ILogger<Histor
 
     private async Task ForEachUserAsync(Func<HistoryService, string, CancellationToken, Task> clean, CancellationToken token)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
-        var service = scope.ServiceProvider.GetRequiredService<HistoryService>();
-        var users = await db.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
+        List<string> users;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+            users = await db.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
+        }
+
         foreach (var userId in users)
-            await UserOperations.RunBackgroundAsync(scope.ServiceProvider, userId, ct => clean(service, userId, ct), token);
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var services = scope.ServiceProvider;
+                await UserOperations.RunBackgroundAsync(services, userId,
+                    ct => clean(services.GetRequiredService<HistoryService>(), userId, ct), token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                logger.LogError(ex, "History cleanup failed for user {UserId}.", userId);
+            }
+        }
     }
 
     private async Task RunAsync(TimeSpan interval, string operation, Func<CancellationToken, Task> clean,
