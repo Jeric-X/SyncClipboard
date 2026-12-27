@@ -77,12 +77,15 @@ internal sealed class UserOperations
         }
 
         // Owner quota requests also hold the target, starting before MVC reads the body.
-        if (TrackTargetUserAttribute.GetTargetId(http) is not string targetId || id == targetId)
-        {
+        if (TrackTargetUserAttribute.GetTargetId(http) is string targetId && id != targetId)
+            await TrackTargetRequestAsync(http, next, credentials, targetId);
+        else
             await next(http);
-            return;
-        }
+    }
 
+    private static async Task TrackTargetRequestAsync(HttpContext http, RequestDelegate next,
+        DatabaseCredentialChecker credentials, string targetId)
+    {
         http.Response.Headers.CacheControl = "no-store";
         UserOperations? target;
         try
@@ -97,10 +100,16 @@ internal sealed class UserOperations
             return;
         }
 
-        using var operation = target?.Enter();
-        if (target is null || operation is null)
+        if (target is null)
         {
-            http.Response.StatusCode = target is null ? StatusCodes.Status404NotFound : StatusCodes.Status409Conflict;
+            http.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        using var operation = target.Enter();
+        if (operation is null)
+        {
+            http.Response.StatusCode = StatusCodes.Status409Conflict;
             return;
         }
 
