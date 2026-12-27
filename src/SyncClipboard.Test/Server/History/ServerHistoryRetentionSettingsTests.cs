@@ -1,8 +1,11 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
@@ -112,6 +115,81 @@ public class ServerHistoryRetentionSettingsTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Retention_ContinuesAfterUsageOrDeletionFailure(bool failUsage)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        using var host = new AuthenticationTestHost();
+        await using var app = host.Configure("owner", "secret");
+        await using var db = host.OpenDatabase();
+        const string owner = HistoryService.HARD_CODED_USER_ID;
+        const string other = "second";
+        (await db.UserHistorySettings.SingleAsync(token)).HistoryRetentionMinutes = 60;
+        (await db.UserStorageQuotas.SingleAsync(token)).UsedBytes = 2;
+        db.Users.Add(new() { UserId = other, UserName = other, PasswordHash = "unused", PasswordChangeRequired = false });
+        db.UserHistorySettings.Add(new() { UserId = other, HistoryRetentionMinutes = 60 });
+        db.UserStorageQuotas.Add(new() { UserId = other, UsedBytes = 1 });
+        var env = app.Services.GetRequiredService<ServerEnvProvider>();
+        var old = DateTime.UtcNow.AddDays(-1);
+        string AddFile(string user, string hash)
+        {
+            var folder = Profile.CreateWorkingDir(env.GetUserHistoryDir(user), ProfileType.File, hash);
+            File.WriteAllBytes(Path.Combine(folder, "file.bin"), [1]);
+            db.HistoryRecords.Add(new()
+            {
+                UserId = user,
+                Type = ProfileType.File,
+                Hash = hash,
+                TransferDataFile = "file.bin",
+                LastModified = old,
+                LastAccessed = old
+            });
+            return folder;
+        }
+
+        var first = AddFile(owner, "FIRST");
+        var second = AddFile(owner, "SECOND");
+        var third = AddFile(other, "THIRD");
+        await db.SaveChangesAsync(token);
+        await db.Database.ExecuteSqlRawAsync(failUsage ? """
+            CREATE TRIGGER fail_cleanup BEFORE UPDATE OF UsedBytes ON UserStorageQuotas
+            WHEN OLD.UserId = 'default_user' BEGIN SELECT RAISE(ABORT, 'usage failed'); END;
+            """ : """
+            CREATE TRIGGER fail_cleanup BEFORE UPDATE OF IsDeleted ON HistoryRecords
+            WHEN OLD.UserId = 'default_user' BEGIN SELECT RAISE(ABORT, 'deletion failed'); END;
+            """, token);
+
+        var notifications = new List<string>();
+        var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
+        hub.Setup(x => x.Clients.User(It.IsAny<string>()).RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.IsDeleted)))
+            .Callback<HistoryRecordDto>(r => notifications.Add(r.Hash)).Returns(Task.CompletedTask);
+        await using var services = CreateCleanerServices(host, env, hub.Object);
+        var cleaner = services.GetRequiredService<HistoryCleaner>();
+        await cleaner.ApplyRetentionPoliciesAsync(token);
+
+        string[] expected = failUsage ? ["FIRST", "SECOND", "THIRD"] : ["THIRD"];
+        CollectionAssert.AreEquivalent(expected, notifications);
+        var deleted = await db.HistoryRecords.Where(r => r.IsDeleted).Select(r => r.Hash).ToArrayAsync(token);
+        CollectionAssert.AreEquivalent(expected, deleted);
+        Assert.AreEqual(!failUsage, Directory.Exists(first));
+        Assert.AreEqual(!failUsage, Directory.Exists(second));
+        Assert.IsFalse(Directory.Exists(third));
+        await using var scope = app.Services.CreateAsyncScope();
+        var quotas = scope.ServiceProvider.GetRequiredService<StorageQuotaService>();
+        Assert.AreEqual(0L, await quotas.GetUserUsedBytesAsync(other, token));
+        Assert.AreEqual(2L, await quotas.GetUserUsedBytesAsync(owner, token));
+        if (failUsage)
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_cleanup", token);
+            var controller = ActivatorUtilities.CreateInstance<StorageController>(scope.ServiceProvider);
+            controller.ControllerContext.HttpContext = new DefaultHttpContext();
+            Assert.IsInstanceOfType<OkObjectResult>(await controller.RecalculateUser(owner, new(), token));
+            Assert.AreEqual(0L, await quotas.GetUserUsedBytesAsync(owner, token));
+        }
+    }
+
+    [TestMethod]
     public async Task StopAsync_WaitsForInFlightRetentionNotification()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationTokenSource.Token);
@@ -141,19 +219,15 @@ public class ServerHistoryRetentionSettingsTests
         hub.Setup(x => x.Clients.User(owner).RemoteHistoryChanged(It.Is<HistoryRecordDto>(r => r.IsDeleted)))
             .Callback(() => notifying.TrySetResult()).Returns(() => release.Task.WaitAsync(token));
         var env = app.Services.GetRequiredService<ServerEnvProvider>();
-        await using var services = new ServiceCollection()
-            .AddScoped(_ => host.OpenDatabase())
-            .AddScoped(sp => new HistoryService(sp.GetRequiredService<ServerDbContext>(), env, hub.Object))
-            .BuildServiceProvider();
-        var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        using var cleaner = new HistoryCleaner(scopes, NullLogger<HistoryCleaner>.Instance);
+        await using var services = CreateCleanerServices(host, env, hub.Object);
+        var cleaner = services.GetRequiredService<HistoryCleaner>();
 
         await cleaner.StartAsync(token);
         await notifying.Task.WaitAsync(token);
         var stopping = cleaner.StopAsync(token);
         var stoppedBeforeNotification = stopping.IsCompleted;
         release.SetResult();
-        await stopping.WaitAsync(token);
+        await stopping.WaitAsync(TimeSpan.FromSeconds(5), token);
         Assert.IsFalse(stoppedBeforeNotification);
     }
 
@@ -212,12 +286,8 @@ public class ServerHistoryRetentionSettingsTests
         var otherClient = new Mock<ISyncClipboardClient>();
         hub.Setup(x => x.Clients.User(owner)).Returns(client.Object);
         hub.Setup(x => x.Clients.User(other)).Returns(otherClient.Object);
-        await using var services = new ServiceCollection()
-            .AddScoped(_ => host.OpenDatabase())
-            .AddScoped(sp => new HistoryService(sp.GetRequiredService<ServerDbContext>(), env, hub.Object))
-            .BuildServiceProvider();
-        var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        using var cleaner = new HistoryCleaner(scopes, NullLogger<HistoryCleaner>.Instance);
+        await using var services = CreateCleanerServices(host, env, hub.Object);
+        var cleaner = services.GetRequiredService<HistoryCleaner>();
         await cleaner.ApplyRetentionPoliciesAsync(token);
         Assert.IsFalse(await db.HistoryRecords.AnyAsync(r => r.IsDeleted, token));
 
@@ -258,6 +328,14 @@ public class ServerHistoryRetentionSettingsTests
         Assert.IsFalse(await db.HistoryRecords.AnyAsync(r => r.Hash == "OLD", token));
         Assert.AreEqual(2, await db.HistoryRecords.CountAsync(r => r.IsDeleted, token));
     }
+
+    private static ServiceProvider CreateCleanerServices(AuthenticationTestHost host, IProfileEnv env,
+        IHubContext<SyncClipboardHub, ISyncClipboardClient> hub) =>
+        new ServiceCollection()
+            .AddScoped(_ => host.OpenDatabase())
+            .AddScoped(sp => new HistoryService(sp.GetRequiredService<ServerDbContext>(), env, hub))
+            .AddSingleton(sp => new HistoryCleaner(sp.GetRequiredService<IServiceScopeFactory>(), NullLogger<HistoryCleaner>.Instance))
+            .BuildServiceProvider();
 
     private static List<HistoryRecordEntity> CreateRecords(bool countLimit)
     {

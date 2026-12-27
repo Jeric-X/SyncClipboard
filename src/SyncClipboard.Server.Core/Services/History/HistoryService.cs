@@ -637,7 +637,11 @@ public class HistoryService(ServerDbContext dbContext,
             {
                 Directory.Delete(workingDir, true);
             }
-            catch when (!token.IsCancellationRequested) { }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                _logger?.LogWarning(ex, "Cannot delete history directory for record {RecordId} of {UserId}.",
+                    entity.ID, entity.UserId);
+            }
         }, token);
     }
 
@@ -775,8 +779,17 @@ public class HistoryService(ServerDbContext dbContext,
             if (_skipped.Contains(entity.ID))
                 return;
 
+            token.ThrowIfCancellationRequested();
             await service.NotifyProfileChangeAsync(entity);
-            await service.DeleteProfileDataIfNeed(entity, token);
+            try
+            {
+                await service.DeleteProfileDataIfNeed(entity, token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                service._logger?.LogWarning(ex, "Failed to clean up deleted history record {RecordId} for {UserId}.",
+                    entity.ID, entity.UserId);
+            }
         }
 
         public async Task OnBatchStartAsync(CancellationToken token)
