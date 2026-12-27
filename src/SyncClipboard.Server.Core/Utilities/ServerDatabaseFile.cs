@@ -30,6 +30,12 @@ internal static class ServerDatabaseFile
             return;
         }
 
+        PublishDatabaseCopy(source, target, standalone);
+        ArchiveLegacyDatabase(source, logger, standalone);
+    }
+
+    private static void PublishDatabaseCopy(string source, string target, bool standalone)
+    {
         if (HasJournalFiles(target))
             throw new IOException("Found SQLite journal files without server.db. Restore the database before upgrading.");
 
@@ -57,7 +63,10 @@ internal static class ServerDatabaseFile
         {
             File.Delete(temporary);
         }
+    }
 
+    private static void ArchiveLegacyDatabase(string source, ILogger logger, bool standalone)
+    {
         // Stage the backup beside the original so the final directory also blocks older servers
         // from creating an empty history.db and deleting attachments as orphans.
         var staging = $"{source}.{Guid.NewGuid():N}.backup";
