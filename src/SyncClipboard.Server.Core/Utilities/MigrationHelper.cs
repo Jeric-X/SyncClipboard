@@ -67,22 +67,7 @@ public static class MigrationHelper
         if (!Directory.Exists(source) && new DirectoryInfo(source).LinkTarget is null)
             return;
 
-        const string ownerId = HistoryService.HARD_CODED_USER_ID;
-        var owner = env.GetUserDir(ownerId);
-        var target = Path.Combine(owner, name);
-        if (db.Users.Any(user => user.UserId == ownerId && user.Role != UserRole.Owner))
-            throw new InvalidDataException($"Cannot migrate {source} into a non-owner account.");
-
-        if (new DirectoryInfo(env.GetPersistentDir()).LinkTarget is not null
-            || new DirectoryInfo(owner).LinkTarget is not null)
-            throw new IOException($"Cannot move {source} to {target} through a linked user directory.");
-
-        if (Directory.Exists(target) || File.Exists(target))
-            throw new IOException($"Both {source} and {target} exist. Reconcile the directories before starting the server.");
-
-        if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException($"Move the linked directory from {source} to {target} before starting the server.");
-
+        var (owner, target) = GetLegacyDirectoryTarget(env, db, source, name);
         try
         {
             Directory.CreateDirectory(owner);
@@ -99,6 +84,28 @@ public static class MigrationHelper
         }
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation("Moved legacy directory from {Source} to {Target}.", source, target);
+    }
+
+    private static (string Owner, string Target) GetLegacyDirectoryTarget(
+        ServerEnvProvider env, ServerDbContext db, string source, string name)
+    {
+        const string ownerId = HistoryService.HARD_CODED_USER_ID;
+        var owner = env.GetUserDir(ownerId);
+        var target = Path.Combine(owner, name);
+        if (db.Users.Any(user => user.UserId == ownerId && user.Role != UserRole.Owner))
+            throw new InvalidDataException($"Cannot migrate {source} into a non-owner account.");
+
+        if (new DirectoryInfo(env.GetPersistentDir()).LinkTarget is not null
+            || new DirectoryInfo(owner).LinkTarget is not null)
+            throw new IOException($"Cannot move {source} to {target} through a linked user directory.");
+
+        if (Directory.Exists(target) || File.Exists(target))
+            throw new IOException($"Both {source} and {target} exist. Reconcile the directories before starting the server.");
+
+        if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException($"Move the linked directory from {source} to {target} before starting the server.");
+
+        return (owner, target);
     }
 
     public static void EnsureServerMigrations(IServiceProvider services, IHostApplicationLifetime lifetime, bool standalone)
