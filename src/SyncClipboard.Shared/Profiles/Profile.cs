@@ -75,16 +75,6 @@ public abstract class Profile
             _hashInitLock.Release();
         }
     }
-
-    public string UseHashCasing(string hash)
-    {
-        if (!string.Equals(Hash, hash, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Hash does not match the profile.", nameof(hash));
-
-        Hash = hash;
-        return hash;
-    }
-
     public abstract Task<ProfilePersistentInfo> Persist(string persistentDir, CancellationToken token);
     /// <summary>
     /// 准备可供本地使用的数据；不验证内容完整性，所需验证由调用方负责。

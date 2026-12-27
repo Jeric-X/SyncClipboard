@@ -183,7 +183,7 @@ public class HistoryQuotaTests
     [DataRow(true, true)]
     [DataRow(false, false)]
     [DataRow(true, false)]
-    public async Task ClipboardRestore_ReusesStoredHashCasingForDownloadsAndUsage(bool embedded, bool fromHistory)
+    public async Task ClipboardRestore_NormalizesLowercaseHashForDownloadsAndUsage(bool embedded, bool fromHistory)
     {
         await PrepareAccountAsync(embedded);
         await using var app = Configure(embedded);
@@ -200,20 +200,18 @@ public class HistoryQuotaTests
         var fileRoute = "/file/" + file.DataName;
         var recordRoute = "/api/history/File/" + file.Hash;
 
-        async Task PutClipboard(ProfileDto dto)
+        async Task PutClipboard()
         {
             using var content = new StringContent(data);
             (await client.PutAsync(fileRoute, content, Token)).EnsureSuccessStatusCode();
-            (await client.PutAsJsonAsync("/SyncClipboard.json", dto, Token)).EnsureSuccessStatusCode();
+            (await client.PutAsJsonAsync("/SyncClipboard.json", lower, Token)).EnsureSuccessStatusCode();
+            Assert.AreEqual(file.Hash, (await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json", Token))?.Hash);
         }
 
         if (fromHistory)
             (await UploadAsync(client, lower, data)).EnsureSuccessStatusCode();
         else
-        {
-            await PutClipboard(lower);
-            Assert.AreEqual(file.Hash, (await client.GetFromJsonAsync<ProfileDto>("/SyncClipboard.json", Token))?.Hash);
-        }
+            await PutClipboard();
 
         using var db = _host.OpenDatabase();
         Assert.AreEqual(file.Hash, await db.HistoryRecords.Select(r => r.Hash).SingleAsync(Token));
@@ -222,14 +220,7 @@ public class HistoryQuotaTests
         (await client.PatchAsJsonAsync(recordRoute, new { isDelete = true }, Token)).EnsureSuccessStatusCode();
         Assert.AreEqual(0L, await quota.GetUserUsedBytesAsync(Owner, Token));
 
-        if (!fromHistory)
-        {
-            // v3.3.6 could store a lowercase hash received through the clipboard endpoint.
-            await db.HistoryRecords.ExecuteUpdateAsync(s => s.SetProperty(r => r.Hash, lower.Hash), Token);
-            directory = Profile.QueryGetWorkingDir(root, file.Type, lower.Hash);
-        }
-
-        await PutClipboard(fromHistory ? lower : file);
+        await PutClipboard();
         Assert.AreEqual(data, await client.GetStringAsync(fileRoute, Token));
         Assert.AreEqual(data, await client.GetStringAsync($"/api/history/File-{file.Hash}/data", Token));
         Assert.AreEqual(directory, Directory.GetDirectories(root).Single());
