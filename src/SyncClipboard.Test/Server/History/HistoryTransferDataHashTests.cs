@@ -626,6 +626,29 @@ public class HistoryTransferDataHashTests
     }
 
     [TestMethod]
+    public async Task SameNameUploads_LeasedFileStillMakesLegacyRequestAmbiguous()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await TestFixture.CreateAsync(token);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var controller = fixture.CreateController(new TestHubContext(), cache, token);
+        var first = await UploadFile(controller, "first", token);
+        var second = await UploadFile(controller, "second", token);
+
+        const string userId = HistoryService.HARD_CODED_USER_ID;
+        using (var lease = fixture.Uploads.Acquire(userId, "same.bin", first.TransferDataHash, token))
+        {
+            Assert.IsNotNull(lease);
+            var legacy = second with { TransferDataHash = null };
+            Assert.IsInstanceOfType<ConflictObjectResult>(await controller.PutSyncProfile(legacy, token));
+            Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.PutSyncProfile(first, token));
+            Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(second, token));
+        }
+
+        Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(first, token));
+    }
+
+    [TestMethod]
     [DataRow("same")]
     [DataRow("different")]
     public async Task SameNameUploads_OnlyUseAuthenticatedUsersFiles(string secondContent)
