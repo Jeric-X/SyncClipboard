@@ -143,6 +143,11 @@ public class StorageUsageTests
             Assert.AreEqual(3L, history.GetHistoryFileBytes(Owner, Token));
             await Assert.ThrowsAsync<IOException>(() => quotas.RecalculateUsageAsync(Owner, Token));
             Assert.AreEqual(7L, await quotas.GetUserUsedBytesAsync(Owner, Token));
+
+            var logs = Directory.EnumerateFiles(Path.Combine(_host.Root, "server", "logs"), "*.log");
+            var warning = logs.SelectMany(File.ReadLines).Single(line => line.Contains("Cannot measure history directory"));
+            Assert.Contains(nameof(UnauthorizedAccessException), warning);
+            Assert.DoesNotContain(root, warning);
         }
         finally
         {

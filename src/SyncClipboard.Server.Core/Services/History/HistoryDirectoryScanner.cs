@@ -37,7 +37,9 @@ internal static class HistoryDirectoryScanner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            logger?.LogWarning(ex, "Cannot measure history directory {Path}.", path);
+            // The exception message may include a path as well.
+            logger?.LogWarning("Cannot measure history directory. {ExceptionType} HResult={HResult:X8} bestEffort={BestEffort}",
+                ex.GetType().Name, ex.HResult, bestEffort);
             return bestEffort ? bytes : null;
         }
     }
