@@ -1,3 +1,4 @@
+using H.NotifyIcon;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -29,15 +30,20 @@ namespace SyncClipboard.WinUI3.Views
     /// </summary>
     public sealed partial class MainWindow : Window, IMainWindow, IDisposable
     {
-        public TrayIcon TrayIcon => _TrayIcon;
+        private readonly TaskbarIcon _taskbarIcon;
         private readonly MainViewModel _viewModel;
         private bool _mainWindowLoaded = false;
         private bool _disposed;
 
-        public MainWindow()
+        public MainWindow(TaskbarIcon taskbarIcon)
         {
+            _taskbarIcon = taskbarIcon;
             _viewModel = App.Current.Services.GetRequiredService<MainViewModel>();
             this.InitializeComponent();
+            if (_taskbarIcon.IsCreated)
+                _Grid.Children.Add(_taskbarIcon);
+            else
+                _taskbarIcon.TrayIcon.Created += OnTrayIconCreated;
 
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(_AppTitleBar.DraggableArea);
@@ -55,6 +61,13 @@ namespace SyncClipboard.WinUI3.Views
             App.Current.Services.GetRequiredService<ConfigManager>().GetAndListenConfig<ProgramConfig>(config =>
                 this.SetTheme(config.Theme)
             );
+        }
+
+        private void OnTrayIconCreated(object? sender, EventArgs args)
+        {
+            // Inherit the window theme without letting Loaded register the icon before our startup retry.
+            _taskbarIcon.TrayIcon.Created -= OnTrayIconCreated;
+            _Grid.Children.Add(_taskbarIcon);
         }
 
         private void OnWindowLoaded()
@@ -161,6 +174,7 @@ namespace SyncClipboard.WinUI3.Views
             }
 
             _disposed = true;
+            _taskbarIcon.TrayIcon.Created -= OnTrayIconCreated;
             Destroy();
             GC.SuppressFinalize(this);
         }

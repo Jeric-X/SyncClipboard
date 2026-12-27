@@ -92,6 +92,5 @@
                 </ListView>
             </SplitView.Pane>
         </SplitView>
-        <local:TrayIcon x:Name="_TrayIcon" />
     </Grid>
 </Window>

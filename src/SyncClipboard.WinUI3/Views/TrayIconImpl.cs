@@ -1,4 +1,5 @@
 ﻿using CommunityToolkit.Mvvm.Input;
+using H.NotifyIcon;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using NativeNotification.Interface;
@@ -16,7 +17,7 @@ namespace SyncClipboard.WinUI3.Views;
 
 internal sealed class TrayIconImpl : TrayIconBase<BitmapImage>, IDisposable
 {
-    private readonly TrayIcon _trayIcon;
+    private readonly TaskbarIcon _trayIcon;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _animationTimer = new() { Interval = AnimationInterval };
     private readonly ServiceStatusViewModel _serviceStatusViewModel;
@@ -32,9 +33,10 @@ internal sealed class TrayIconImpl : TrayIconBase<BitmapImage>, IDisposable
     protected override BitmapImage ErrorInactiveIcon => errorInactiveIcon;
     protected override int MaxToolTipLenth => 1024;
 
-    public TrayIconImpl(TrayIcon trayIcon, ServiceStatusViewModel serviceStatusViewModel)
+    public TrayIconImpl(TaskbarIcon trayIcon, ServiceStatusViewModel serviceStatusViewModel)
     {
         _trayIcon = trayIcon;
+        _trayIcon.IconSource = defaultIcon;
         _animationTimer.Tick += (_, _) => ShowNextFrame();
         _trayIcon.NoLeftClickDelay = true;
         _trayIcon.LeftClickCommand = new RelayCommand(OnRawLeftClicked);
