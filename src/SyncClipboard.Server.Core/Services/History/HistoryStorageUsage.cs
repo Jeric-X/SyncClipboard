@@ -59,7 +59,7 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
             int read;
             while ((read = await source.ReadAsync(buffer, token)) > 0)
             {
-                await usage.CheckAsync(userId, false, read, token, reserve: directory);
+                await usage.ReserveAsync(userId, directory, read, addsRecord: false, token);
                 await destination.WriteAsync(buffer.AsMemory(0, read), token);
             }
         }
@@ -69,31 +69,34 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
         }
     }
 
-    public async Task CheckAsync(string userId, bool addsRecord, long delta, CancellationToken token,
-        string? reserve = null, string? staged = null, long moving = 0)
+    public async Task CheckNewRecordAsync(string userId, CancellationToken token)
     {
-        var checkBytes = delta > 0;
-        if (quotas is null || (!addsRecord && !checkBytes))
+        if (quotas is not null)
+            await GetCheckedQuotaAsync(userId, addsRecord: true, cached: null, token);
+    }
+
+    private async Task ReserveAsync(string userId, string directory, long bytes, bool addsRecord, CancellationToken token)
+    {
+        if (quotas is null)
             return;
 
         var pending = quotas.Reservations;
-        using var guard = checkBytes ? await pending.EnterAsync(token) : null;
-        var available = await GetRemainingAsync(userId, addsRecord, checkBytes, reserve, token);
-        if (!checkBytes)
-            return;
-
-        if (staged is null)
-            CheckGrowth(delta, available);
-        else
-            CheckAndReserveStagedGrowth(pending, userId, staged, moving, delta, available, reserveGrowth: reserve is null);
-
-        if (reserve is not null)
-            pending.Set(userId, reserve, checked(pending.Reserved(userId, reserve) + delta));
+        using var guard = await pending.EnterAsync(token);
+        var available = await GetRemainingAsync(userId, addsRecord, directory, token);
+        CheckGrowth(bytes, available);
+        pending.Set(userId, directory, checked(pending.Reserved(userId, directory) + bytes));
     }
 
-    private static void CheckAndReserveStagedGrowth(UploadReservations pending, string userId, string staged,
-        long moving, long delta, (long User, long Instance) available, bool reserveGrowth)
+    private async Task CheckStagedGrowthAsync(
+        string userId, string staged, long moving, long delta, bool addsRecord, CancellationToken token)
     {
+        if (quotas is null)
+            return;
+
+        var pending = quotas.Reservations;
+        using var guard = await pending.EnterAsync(token);
+        var available = await GetRemainingAsync(userId, addsRecord, null, token);
+
         // Only bytes moving from this upload count towards the credit.
         var stagedBytes = pending.Reserved(userId, staged);
         var credit = Math.Min(moving, stagedBytes);
@@ -101,7 +104,7 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
         CheckGrowth(growth, available);
 
         // Reserve extra extraction once, when committing the staged upload to history.
-        if (reserveGrowth && credit > 0 && growth > 0)
+        if (credit > 0 && growth > 0)
             pending.Set(userId, staged, checked(stagedBytes + growth));
     }
 
@@ -117,39 +120,52 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
     {
         // Concurrent extractions may use the same snapshot. Recheck actual growth before committing.
         using var guard = await quotas!.Reservations.EnterAsync(token);
-        var available = await GetRemainingAsync(userId, false, true, null, token);
+        var available = await GetRemainingAsync(userId, false, null, token);
         return available.User <= available.Instance
             ? (Math.Max(0, available.User), "user_quota_exceeded")
             : (Math.Max(0, available.Instance), "instance_quota_exceeded");
     }
 
     private async Task<(long User, long Instance)> GetRemainingAsync(
-        string userId, bool addsRecord, bool checkBytes, string? reserve, CancellationToken token)
+        string userId, bool addsRecord, string? reserve, CancellationToken token)
     {
         try
         {
-            var balance = await GetCommittedBalanceAsync(userId, addsRecord, checkBytes, reserve, token);
-            return balance?.Remaining(quotas!.Reservations) ?? default;
+            var balance = await GetCommittedBalanceAsync(userId, addsRecord, reserve, token);
+            return balance.Remaining(quotas!.Reservations);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-            or System.Data.Common.DbException or OverflowException)
+        catch (Exception ex) when (IsStorageError(ex))
         {
             throw new HistoryQuotaException("storage_unavailable", ex);
         }
     }
 
-    private async ValueTask<Balance?> GetCommittedBalanceAsync(
-        string userId, bool addsRecord, bool checkBytes, string? reserve, CancellationToken token)
+    private static bool IsStorageError(Exception ex) => ex is IOException or InvalidDataException
+        or UnauthorizedAccessException or System.Data.Common.DbException or OverflowException;
+
+    private async ValueTask<UserQuota> GetCheckedQuotaAsync(
+        string userId, bool addsRecord, UserQuota? cached, CancellationToken token)
+    {
+        try
+        {
+            var quota = cached ?? await quotas!.GetUserAsync(userId, token)
+                ?? throw new HistoryQuotaException("storage_unavailable");
+            if (addsRecord)
+                await CheckHistoryCountAsync(userId, quota.EffectiveLimits.HistoryCount, token);
+            return quota;
+        }
+        catch (Exception ex) when (IsStorageError(ex))
+        {
+            throw new HistoryQuotaException("storage_unavailable", ex);
+        }
+    }
+
+    private async ValueTask<Balance> GetCommittedBalanceAsync(
+        string userId, bool addsRecord, string? reserve, CancellationToken token)
     {
         var pending = quotas!.Reservations;
         var cached = GetCachedBalance(userId, reserve, pending.BalanceVersion);
-        var quota = cached?.Quota ?? await quotas.GetUserAsync(userId, token)
-            ?? throw new HistoryQuotaException("storage_unavailable");
-        if (addsRecord)
-            await CheckHistoryCountAsync(userId, quota.EffectiveLimits.HistoryCount, token);
-        if (!checkBytes)
-            return null;
-
+        var quota = await GetCheckedQuotaAsync(userId, addsRecord, cached?.Quota, token);
         var instanceLimited = quota.InstanceBytes > 0;
         quotas.EnsurePendingUsage(userId, instanceLimited, token);
         if (cached is not null)
@@ -179,31 +195,42 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
     public async Task CheckUploadAsync(
         string userId, Profile profile, string directory, string? path, long extractedBytes, bool addsRecord, CancellationToken token)
     {
-        long delta = 0;
         long moving = 0;
+        long delta = 0;
         if (path is not null)
-        {
-            var target = new FileInfo(Path.Combine(directory, Path.GetFileName(path)));
-            try
-            {
-                // Only the matching file is overwritten. Other files in the record directory still count.
-                moving = checked(new FileInfo(path).Length + extractedBytes);
-                delta = moving - (target.Exists ? target.Length : 0);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException)
-            {
-                throw new HistoryQuotaException("storage_unavailable", ex);
-            }
-        }
+            (moving, delta) = MeasureStagedGrowth(directory, path, extractedBytes);
         else if (profile is TextProfile { HasTransferData: true } text)
         {
             // Locally constructed long text is persisted as UTF-8 without a BOM.
             delta = System.Text.Encoding.UTF8.GetByteCount(await text.ReadFullText(token));
         }
 
-        await CheckAsync(userId, addsRecord, delta, token, reserve: path is null ? directory : null,
-            staged: Path.GetDirectoryName(path), moving: moving);
+        if (delta <= 0)
+        {
+            if (addsRecord)
+                await CheckNewRecordAsync(userId, token);
+        }
+        else if (Path.GetDirectoryName(path) is { } staged)
+            await CheckStagedGrowthAsync(userId, staged, moving, delta, addsRecord, token);
+        else
+            await ReserveAsync(userId, directory, delta, addsRecord, token);
+
         token.ThrowIfCancellationRequested();
+    }
+
+    private static (long Moving, long Delta) MeasureStagedGrowth(string directory, string path, long extractedBytes)
+    {
+        var target = new FileInfo(Path.Combine(directory, Path.GetFileName(path)));
+        try
+        {
+            // Only the matching file is overwritten. Other files in the record directory still count.
+            var moving = checked(new FileInfo(path).Length + extractedBytes);
+            return (moving, moving - (target.Exists ? target.Length : 0));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException)
+        {
+            throw new HistoryQuotaException("storage_unavailable", ex);
+        }
     }
 
     // HistoryService serializes file changes. Readers can keep using the last committed total.
