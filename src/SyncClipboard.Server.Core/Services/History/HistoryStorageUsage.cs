@@ -61,30 +61,62 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
         if (quotas is null || (!addsRecord && delta <= 0))
             return;
 
+        var pending = quotas.Reservations;
+        using var guard = delta > 0 ? await pending.EnterAsync(token) : null;
+        var available = await GetRemainingAsync(userId, addsRecord, delta > 0, reserve, token);
+        if (delta <= 0)
+            return;
+
+        // Credit only this upload. Reserve extracted bytes once, when committing to history.
+        var credit = staged is null ? 0 : Math.Min(moving, pending.Reserved(userId, staged));
+        var growth = delta - credit;
+        if (growth > available.User)
+            throw new HistoryQuotaException("user_quota_exceeded");
+        if (growth > available.Instance)
+            throw new HistoryQuotaException("instance_quota_exceeded");
+
+        if (reserve is not null)
+            pending.Set(userId, reserve, checked(pending.Reserved(userId, reserve) + delta));
+        else if (staged is not null && credit > 0 && growth > 0)
+            pending.Set(userId, staged, checked(pending.Reserved(userId, staged) + growth));
+    }
+
+    public async Task<(long Bytes, string Code)> GetExtractionLimitAsync(string userId, CancellationToken token)
+    {
+        // Concurrent extractions may use the same snapshot. Recheck actual growth before committing.
+        using var guard = await quotas!.Reservations.EnterAsync(token);
+        var available = await GetRemainingAsync(userId, false, true, null, token);
+        return available.User <= available.Instance
+            ? (Math.Max(0, available.User), "user_quota_exceeded")
+            : (Math.Max(0, available.Instance), "instance_quota_exceeded");
+    }
+
+    private async Task<(long User, long Instance)> GetRemainingAsync(
+        string userId, bool addsRecord, bool checkBytes, string? reserve, CancellationToken token)
+    {
         try
         {
-            var pending = quotas.Reservations;
-            using var guard = delta > 0 ? await pending.EnterAsync(token) : null;
-            // All chunks and ZIP entries of one upload share a committed balance, never a pending total.
+            var pending = quotas!.Reservations;
+            // Upload chunks share a committed balance, never a pending total.
             var cached = _balance is { } previous && previous.UserId == userId && previous.Directory == reserve
                 && previous.Version == pending.BalanceVersion ? previous : null;
             var quota = cached?.Quota ?? await quotas.GetUserAsync(userId, token)
                 ?? throw new HistoryQuotaException("storage_unavailable");
             if (addsRecord)
                 await CheckHistoryCountAsync(userId, quota.EffectiveLimits.HistoryCount, token);
-            if (delta <= 0)
-                return;
+            if (!checkBytes)
+                return default;
 
             quotas.EnsurePendingUsage(userId, quota.InstanceBytes > 0, token);
             var total = quota.InstanceBytes > 0 ? cached?.InstanceUsed ?? await quotas.GetInstanceUsedBytesAsync(token) : 0;
             if (reserve is not null && cached is null)
                 _balance = new(userId, reserve, pending.BalanceVersion, quota, total);
 
-            // Only the bytes being moved leave staging. Other pending copies still count.
-            var credit = staged is null ? 0 : Math.Min(moving, pending.Reserved(userId, staged));
-            CheckStorageGrowth(pending, quota, userId, total, delta - credit);
-            if (reserve is not null)
-                pending.Set(userId, reserve, checked(pending.Reserved(userId, reserve) + delta));
+            var used = quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
+            var userLimit = quota.EffectiveLimits.StorageBytes;
+            return (
+                userLimit > 0 ? userLimit - checked(used + pending.UserBytes(userId)) : long.MaxValue,
+                quota.InstanceBytes > 0 ? quota.InstanceBytes - checked(total + pending.TotalBytes) : long.MaxValue);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or System.Data.Common.DbException or OverflowException)
@@ -103,19 +135,8 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
             throw new HistoryQuotaException("history_limit_exceeded");
     }
 
-    private static void CheckStorageGrowth(
-        UploadReservations pending, UserQuota quota, string userId, long total, long delta)
-    {
-        var used = quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
-        var userLimit = quota.EffectiveLimits.StorageBytes;
-        if (userLimit > 0 && checked(used + pending.UserBytes(userId) + delta) > userLimit)
-            throw new HistoryQuotaException("user_quota_exceeded");
-        if (quota.InstanceBytes > 0 && checked(total + pending.TotalBytes + delta) > quota.InstanceBytes)
-            throw new HistoryQuotaException("instance_quota_exceeded");
-    }
-
     public async Task CheckUploadAsync(
-        string userId, Profile profile, string directory, string? path, bool addsRecord, CancellationToken token)
+        string userId, Profile profile, string directory, string? path, long extractedBytes, bool addsRecord, CancellationToken token)
     {
         long delta = 0;
         long moving = 0;
@@ -125,13 +146,7 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
             try
             {
                 // Only the matching file is overwritten. Other files in the record directory still count.
-                moving = new FileInfo(path).Length;
-                if (profile is GroupProfile { PendingExtractionDirectory: { } extraction })
-                {
-                    var extracted = HistoryDirectoryScanner.Measure(extraction, logger, token)
-                        ?? throw new HistoryQuotaException("storage_unavailable");
-                    moving = checked(moving + extracted);
-                }
+                moving = checked(new FileInfo(path).Length + extractedBytes);
                 delta = moving - (target.Exists ? target.Length : 0);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException)

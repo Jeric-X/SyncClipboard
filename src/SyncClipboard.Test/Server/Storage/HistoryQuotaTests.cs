@@ -71,12 +71,14 @@ public class HistoryQuotaTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Clipboard_ReservesArchiveAndExtractionAndReusesAfterRestart(bool embedded)
+    public async Task Clipboard_LimitsTotalExtractionAndReusesAfterRestart(bool embedded)
     {
         await PrepareAccountAsync(embedded);
         var source = Path.Combine(_host.Root, "source.txt");
-        await File.WriteAllTextAsync(source, "hello", Token);
-        var group = new GroupProfile([source]);
+        var second = Path.Combine(_host.Root, "second.txt");
+        await File.WriteAllTextAsync(source, "abc", Token);
+        await File.WriteAllTextAsync(second, "de", Token);
+        var group = new GroupProfile([source, second]);
         var transfer = await group.PrepareTransferData(Path.Combine(_host.Root, "client"), Token);
         Assert.IsNotNull(transfer);
         var dto = await group.ToProfileDto(Token) with { Size = 1 };
