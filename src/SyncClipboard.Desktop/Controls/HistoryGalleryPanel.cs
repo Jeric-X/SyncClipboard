@@ -1,0 +1,175 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Linq;
+
+namespace SyncClipboard.Desktop.Controls;
+
+/// <summary>Fixed-height image tiles, with one ListBox container per realized history record.</summary>
+public sealed class HistoryGalleryPanel : VirtualizingPanel
+{
+    // The 150 DIP gallery template plus its margins and ListBoxItem chrome.
+    private const double RowHeight = 164;
+    private const double MinimumColumnWidth = 164;
+    private readonly record struct Tile(Control Container, object? RecycleKey, int Index);
+    private readonly Dictionary<object, Tile> _tiles = new(ReferenceEqualityComparer.Instance);
+    private (int First, int End)? _realizedRange;
+    private Rect _viewport;
+    private int _columns = 1;
+
+    public HistoryGalleryPanel()
+    {
+        EffectiveViewportChanged += (_, e) =>
+        {
+            var previous = Rows(_viewport);
+            _viewport = e.EffectiveViewport;
+            if (Rows(_viewport) != previous)
+                InvalidateMeasure();
+        };
+    }
+
+    // Realize one extra row on either side. PreviewImage only decodes tiles intersecting the viewport.
+    private static (int First, int End) Rows(Rect viewport) =>
+        (Math.Max(0, (int)Math.Floor(viewport.Top / RowHeight) - 1), (int)Math.Ceiling(viewport.Bottom / RowHeight) + 1);
+
+    protected override void OnItemsChanged(IReadOnlyList<object?> items, NotifyCollectionChangedEventArgs e)
+    {
+        base.OnItemsChanged(items, e);
+        _realizedRange = null;
+        InvalidateMeasure();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var width = double.IsFinite(availableSize.Width) ? availableSize.Width : MinimumColumnWidth;
+        _columns = Math.Max(1, (int)(width / MinimumColumnWidth));
+        var (first, end) = Rows(_viewport);
+        var range = (First: first * _columns, End: Math.Min(Items.Count, end * _columns));
+        if (_realizedRange != range)
+        {
+            _realizedRange = range;
+            Realize(range.First, range.End);
+        }
+
+        var cell = new Size(width / _columns, RowHeight);
+        foreach (var tile in _tiles.Values)
+            tile.Container.Measure(cell);
+
+        // The scroll viewer and incremental loader need the extent of all loaded records.
+        return new Size(width, Math.Ceiling((double)Items.Count / _columns) * RowHeight);
+    }
+
+    private Stack<Tile> RetainVisibleTiles(Dictionary<object, int> pending)
+    {
+        var spare = new Stack<Tile>();
+        var generator = ItemContainerGenerator!;
+        foreach (var (record, tile) in _tiles.ToArray())
+        {
+            if (!pending.Remove(record, out var index))
+            {
+                generator.ClearItemContainer(tile.Container);
+                _tiles.Remove(record);
+                spare.Push(tile);
+                continue;
+            }
+
+            // A new clipboard entry can shift the entire viewport without changing any of its images.
+            if (tile.Index != index)
+            {
+                _tiles[record] = tile with { Index = index };
+                generator.ItemContainerIndexChanged(tile.Container, tile.Index, index);
+            }
+        }
+        return spare;
+    }
+
+    private void Realize(int first, int end)
+    {
+        // A reload can produce different instances with equal record keys.
+        var pending = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+        for (var index = first; index < end; index++)
+            pending.Add(Items[index]!, index);
+
+        var generator = ItemContainerGenerator!;
+        var spare = RetainVisibleTiles(pending);
+        foreach (var (item, index) in pending)
+        {
+            generator.NeedsContainer(item, index, out var key);
+            var reuse = key is not null && spare.TryPeek(out var next) && Equals(next.RecycleKey, key);
+            var container = reuse ? spare.Pop().Container : generator.CreateContainer(item, index, key);
+            generator.PrepareItemContainer(container, item, index);
+            if (!reuse)
+                AddInternalChild(container);
+            _tiles.Add(item, new Tile(container, key, index));
+            generator.ItemContainerPrepared(container, item, index);
+        }
+
+        // Reuse containers in this layout pass only. Detached tiles release their preview leases.
+        foreach (var tile in spare)
+            RemoveInternalChild(tile.Container);
+    }
+
+    private Rect Cell(int index, double width)
+    {
+        var columnWidth = width / _columns;
+        return new Rect(index % _columns * columnWidth, index / _columns * RowHeight, columnWidth, RowHeight);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        foreach (var tile in _tiles.Values)
+            tile.Container.Arrange(Cell(tile.Index, finalSize.Width));
+        return finalSize;
+    }
+
+    protected override Control? ContainerFromIndex(int index) =>
+        index >= 0 && index < Items.Count && _tiles.TryGetValue(Items[index]!, out var tile) ? tile.Container : null;
+
+    protected override int IndexFromContainer(Control container) =>
+        container.DataContext is { } item && _tiles.TryGetValue(item, out var tile) && tile.Container == container
+            ? tile.Index : -1;
+
+    protected override IEnumerable<Control> GetRealizedContainers() => _tiles.Values.Select(tile => tile.Container);
+
+    protected override Control? ScrollIntoView(int index)
+    {
+        if (index < 0 || index >= Items.Count)
+            return null;
+
+        this.BringIntoView(Cell(index, Bounds.Width));
+        if (ContainerFromIndex(index) is null)
+            UpdateLayout();
+        return ContainerFromIndex(index);
+    }
+
+    protected override IInputElement? GetControl(NavigationDirection direction, IInputElement? from, bool wrap)
+    {
+        var index = from is Control container ? IndexFromContainer(container) : -1;
+        if (index < 0)
+        {
+            var backwards = direction is NavigationDirection.Last or NavigationDirection.Previous
+                or NavigationDirection.Left or NavigationDirection.Up or NavigationDirection.PageUp;
+            return ScrollIntoView(backwards ? Items.Count - 1 : 0);
+        }
+
+        var page = Math.Max(1, (int)(_viewport.Height / RowHeight)) * _columns;
+        var target = direction switch
+        {
+            NavigationDirection.First => 0,
+            NavigationDirection.Last => Items.Count - 1,
+            NavigationDirection.PageUp => Math.Max(0, index - page),
+            NavigationDirection.PageDown => Math.Min(Items.Count - 1, index + page),
+            NavigationDirection.Up => index - _columns,
+            NavigationDirection.Down => index + _columns,
+            NavigationDirection.Left or NavigationDirection.Previous => index - 1,
+            NavigationDirection.Right or NavigationDirection.Next => index + 1,
+            _ => -1
+        };
+        if (wrap && (target < 0 || target >= Items.Count))
+            target = target < 0 ? Items.Count - 1 : 0;
+        return ScrollIntoView(target);
+    }
+}

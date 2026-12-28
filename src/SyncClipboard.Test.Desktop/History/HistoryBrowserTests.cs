@@ -585,6 +585,20 @@ public class HistoryBrowserTests
         }, token);
     }
 
+    private static void WritePng(string path, int width, int height)
+    {
+        using var bitmap = new SKBitmap(width, height);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(path, data.ToArray());
+    }
+
+    private static PreviewImage ThumbnailAt(ListBox list, int index)
+    {
+        var container = list.ContainerFromIndex(index);
+        Assert.IsNotNull(container);
+        return container.GetVisualDescendants().OfType<PreviewImage>().Single();
+    }
+
     [TestMethod]
     [DataRow(false, 2432, 140, 128, 88)]
     [DataRow(false, 140, 2432, 128, 88)]
@@ -607,10 +621,7 @@ public class HistoryBrowserTests
             var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.png");
             try
             {
-                using (var bitmap = new SKBitmap(width, height))
-                using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
-                    File.WriteAllBytes(path, data.ToArray());
-
+                WritePng(path, width, height);
                 window.Show();
                 window.SetRenderScaling(2);
                 if (gallery)
@@ -629,11 +640,11 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 var list = window.FindControl<ListBox>("_ListBox")!;
-                Assert.AreEqual(gallery, list.ItemsPanelRoot is UniformGrid);
-                var row = list.ContainerFromIndex(0)!;
-                var thumbnail = row.GetVisualDescendants().OfType<PreviewImage>().Single();
+                var thumbnail = ThumbnailAt(list, 0);
                 await thumbnail.PendingLoad;
+                window.UpdateLayout();
                 Assert.IsNotNull(thumbnail.Source);
+                Assert.AreEqual(gallery ? 122d : 44d, thumbnail.Bounds.Height, 0.01);
                 var pixels = thumbnail.Source.Frames.Single().PixelSize;
                 TestContext.WriteLine($"Decoded {width}x{height} to {pixels.Width}x{pixels.Height} at 2x.");
                 Assert.IsGreaterThanOrEqualTo(minWidth, pixels.Width);
@@ -653,6 +664,105 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
+    public async Task GalleryKeepsOnlyNearbyTilesAndRebindsImagesAcrossScrollJumps()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryListImageLoadingTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object) { Width = 950, Height = 620 };
+            var list = window.FindControl<ListBox>("_ListBox")!;
+            var directory = Directory.CreateTempSubdirectory("history-gallery-");
+            var landscape = Path.Combine(directory.FullName, "landscape.png");
+            var portrait = Path.Combine(directory.FullName, "portrait.png");
+            try
+            {
+                WritePng(landscape, 40, 30);
+                WritePng(portrait, 30, 40);
+                window.Show();
+                fixture.ViewModel.Filters.SelectedFilter = HistoryFilterType.Image;
+                await fixture.ReloadAsync();
+                var now = DateTime.UtcNow;
+                const int count = 399; // Leave a partial final row.
+                for (var i = 0; i < count; i++)
+                {
+                    fixture.Publish(new HistoryRecordVM(new HistoryRecord
+                    {
+                        Hash = i.ToString("D64"),
+                        Type = ProfileType.Image,
+                        Timestamp = now.AddSeconds(-i),
+                        FilePath = [i < count / 2 ? landscape : portrait]
+                    }));
+                }
+
+                async Task CheckTileAsync(int index)
+                {
+                    window.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    // Allow overscan and recycled containers, but not a control tree for every record.
+                    var images = list.GetVisualDescendants().OfType<PreviewImage>().ToArray();
+                    Assert.IsLessThanOrEqualTo(64, images.Length);
+                    await Task.WhenAll(images.Select(image => image.PendingLoad));
+                    var record = fixture.Records[index];
+                    var tile = ThumbnailAt(list, index);
+                    Assert.AreSame(record, tile.DataContext);
+                    Assert.IsTrue(HistoryWindow.GetVisibleHistoryRecords(list).Any(item => ReferenceEquals(item, record)));
+                    Assert.IsNotNull(tile.Source);
+                    var expected = record.PreviewImage == landscape ? new PixelSize(40, 30) : new PixelSize(30, 40);
+                    Assert.AreEqual(expected, tile.Source.Frames.Single().PixelSize);
+                    Assert.IsFalse(images.Any(image => image.FilePath != record.PreviewImage && image.Source is not null));
+                }
+
+                await CheckTileAsync(0);
+                var scroll = list.FindDescendantOfType<ScrollViewer>()!;
+                scroll.ScrollToEnd();
+                await CheckTileAsync(count - 1);
+                scroll.ScrollToHome();
+                await CheckTileAsync(0);
+                list.SelectedIndex = count - 1;
+                window.ScrollToSelectedItem();
+                await CheckTileAsync(count - 1);
+                Assert.AreSame(fixture.Records[^1], fixture.ViewModel.Selection.SelectedItem);
+
+                // Inserting a new record while the selected tiles are offscreen shifts all their indices.
+                var last = fixture.Records[^1];
+                var other = fixture.Records[^3];
+                fixture.ViewModel.Selection.HandleRecordClick(other, ctrlPressed: true, shiftPressed: false);
+                scroll.ScrollToHome();
+                await CheckTileAsync(0);
+                var originalFirst = ThumbnailAt(list, 0);
+                fixture.Publish(new HistoryRecordVM(new HistoryRecord
+                {
+                    Hash = new string('B', 64),
+                    Type = ProfileType.Image,
+                    Timestamp = now.AddMinutes(1),
+                    FilePath = [landscape]
+                }));
+                window.UpdateLayout();
+                Assert.AreSame(originalFirst, ThumbnailAt(list, 1));
+                list.ScrollIntoView(last);
+                await CheckTileAsync(count);
+                Assert.AreSame(last, fixture.Records[count]);
+                var checkedRecords = list.GetRealizedContainers().OfType<ListBoxItem>()
+                    .Where(item => item.IsSelected).Select(item => item.DataContext).ToArray();
+                CollectionAssert.AreEquivalent(new object[] { last, other }, checkedRecords);
+                return true;
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+                directory.Delete(recursive: true);
+            }
+        }, token);
+    }
+
+    [TestMethod]
     public async Task ImageCategoryTilesResizeAndSwitchBackToRows()
     {
         var token = TestContext.CancellationTokenSource.Token;
@@ -660,7 +770,7 @@ public class HistoryBrowserTests
         await fixture.AddTagsAsync();
         await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
         await fixture.LoadAsync();
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryListImageLoadingTests));
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
@@ -671,9 +781,7 @@ public class HistoryBrowserTests
             var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.png");
             try
             {
-                using (var bitmap = new SKBitmap(40, 30))
-                using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
-                    File.WriteAllBytes(path, data.ToArray());
+                WritePng(path, 40, 30);
 
                 window.Show();
                 void Layout()
@@ -681,6 +789,16 @@ public class HistoryBrowserTests
                     window.UpdateLayout();
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
+                }
+
+                async Task<Size> FirstThumbnailSizeAsync()
+                {
+                    Layout();
+                    var image = ThumbnailAt(list, 0);
+                    await image.PendingLoad;
+                    Layout();
+                    Assert.IsNotNull(image.Source);
+                    return image.Bounds.Size;
                 }
 
                 model.Selection.SelectedItem = fixture.Records[0];
@@ -711,11 +829,7 @@ public class HistoryBrowserTests
 
                 model.Selection.SelectedItem = fixture.Records[0];
                 Assert.IsFalse(model.Browser.IsEmpty);
-                Layout();
-                var images = list.GetVisualDescendants().OfType<PreviewImage>().ToArray();
-                await Task.WhenAll(images.Select(image => image.PendingLoad));
-                Assert.IsNotNull(images[0].Source);
-                Assert.IsNull(images[^1].Source);
+                Assert.AreEqual(122d, (await FirstThumbnailSizeAsync()).Height);
                 var first = (ListBoxItem)list.ContainerFromIndex(0)!;
                 var second = (ListBoxItem)list.ContainerFromIndex(1)!;
                 Assert.AreEqual(first.Bounds.Y, second.Bounds.Y);
@@ -727,30 +841,25 @@ public class HistoryBrowserTests
                 model.ShowPreviewPanel = true;
                 Layout();
                 Assert.IsGreaterThan(0, window.FindControl<PreviewPanel>("_PreviewPanel")!.Bounds.Width);
-                Assert.AreNotEqual(width, first.Bounds.Width);
-                Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
+                var narrow = list.ContainerFromIndex(0)!;
+                Assert.AreNotEqual(width, narrow.Bounds.Width);
+                Assert.IsGreaterThan(narrow.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
+                Assert.AreEqual(122d, ThumbnailAt(list, 0).Bounds.Height);
 
                 var selected = model.Selection.SelectedItem;
                 model.CompactListWhenPreview = true;
-                Layout();
+                Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
                 var compactRow = list.ContainerFromIndex(0)!;
                 Assert.IsGreaterThan(compactRow.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
-                var compactImage = compactRow.GetVisualDescendants().OfType<PreviewImage>().Single();
-                await compactImage.PendingLoad;
-                Layout();
-                Assert.IsNotNull(compactImage.Source);
-                Assert.AreEqual(new Size(30, 30), compactImage.Bounds.Size);
                 Assert.AreSame(selected, model.Selection.SelectedItem);
 
                 model.CompactListWhenPreview = false;
-                Layout();
-                Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
+                Assert.AreEqual(122d, (await FirstThumbnailSizeAsync()).Height);
                 model.CompactListWhenPreview = true;
-                Layout();
-                Assert.IsInstanceOfType<VirtualizingStackPanel>(list.ItemsPanelRoot);
+                Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
                 model.ShowPreviewPanel = false;
                 Layout();
-                Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
+                Assert.AreEqual(list.ContainerFromIndex(0)!.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
                 Assert.AreSame(selected, model.Selection.SelectedItem);
                 model.Filters.SelectedFilter = HistoryFilterType.All;
                 await fixture.ReloadAsync();

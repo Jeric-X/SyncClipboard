@@ -88,7 +88,7 @@
                 <VirtualizingStackPanel />
             </ItemsPanelTemplate>
             <ItemsPanelTemplate x:Key="GalleryPanel">
-                <UniformGrid Columns="1" />
+                <controls:HistoryGalleryPanel />
             </ItemsPanelTemplate>
             <DataTemplate x:Key="RowIcon" x:DataType="vms:HistoryRecordVM">
                 <Border Width="30"

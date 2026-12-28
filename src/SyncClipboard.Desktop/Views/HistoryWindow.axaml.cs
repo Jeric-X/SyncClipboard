@@ -6,7 +6,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using Microsoft.Extensions.DependencyInjection;
@@ -142,11 +141,7 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         MinWidth = 512;
         MinHeight = 300;
         _MainContentGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
-        _ListBox.SizeChanged += (_, e) =>
-        {
-            _ListBox.Classes.Set("NarrowList", e.NewSize.Width < 240);
-            UpdateGalleryColumns();
-        };
+        _ListBox.SizeChanged += (_, e) => _ListBox.Classes.Set("NarrowList", e.NewSize.Width < 240);
         _viewModel.Filters.Categories.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(HistoryCategoriesViewModel.Options))
@@ -268,13 +263,6 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         _ListBox.Classes.Set("gallery", gallery);
         _ListBox.ItemsPanel = (ITemplate<Panel?>)Resources[gallery ? "GalleryPanel" : "RowsPanel"]!;
         _ListBox.ItemTemplate = (Avalonia.Controls.Templates.IDataTemplate)Resources[gallery ? "GalleryTemplate" : "RowTemplate"]!;
-        Dispatcher.UIThread.Post(UpdateGalleryColumns, DispatcherPriority.Loaded);
-    }
-
-    private void UpdateGalleryColumns()
-    {
-        if (_ListBox.ItemsPanelRoot is UniformGrid grid)
-            grid.Columns = Math.Max(1, (int)(_ListBox.Bounds.Width / 164));
     }
 
     private void HistoryWindow_KeyDown(object? sender, KeyEventArgs e)
