@@ -6,8 +6,14 @@ using SyncClipboard.Server.Core.Utilities;
 namespace SyncClipboard.Server.Core.Services;
 
 public sealed class StorageQuotaService(
-    ServerDbContext db, ServerSettingsStore store, IProfileEnv env, ILogger<StorageQuotaService> logger)
+    ServerDbContext db, ServerSettingsStore store, IProfileEnv env, ILogger<StorageQuotaService> logger,
+    PendingUploadStore uploads)
 {
+    internal UploadReservations Reservations => uploads.Reservations;
+
+    internal void EnsurePendingUsage(string userId, bool instanceLimited, CancellationToken token) =>
+        uploads.EnsureMeasured(userId, instanceLimited, token);
+
     private const string Section = "storageQuota";
     private static readonly InstanceQuota DefaultQuota = new(20L << 30, new(2L << 30, 10_000));
 
@@ -26,6 +32,10 @@ public sealed class StorageQuotaService(
 
     internal void InitializeUsage(CancellationToken token)
     {
+        foreach (var id in db.Users.Where(u => u.State != UserState.Deleting && u.State != UserState.DeletionFailed)
+            .Select(u => u.UserId))
+            uploads.RestoreUsage(id, token);
+
         var missing = UserQuotas.Where(q => q.UsedBytes == null).Select(q => q.UserId).ToList();
         foreach (var userId in missing)
         {
@@ -52,7 +62,8 @@ public sealed class StorageQuotaService(
         // Manual scans may overlap file changes. A later scan can correct any concurrent deltas.
         var bytes = HistoryDirectoryScanner.Measure(env.GetUserHistoryDir(userId), logger, token)
             ?? throw new IOException("History usage is unavailable.");
-        token.ThrowIfCancellationRequested();
+        using var guard = await Reservations.EnterAsync(token);
+        Reservations.InvalidateBalance();
         var updated = await db.Database.ExecuteSqlAsync(UpsertUsage(userId, bytes, overwrite: true), token);
         return updated == 1 ? bytes : null;
     }
@@ -96,11 +107,13 @@ public sealed class StorageQuotaService(
         }
     }
 
-    public Task SaveInstanceAsync(InstanceQuota quota, CancellationToken token)
+    public async Task SaveInstanceAsync(InstanceQuota quota, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(quota);
         quota.Validate();
-        return store.SaveAsync(Section, quota, token);
+        using var guard = await Reservations.EnterAsync(token);
+        Reservations.InvalidateBalance();
+        await store.SaveAsync(Section, quota, token);
     }
 
     public async Task<UserQuota?> GetUserAsync(string userId, CancellationToken token)
@@ -121,6 +134,8 @@ public sealed class StorageQuotaService(
         if (overrides.HistoryCount is < 0)
             throw new ArgumentOutOfRangeException(nameof(overrides));
 
+        using var guard = await Reservations.EnterAsync(token);
+        Reservations.InvalidateBalance();
         // Check the account and replace both fields in one statement, including the first override.
         var updated = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO UserStorageQuotas (UserId, MaxStorageBytes, MaxHistoryCount)

@@ -29,6 +29,7 @@ public class HistoryService(ServerDbContext dbContext,
     private readonly IProfileEnv _profileEnv = profileEnv;
     private readonly StorageQuotaService? _quotas = quotas;
     private readonly HistoryStorageUsage _usage = new(dbContext, logger, quotas);
+    internal HistoryStorageUsage? UploadUsage => _quotas is null ? null : _usage;
     private readonly IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext = hubContext;
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _userChanges = new(StringComparer.Ordinal);
@@ -252,7 +253,7 @@ public class HistoryService(ServerDbContext dbContext,
     public async Task AddProfile(string userId, Profile profile, CancellationToken token, FileHashInfo? transferData = null)
     {
         var historyDir = _profileEnv.GetUserHistoryDir(userId);
-        using var extraction = await ValidateTransferDataAsync(profile, transferData, token);
+        using var extraction = await ValidateTransferDataAsync(userId, profile, transferData, token);
         var type = profile.Type;
         var hash = await profile.GetHash(token);
 
@@ -261,11 +262,10 @@ public class HistoryService(ServerDbContext dbContext,
         var existing = await Query(userId, type, hash, token);
         var directory = Profile.QueryGetWorkingDir(historyDir, type, hash);
         var addsRecord = existing is null || existing.IsDeleted;
-        await _usage.CheckUploadAsync(userId, profile, directory, transferData?.Path, addsRecord, token);
-
         HistoryRecordEntity entity;
-        using (profile.HasTransferData ? _usage.Track(userId, directory, token) : null)
+        using (profile.HasTransferData ? _usage.Track(userId, directory, token, transferData?.Path) : null)
         {
+            await _usage.CheckUploadAsync(userId, profile, directory, transferData?.Path, addsRecord, token);
             if (transferData is not null)
                 MoveAttachment(profile, historyDir);
 
@@ -285,17 +285,23 @@ public class HistoryService(ServerDbContext dbContext,
         await NotifyProfileChangeAsync(existing ?? entity);
     }
 
-    private static async Task<ScopeGuard?> ValidateTransferDataAsync(
-        Profile profile, FileHashInfo? transferData, CancellationToken token)
+    private Task SetTransferDataAsync(string userId, Profile profile, FileHashInfo file, CancellationToken token) =>
+        profile is GroupProfile group && _quotas is not null
+            ? group.SetTransferData(file, (source, destination, ct) =>
+                HistoryStorageUsage.CopyAsync(UploadUsage, userId, file.Path, source, destination, ct), token)
+            : profile.SetTransferData(file, true, token);
+
+    private async Task<ScopeGuard?> ValidateTransferDataAsync(
+        string userId, Profile profile, FileHashInfo? transferData, CancellationToken token)
     {
         if (transferData is null)
             return null;
 
         try
         {
-            await profile.SetTransferData(transferData, true, token);
+            await SetTransferDataAsync(userId, profile, transferData, token);
         }
-        catch (Exception ex) when (!token.IsCancellationRequested)
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is not HistoryQuotaException)
         {
             throw new HistoryTransferDataException("Hash is not match data.", ex);
         }
@@ -608,12 +614,12 @@ public class HistoryService(ServerDbContext dbContext,
         using var upload = _uploads.BeginUpload(entity.UserId);
         var path = upload.CreateDataPath(name);
         await using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-            await transferFileStream.CopyToAsync(fs, token);
+            await HistoryStorageUsage.CopyAsync(UploadUsage, entity.UserId, path, transferFileStream, fs, token);
 
         try
         {
             var hash = await Utility.VerifyFileSHA256(path, declaredTransferDataHash, token);
-            await profile.SetTransferData(new FileHashInfo(path, hash), true, token);
+            await SetTransferDataAsync(entity.UserId, profile, new FileHashInfo(path, hash), token);
             var verifiedHash = profile.TransferDataHash
                 ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
 
@@ -621,7 +627,7 @@ public class HistoryService(ServerDbContext dbContext,
             if (addsRecord)
                 await _usage.CheckUploadAsync(entity.UserId, profile, directory, path, true, token);
 
-            using var change = _usage.Track(entity.UserId, directory, token);
+            using var change = _usage.Track(entity.UserId, directory, token, path);
             profile.MoveTransferData(historyDir);
             var persistentInfo = await profile.Persist(historyDir, token);
             UpdateEntityLocalData(entity, persistentInfo, verifiedHash);

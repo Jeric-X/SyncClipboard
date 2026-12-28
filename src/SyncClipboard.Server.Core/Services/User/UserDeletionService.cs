@@ -104,6 +104,8 @@ public sealed class UserDeletionService(
         // Release the ID, name and charged usage together, only after all files are gone.
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+        using var guard = uploads.Reservations.Enter();
+        uploads.Reservations.InvalidateBalance();
         using var transaction = db.Database.BeginTransaction();
         db.HistoryRecords.Where(r => r.UserId == id).ExecuteDelete();
         db.UserHistorySettings.Where(s => s.UserId == id).ExecuteDelete();
@@ -125,7 +127,11 @@ public sealed class UserDeletionService(
             {
                 var directory = env.GetUserHistoryDir(id);
                 if (HistoryDirectoryScanner.Measure(directory, logger, CancellationToken.None) is { } bytes)
+                {
+                    using var guard = uploads.Reservations.Enter();
+                    uploads.Reservations.InvalidateBalance();
                     db.UserStorageQuotas.Where(q => q.UserId == id).ExecuteUpdate(s => s.SetProperty(q => q.UsedBytes, bytes));
+                }
             }
             catch (Exception ex)
             {

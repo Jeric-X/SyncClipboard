@@ -651,7 +651,8 @@ public class GroupProfile : Profile
             .ToArray();
     }
 
-    private static async Task<string[]> ExtractArchiveEntriesAsync(ZipArchive archive, string extractPath, CancellationToken token)
+    private static async Task<string[]> ExtractArchiveEntriesAsync(ZipArchive archive, string extractPath,
+        Func<Stream, Stream, CancellationToken, Task>? copy, CancellationToken token)
     {
         var topLevelFiles = new List<string>();
         extractPath = Path.GetFullPath(extractPath + Path.DirectorySeparatorChar);
@@ -659,7 +660,7 @@ public class GroupProfile : Profile
         {
             token.ThrowIfCancellationRequested();
             var destPath = GetArchiveEntryDestination(entry.FullName, extractPath);
-            await ExtractArchiveEntryAsync(entry, destPath, token).ConfigureAwait(false);
+            await ExtractArchiveEntryAsync(entry, destPath, copy, token).ConfigureAwait(false);
 
             var trimmed = entry.FullName.TrimEnd('/');
             if (!trimmed.Contains('/'))
@@ -684,7 +685,8 @@ public class GroupProfile : Profile
         return destPath;
     }
 
-    private static async Task ExtractArchiveEntryAsync(ZipArchiveEntry entry, string destPath, CancellationToken token)
+    private static async Task ExtractArchiveEntryAsync(ZipArchiveEntry entry, string destPath,
+        Func<Stream, Stream, CancellationToken, Task>? copy, CancellationToken token)
     {
         if (entry.FullName.EndsWith('/'))
         {
@@ -699,7 +701,10 @@ public class GroupProfile : Profile
 
         await using var entryStream = entry.Open();
         await using var destStream = new FileStream(destPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await entryStream.CopyToAsync(destStream, 81920, token).ConfigureAwait(false);
+        if (copy is null)
+            await entryStream.CopyToAsync(destStream, 81920, token).ConfigureAwait(false);
+        else
+            await copy(entryStream, destStream, token).ConfigureAwait(false);
     }
 
     public override Task SetTransferData(string path, bool verify, CancellationToken token)
@@ -712,7 +717,11 @@ public class GroupProfile : Profile
         return SetTransferDataCore(file.Path, file.Hash, verify, token);
     }
 
-    private async Task SetTransferDataCore(string path, string? transferDataHash, bool verify, CancellationToken token)
+    public Task SetTransferData(FileHashInfo file, Func<Stream, Stream, CancellationToken, Task> copy, CancellationToken token) =>
+        SetTransferDataCore(file.Path, file.Hash, true, token, copy);
+
+    private async Task SetTransferDataCore(string path, string? transferDataHash, bool verify,
+        CancellationToken token, Func<Stream, Stream, CancellationToken, Task>? copy = null)
     {
         if (transferDataHash is not null)
         {
@@ -725,7 +734,7 @@ public class GroupProfile : Profile
         string? extractDir = null;
         if (verify)
         {
-            extractDir = await ExtractTransferData(path, true, token);
+            extractDir = await ExtractTransferData(path, true, token, copy);
         }
         else
         {
@@ -767,7 +776,8 @@ public class GroupProfile : Profile
         return extractDir;
     }
 
-    private async Task<string> ExtractTransferData(string path, bool verifyProfileHash, CancellationToken token)
+    private async Task<string> ExtractTransferData(string path, bool verifyProfileHash, CancellationToken token,
+        Func<Stream, Stream, CancellationToken, Task>? copy = null)
     {
         var extractDir = ValidateTransferDataPath(path);
         extractDir = $"{extractDir}.{Guid.NewGuid():N}";
@@ -775,7 +785,7 @@ public class GroupProfile : Profile
 
         try
         {
-            await ExtractTransferData(extractDir, path, verifyProfileHash, token);
+            await ExtractTransferData(extractDir, path, verifyProfileHash, copy, token);
             return extractDir;
         }
         catch
@@ -786,11 +796,12 @@ public class GroupProfile : Profile
     }
 
     private async Task ExtractTransferData(
-        string extractDir, string path, bool verifyProfileHash, CancellationToken token)
+        string extractDir, string path, bool verifyProfileHash,
+        Func<Stream, Stream, CancellationToken, Task>? copy, CancellationToken token)
     {
         await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
         using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: Encoding.UTF8);
-        var topLevelFiles = await ExtractArchiveEntriesAsync(archive, extractDir, token).ConfigureAwait(false);
+        var topLevelFiles = await ExtractArchiveEntriesAsync(archive, extractDir, copy, token).ConfigureAwait(false);
         if (topLevelFiles.Length == 0)
         {
             throw new InvalidDataException("Group transfer data contains no entries.");
