@@ -237,8 +237,8 @@
                 </Grid>
             </DataTemplate>
             <DataTemplate x:Key="GalleryTemplate" x:DataType="vms:HistoryRecordVM">
-                <Grid RowDefinitions="*,28"
-                      Height="150"
+                <Grid RowDefinitions="*,Auto"
+                      Height="{x:Static controls:HistoryGalleryPanel.TileHeight}"
                       Margin="3"
                       Background="Transparent">
                     <Grid.ContextFlyout>
@@ -253,9 +253,8 @@
                                            Opacity="0.25"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
-                            <!--  The 150 DIP tile reserves 28 for its caption. At 328 DIP the grid adds a second column.  -->
                             <controls:PreviewImage FilePath="{Binding PreviewImage}"
-                                                   DecodeBounds="328,122"
+                                                   DecodeBounds="{x:Static controls:HistoryGalleryPanel.ThumbnailBounds}"
                                                    MaxPixelWidth="5120"
                                                    ScaleWithRenderScaling="True"
                                                    Stretch="UniformToFill"
@@ -285,7 +284,10 @@
                             </Border>
                         </Grid>
                     </Border>
-                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="6,0,2,0">
+                    <Grid Grid.Row="1"
+                          ColumnDefinitions="*,Auto"
+                          Height="{x:Static controls:HistoryGalleryPanel.CaptionHeight}"
+                          Margin="6,0,2,0">
                         <TextBlock Text="{Binding GalleryCaption}"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center"
