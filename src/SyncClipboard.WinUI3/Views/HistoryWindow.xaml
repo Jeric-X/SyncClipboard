@@ -760,7 +760,7 @@
                                           AllowFocusOnInteraction="False"
                                           IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
                                           Command="{x:Bind SelectCommand}"
-                                          Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                          Background="{ThemeResource HistoryTagFill}"
                                           Padding="10,4"
                                           Margin="0,0,6,0"
                                           MinHeight="28"
