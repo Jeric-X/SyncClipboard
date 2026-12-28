@@ -1,3 +1,6 @@
+using CommunityToolkit.Mvvm.Input;
+using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
@@ -6,10 +9,58 @@ using SyncClipboard.Core.ViewModels.Sub;
 
 namespace SyncClipboard.Core.ViewModels;
 
-internal sealed class HistoryRecordActions(HistoryManager historyManager, ProfileActionBuilder profileActionBuilder,
+public sealed partial class HistoryRecordActions(HistoryManager historyManager, ProfileActionBuilder profileActionBuilder,
     LocalClipboardSetter localClipboardSetter, IProfileEnv profileEnv, IServiceProvider services, ILogger logger,
-    HistoryOperationRunner operations, Action<string> notify)
+    HistoryOperationRunner operations, HistoryNotifications notifications, ConfigManager configManager)
 {
+    [RelayCommand]
+    public Task ChangeStarStatus(HistoryRecordVM record)
+    {
+        var entity = record.ToHistoryRecord();
+        entity.Stared = !record.Stared;
+        return historyManager.UpdateHistoryProperty(entity);
+    }
+
+    [RelayCommand]
+    public Task ChangePinStatus(HistoryRecordVM record)
+    {
+        var entity = record.ToHistoryRecord();
+        entity.Pinned = !record.Pinned;
+        return historyManager.UpdateHistoryProperty(entity);
+    }
+
+    public async Task SetTitleAsync(HistoryRecordKey key, string title)
+    {
+        await historyManager.SetTitleAsync(key, title);
+        if (await historyManager.GetSyncSnapshotAsync(key) is not { IsDeleted: false })
+            throw new InvalidOperationException(I18n.Strings.HistoryExportRemoved);
+    }
+
+    public List<MenuItem> BuildDiagnosticActions(HistoryRecordVM record)
+    {
+        var actions = new List<MenuItem>();
+        var isDiagnoseMode = configManager.GetConfig<ProgramConfig>().DiagnoseMode;
+        if (isDiagnoseMode)
+        {
+            actions.Add(new MenuItem($"Hash: {record.Hash}", async () =>
+            {
+                try
+                {
+                    var profile = new TextProfile(record.Hash);
+                    await operations.RunAsync(
+                        "copy history hash",
+                        token => localClipboardSetter.Set(profile, token));
+                }
+                catch (Exception ex)
+                {
+                    await logger.WriteAsync("Failed to copy history hash:", ex.Message);
+                }
+            }));
+        }
+
+        return actions;
+    }
+
     // Copy, drag, the action menu and the recommended action must agree when an attachment disappears.
     internal async Task<Profile?> GetLocalProfileAsync(HistoryRecordVM row, CancellationToken token)
     {
@@ -32,7 +83,7 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
             {
                 if (!record.IsLocalFileReady || await GetLocalProfileAsync(record, token) is not { } profile)
                 {
-                    notify(I18n.Strings.RecommendedActionFileUnavailable);
+                    notifications.Show(I18n.Strings.RecommendedActionFileUnavailable);
                     return;
                 }
 
@@ -40,7 +91,7 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
                 token.ThrowIfCancellationRequested();
                 if (action?.Action is not { } execute)
                 {
-                    notify(I18n.Strings.NoRecommendedAction);
+                    notifications.Show(I18n.Strings.NoRecommendedAction);
                     return;
                 }
 
@@ -50,7 +101,7 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
         catch (Exception ex)
         {
             await logger.WriteAsync("Failed to execute recommended history action:", ex.Message);
-            notify(string.Format(I18n.Strings.OperationFailedRetryMessage, ex.Message));
+            notifications.Show(string.Format(I18n.Strings.OperationFailedRetryMessage, ex.Message));
         }
     }
 
@@ -101,7 +152,7 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
         var profile = record.ToProfile();
         if (!await profile.IsLocalDataValid(false, token))
         {
-            notify(I18n.Strings.UnableToCopyByMissingFile);
+            notifications.Show(I18n.Strings.UnableToCopyByMissingFile);
             return;
         }
 
@@ -122,7 +173,7 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
     {
         if (await GetLocalProfileAsync(record, token) is not { } profile)
         {
-            notify(I18n.Strings.UnableToCopyByMissingFile);
+            notifications.Show(I18n.Strings.UnableToCopyByMissingFile);
             return false;
         }
 

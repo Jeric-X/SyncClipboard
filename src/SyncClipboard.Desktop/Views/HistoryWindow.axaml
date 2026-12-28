@@ -152,7 +152,7 @@
                               Margin="0"
                               HorizontalAlignment="Center"
                               VerticalAlignment="Center"
-                              IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}"
+                              IsVisible="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}"
                               IsChecked="{Binding IsSelected, Mode=OneWay}"
                               Click="RecordSelectionCheckBox_Click" />
                     <ContentControl Grid.Column="1"
@@ -162,7 +162,7 @@
                     <DockPanel Grid.Column="2">
                         <controls:HistoryInlineTagsView DockPanel.Dock="Right"
                                                         Tags="{Binding PreviewTags}"
-                                                        PinnedTags="{Binding #_HistoryWindow.ViewModel.PinnedTags}"
+                                                        PinnedTags="{Binding #_HistoryWindow.ViewModel.Filters.PinnedTags}"
                                                         ViewModel="{Binding #_HistoryWindow.ViewModel}"
                                                         IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}" />
                         <StackPanel Margin="10,4,0,4" VerticalAlignment="Center">
@@ -192,7 +192,7 @@
                             VerticalAlignment="Center"
                             Padding="6,0,0,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <StackPanel Classes="RowActions" Classes.Selecting="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}">
+                            <StackPanel Classes="RowActions" Classes.Selecting="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}">
                                 <views:RecordControlBar Margin="0,0,8,0"
                                                         IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}"
                                                         Record="{Binding .}"
@@ -274,11 +274,11 @@
                                     CornerRadius="6"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Top"
-                                    IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}">
+                                    IsVisible="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}">
                                 <CheckBox Margin="0"
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
-                                          IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}"
+                                          IsVisible="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}"
                                           IsChecked="{Binding IsSelected, Mode=OneWay}"
                                           Click="RecordSelectionCheckBox_Click" />
 
@@ -442,14 +442,14 @@
                          CornerRadius="10"
                          Height="34"
                          VerticalContentAlignment="Center"
-                         Text="{Binding SearchText}"
+                         Text="{Binding Filters.SearchText}"
                          PlaceholderText="{x:Static i18n:Strings.HistorySearchPlaceholder}">
                     <TextBox.InnerRightContent>
                         <Button x:Name="_ClearSearch"
                                 Classes="HistoryAction"
                                 Margin="0,0,4,0"
                                 VerticalAlignment="Center"
-                                IsVisible="{Binding SearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                IsVisible="{Binding Filters.SearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                 ToolTip.Tip="{x:Static i18n:Strings.HistoryClearSearch}"
                                 AutomationProperties.Name="{x:Static i18n:Strings.HistoryClearSearch}"
                                 Click="ClearSearch_Click">
@@ -479,16 +479,16 @@
                 <Button Classes="HistoryAction"
                         Width="32"
                         Height="32"
-                        Command="{Binding RefreshCommand}"
+                        Command="{Binding Browser.RefreshCommand}"
                         ToolTip.Tip="{x:Static i18n:Strings.Refresh}">
                     <Grid>
-                        <ui:FAFontIcon Glyph="&#xE72C;" FontFamily="{StaticResource SymbolThemeFontFamily}" IsVisible="{Binding !IsLoading}" />
+                        <ui:FAFontIcon Glyph="&#xE72C;" FontFamily="{StaticResource SymbolThemeFontFamily}" IsVisible="{Binding !Browser.IsLoading}" />
                         <ui:FAProgressRing Width="16"
                                            Height="16"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
-                                           IsActive="{Binding IsLoading}"
-                                           IsVisible="{Binding IsLoading}" />
+                                           IsActive="{Binding Browser.IsLoading}"
+                                           IsVisible="{Binding Browser.IsLoading}" />
                     </Grid>
                 </Button>
                 <Button Classes="HistoryAction"
@@ -513,7 +513,7 @@
                               Classes="FontIcon"
                               Width="28"
                               Height="28"
-                              IsChecked="{Binding OnlyShowStarred, Mode=TwoWay}">
+                              IsChecked="{Binding Filters.OnlyShowStarred, Mode=TwoWay}">
                     <ui:FAFontIcon Glyph="&#xE734;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </ToggleButton>
                 <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.PreviewPanel}"
@@ -538,10 +538,10 @@
                             <ui:FAMenuFlyoutSeparator />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowSyncStatus}" IsChecked="{Binding ShowSyncState, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagBar}" IsChecked="{Binding ShowTagBar, Mode=TwoWay}" />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagCounts}" IsChecked="{Binding ShowTagCounts, Mode=TwoWay}" />
+                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagBar}" IsChecked="{Binding Filters.ShowTagBar, Mode=TwoWay}" />
+                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagCounts}" IsChecked="{Binding Filters.ShowTagCounts, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.SortByLastAccessed}" IsChecked="{Binding SortByLastAccessed, Mode=TwoWay}" />
+                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.SortByLastAccessed}" IsChecked="{Binding Filters.SortByLastAccessed, Mode=TwoWay}" />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.CompactListWhenPreview}" IsChecked="{Binding CompactListWhenPreview, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowCaretPosition}" IsChecked="{Binding Placement.FollowCaretPosition, Mode=TwoWay}" />
@@ -574,8 +574,8 @@
               RowDefinitions="*,38,Auto"
               Margin="0,0,0,8">
             <ListBox x:Name="_Categories"
-                     ItemsSource="{Binding Categories.Options}"
-                     SelectedItem="{Binding Categories.SelectedOption, Mode=OneWay}"
+                     ItemsSource="{Binding Filters.Categories.Options}"
+                     SelectedItem="{Binding Filters.Categories.SelectedOption, Mode=OneWay}"
                      SelectionChanged="Category_SelectionChanged"
                      Margin="7,0"
                      Background="Transparent"
@@ -681,21 +681,21 @@
                                TextTrimming="CharacterEllipsis" />
                 </Grid>
             </Button>
-            <Grid Grid.Row="2" Margin="9,4,9,0" IsVisible="{Binding Categories.ShowTransfersButton}">
-                <Border CornerRadius="8" Background="{DynamicResource HistoryActiveCategory}" IsVisible="{Binding Categories.IsTransferring}" />
+            <Grid Grid.Row="2" Margin="9,4,9,0" IsVisible="{Binding Filters.Categories.ShowTransfersButton}">
+                <Border CornerRadius="8" Background="{DynamicResource HistoryActiveCategory}" IsVisible="{Binding Filters.Categories.IsTransferring}" />
                 <Button Classes="HistoryAction"
                         HorizontalAlignment="Stretch"
                         Width="NaN"
                         Height="34"
                         Padding="9,0"
                         HorizontalContentAlignment="Stretch"
-                        Command="{Binding Categories.ShowTransfersCommand}"
+                        Command="{Binding Filters.Categories.ShowTransfersCommand}"
                         x:Name="_Transfers"
                         ToolTip.Tip="{x:Static i18n:Strings.HistoryFilterTransferring}"
                         AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterTransferring}">
                     <Grid ColumnDefinitions="20,*">
                         <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                       Glyph="{Binding Categories.Transfers.Glyph}"
+                                       Glyph="{Binding Filters.Categories.Transfers.Glyph}"
                                        FontSize="15"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center" />
@@ -715,7 +715,7 @@
               Grid.Column="1"
               Margin="0,0,12,8"
               ColumnDefinitions="*,Auto"
-              IsVisible="{Binding HasTagFilters}"
+              IsVisible="{Binding Filters.HasTagFilters}"
               Background="Transparent">
             <Grid.ContextFlyout>
                 <ui:FAMenuFlyout Opening="HistoryFlyout_Opening">
@@ -729,7 +729,7 @@
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
                 </ScrollViewer.Resources>
-                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{Binding TagOptions}" LayoutUpdated="TagFilterItems_LayoutUpdated">
+                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{Binding Filters.TagOptions}" LayoutUpdated="TagFilterItems_LayoutUpdated">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <WrapPanel LineSpacing="6" />
@@ -762,7 +762,7 @@
                         Margin="8,0,0,0"
                         VerticalAlignment="Top">
                 <ToggleButton Classes="FontIcon"
-                              IsChecked="{Binding MultiTagFilter, Mode=TwoWay}"
+                              IsChecked="{Binding Filters.MultiTagFilter, Mode=TwoWay}"
                               ToolTip.Tip="{x:Static i18n:Strings.HistoryTagsMultiSelect}"
                               AutomationProperties.Name="{x:Static i18n:Strings.HistoryTagsMultiSelect}">
                     <ui:FAFontIcon Glyph="&#xE762;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
@@ -793,12 +793,9 @@
                          Background="Transparent"
                          CornerRadius="12"
                          Padding="4"
-                         ItemsSource="{Binding HistoryItems}"
+                         ItemsSource="{Binding Browser.HistoryItems}"
                          SelectionMode="Single"
                          AutoScrollToSelectedItem="False"
-                         ContainerPrepared="ListBox_ContainerPrepared"
-                         ContainerClearing="ListBox_ContainerClearing"
-                         DoubleTapped="ListBox_DoubleTapped"
                          HorizontalAlignment="Stretch" />
             </Border>
             <StackPanel HorizontalAlignment="Center"
@@ -806,7 +803,7 @@
                         Spacing="10"
                         Opacity="0.6"
                         IsHitTestVisible="False"
-                        IsVisible="{Binding #_HistoryWindow.ViewModel.IsEmpty}">
+                        IsVisible="{Binding #_HistoryWindow.ViewModel.Browser.IsEmpty}">
                 <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
                                Glyph="&#xE8C8;"
                                FontSize="28"
@@ -839,21 +836,21 @@
                                    Grid.Column="2"
                                    IsVisible="{Binding ShowPreviewPanel}"
                                    ViewModel="{Binding $parent[Window].DataContext, x:DataType=vm:HistoryViewModel}"
-                                   SelectedItem="{Binding PreviewedHistoryItem, Mode=OneWay}" />
+                                   SelectedItem="{Binding Selection.PreviewedHistoryItem, Mode=OneWay}" />
             <Border Grid.Row="1"
                     Grid.ColumnSpan="3"
                     Margin="0,8,0,0"
                     Padding="8,3"
                     CornerRadius="12"
                     Background="{DynamicResource HistorySurface}"
-                    IsVisible="{Binding IsMultiSelecting}">
+                    IsVisible="{Binding Selection.IsMultiSelecting}">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="40">
                     <Button Classes="HistoryAction"
                             Width="NaN"
                             Height="32"
                             Padding="6,0"
                             CornerRadius="8"
-                            Command="{Binding ToggleCurrentFilterSelectionCommand}"
+                            Command="{Binding Selection.ToggleCurrentFilterSelectionCommand}"
                             AutomationProperties.Name="{x:Static i18n:Strings.HistoryMultiSelectAll}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <TextBlock x:Name="_SelectAllIcon"
@@ -874,8 +871,8 @@
                                                            Background="Transparent"
                                                            DefaultLabelPosition="Right">
                         <controls:HistoryMultiSelectCommandBar.Content>
-                            <TextBlock Text="{Binding SelectionStatus}"
-                                       ToolTip.Tip="{Binding SelectionStatus}"
+                            <TextBlock Text="{Binding Selection.SelectionStatus}"
+                                       ToolTip.Tip="{Binding Selection.SelectionStatus}"
                                        FontSize="13"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
@@ -884,7 +881,7 @@
                                        TextTrimming="CharacterEllipsis" />
                         </controls:HistoryMultiSelectCommandBar.Content>
                         <controls:HistoryMultiSelectCommandBar.PrimaryCommands>
-                            <CommandBarButton Label="{Binding SelectionStarLabel}" Command="{Binding ConfirmToggleSelectedStarredCommand}">
+                            <CommandBarButton Label="{Binding Selection.SelectionStarLabel}" Command="{Binding Selection.ConfirmToggleSelectedStarredCommand}">
                                 <CommandBarButton.Icon>
                                     <TextBlock x:Name="_ToggleStarIcon"
                                                Text="&#xE734;"
@@ -892,17 +889,17 @@
                                                FontSize="16" />
                                 </CommandBarButton.Icon>
                             </CommandBarButton>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryTagsEdit}" IsEnabled="{Binding HasSelectedRecords}" Click="EditTags_Click">
+                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryTagsEdit}" IsEnabled="{Binding Selection.HasSelectedRecords}" Click="EditTags_Click">
                                 <CommandBarButton.Icon>
                                     <TextBlock Text="&#xE8EC;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
                                 </CommandBarButton.Icon>
                             </CommandBarButton>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryExportSelected}" Command="{Binding ExportSelectedCommand}">
+                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryExportSelected}" Command="{Binding Selection.ExportSelectedCommand}">
                                 <CommandBarButton.Icon>
                                     <TextBlock Text="&#xE74E;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
                                 </CommandBarButton.Icon>
                             </CommandBarButton>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectDelete}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" Command="{Binding ConfirmDeleteSelectedCommand}">
+                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectDelete}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" Command="{Binding Selection.ConfirmDeleteSelectedCommand}">
                                 <CommandBarButton.Icon>
                                     <TextBlock Text="&#xE74D;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
                                 </CommandBarButton.Icon>
@@ -919,7 +916,7 @@
                             CornerRadius="14"
                             ToolTip.Tip="{x:Static i18n:Strings.HistoryMultiSelectExit}"
                             AutomationProperties.Name="{x:Static i18n:Strings.HistoryMultiSelectExit}"
-                            Command="{Binding ExitMultiSelectCommand}">
+                            Command="{Binding Selection.ExitMultiSelectCommand}">
                         <Border Width="26"
                                 Height="26"
                                 CornerRadius="13"
@@ -937,8 +934,8 @@
                       Margin="{Binding #_ListBox.Bounds.Height, Converter={x:Static vc:FuncConverter.CalculateInfoBarMargin}}"
                       HorizontalAlignment="Center"
                       VerticalAlignment="Bottom"
-                      IsOpen="{Binding ShowInfoBar}"
-                      Message="{Binding InfoBarMessage}"
+                      IsOpen="{Binding Notifications.ShowInfoBar}"
+                      Message="{Binding Notifications.InfoBarMessage}"
                       Severity="Warning"
                       IsClosable="True" />
     </Grid>

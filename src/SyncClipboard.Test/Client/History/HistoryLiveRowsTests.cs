@@ -16,6 +16,30 @@ public class HistoryLiveRowsTests
     private CancellationToken Token => TestContext.CancellationTokenSource.Token;
 
     [TestMethod]
+    public async Task ClosingDuringRefreshDoesNotReopenTheResultSet()
+    {
+        await using var fixture = await Fixture.CreateAsync(Token);
+        await fixture.LoadAsync();
+        var browser = fixture.ViewModel.Browser;
+        var first = fixture.Records[0];
+        await fixture.DatabaseLock.WaitAsync(Token);
+        var refresh = browser.Refresh();
+        try
+        {
+            browser.Dispose();
+        }
+        finally
+        {
+            fixture.DatabaseLock.Release();
+        }
+
+        await refresh.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        fixture.Window.Verify(window => window.ScrollToTop(), Times.Never);
+        Assert.AreSame(first, fixture.Records[0]);
+        fixture.Logger.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
     public async Task DelayedPageKeepsLatestEditAndCannotRestoreDeletedRows()
     {
         await using var fixture = await Fixture.CreateAsync(Token);
@@ -29,11 +53,11 @@ public class HistoryLiveRowsTests
         try
         {
             updated.Title = "changed";
-            model.RecordEntityUpdated(updated);
+            model.Browser.RecordEntityUpdated(updated);
             updated.Title = "latest";
-            model.RecordEntityUpdated(updated);
-            model.RecordEntityUpdated(removed);
-            model.OnHistoryRemoved(removed);
+            model.Browser.RecordEntityUpdated(updated);
+            model.Browser.RecordEntityUpdated(removed);
+            model.Browser.OnHistoryRemoved(removed);
         }
         finally
         {
@@ -41,13 +65,13 @@ public class HistoryLiveRowsTests
         }
 
         await reload.WaitAsync(TimeSpan.FromSeconds(5), Token);
-        Assert.HasCount(19, model.HistoryItems);
-        Assert.AreEqual("latest", model.HistoryItems.Single(item => item.Hash == updated.Hash).Title);
+        Assert.HasCount(19, model.Browser.HistoryItems);
+        Assert.AreEqual("latest", model.Browser.HistoryItems.Single(item => item.Hash == updated.Hash).Title);
         removed.IsDeleted = true;
-        model.RecordEntityUpdated(removed);
-        Assert.IsFalse(model.HistoryItems.Any(item => item.Hash == removed.Hash));
-        await model.NotifyScrollPositionAsync(10, 10, 19);
-        Assert.HasCount(39, model.HistoryItems.Select(item => item.Key).Distinct().ToArray());
+        model.Browser.RecordEntityUpdated(removed);
+        Assert.IsFalse(model.Browser.HistoryItems.Any(item => item.Hash == removed.Hash));
+        await model.Browser.NotifyScrollPositionAsync(10, 10, 19);
+        Assert.HasCount(39, model.Browser.HistoryItems.Select(item => item.Key).Distinct().ToArray());
         fixture.Logger.VerifyNoOtherCalls();
     }
 
@@ -60,19 +84,19 @@ public class HistoryLiveRowsTests
         var model = fixture.ViewModel;
         var row = fixture.Records[10];
         var first = fixture.Records[0];
-        model.SelectedItem = row;
+        model.Selection.SelectedItem = row;
         var changed = row.ToHistoryRecord();
         changed.LastAccessed = first.LastAccessed;
-        model.RecordEntityUpdated(changed);
-        Assert.AreSame(row, model.HistoryItems[0]);
-        Assert.AreSame(first, model.HistoryItems[1]);
+        model.Browser.RecordEntityUpdated(changed);
+        Assert.AreSame(row, model.Browser.HistoryItems[0]);
+        Assert.AreSame(first, model.Browser.HistoryItems[1]);
         Assert.AreEqual(first.FullDateTime, row.FullDateTime);
-        Assert.AreSame(row, model.SelectedItem);
+        Assert.AreSame(row, model.Selection.SelectedItem);
 
         changed.LastAccessed = first.LastAccessed.AddMinutes(-5).AddSeconds(1);
-        model.RecordEntityUpdated(changed);
-        Assert.AreSame(row, model.HistoryItems[5]);
-        Assert.AreSame(row, model.SelectedItem);
+        model.Browser.RecordEntityUpdated(changed);
+        Assert.AreSame(row, model.Browser.HistoryItems[5]);
+        Assert.AreSame(row, model.Selection.SelectedItem);
         Assert.AreEqual(changed.LastAccessed, row.ToHistoryRecord().LastAccessed);
         fixture.Logger.VerifyNoOtherCalls();
     }
@@ -84,17 +108,17 @@ public class HistoryLiveRowsTests
         var model = fixture.ViewModel;
         await fixture.LoadAsync();
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        model.PropertyChanged += (_, e) =>
+        model.Browser.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(model.IsLoading) && !model.IsLoading)
+            if (e.PropertyName == nameof(model.Browser.IsLoading) && !model.Browser.IsLoading)
                 loaded.TrySetResult();
         };
-        foreach (var item in model.HistoryItems.ToArray())
-            model.OnHistoryRemoved(item.ToHistoryRecord());
+        foreach (var item in model.Browser.HistoryItems.ToArray())
+            model.Browser.OnHistoryRemoved(item.ToHistoryRecord());
 
         await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
-        Assert.HasCount(20, model.HistoryItems);
-        Assert.AreEqual("record 20", model.HistoryItems[0].Text);
+        Assert.HasCount(20, model.Browser.HistoryItems);
+        Assert.AreEqual("record 20", model.Browser.HistoryItems[0].Text);
         fixture.Logger.VerifyNoOtherCalls();
     }
 

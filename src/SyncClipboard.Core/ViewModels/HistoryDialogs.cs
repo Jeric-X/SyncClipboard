@@ -32,7 +32,7 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
 
     public Task EditRecordShortcutAsync(HistoryRecordVM record, Func<HistoryRecordShortcutEditor, Task<bool>> show)
     {
-        if (history.IsMultiSelecting)
+        if (history.Selection.IsMultiSelecting)
             return Task.CompletedTask;
         return RunAsync(Strings.RecordPasteShortcut, async () =>
         {
@@ -47,39 +47,39 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
 
     public Task EditTitleAsync(HistoryRecordVM record, Func<string, string?, Task<string?>> show)
     {
-        if (history.IsMultiSelecting)
+        if (history.Selection.IsMultiSelecting)
             return Task.CompletedTask;
         var title = record.TitleActionText;
         return RunAsync(title, async () =>
         {
             // An empty string clears an existing title. Only null means cancellation.
             if (await show(title, record.Title) is { } text)
-                await history.SetTitleAsync(record.Key, text);
+                await history.Actions.SetTitleAsync(record.Key, text);
         });
     }
 
     public Task RenameTagAsync(string name, Func<HistoryTagRenameViewModel, Task> show) =>
-        RunAsync(Strings.HistoryTagRename, () => show(new(name, (next, merge) => history.RenameTagAsync(name, next, merge))));
+        RunAsync(Strings.HistoryTagRename, () => show(new(name, (next, merge) => history.Filters.RenameTagAsync(name, next, merge))));
 
     public Task DeleteTagAsync(string name) => RunAsync(Strings.HistoryTagDelete, async () =>
     {
         var prompt = string.Format(Strings.HistoryTagDeleteConfirmation, name);
         if (await messages.ShowConfirmationAsync(Strings.HistoryTagDelete, prompt))
-            await history.DeleteTagAsync(name);
+            await history.Filters.DeleteTagAsync(name);
     });
 
     public Task EditTagBarAsync(Func<HistoryTagBarSettingsViewModel, Func<Task>, Task> show) =>
         RunAsync(Strings.HistoryTagBarSettings, async () =>
         {
             var counts = await manager.GetTagCountsAsync();
-            var editor = new HistoryTagBarSettingsViewModel(counts, history.PinnedTags, history.ShowTagCounts);
-            await show(editor, () => history.SetPinnedTagsAsync(editor.PinnedNames));
+            var editor = new HistoryTagBarSettingsViewModel(counts, history.Filters.PinnedTags, history.Filters.ShowTagCounts);
+            await show(editor, () => history.Filters.SetPinnedTagsAsync(editor.PinnedNames));
         }, focusSearch: false);
 
     public Task EditTagsAsync(Func<HistoryTagEditorViewModel, Func<Task>, Task> show, bool focusSearch) =>
         RunAsync(Strings.HistoryTagsEdit, async () =>
         {
-            var keys = history.GetTagEditSelection();
+            var keys = history.Selection.GetTagEditSelection();
             var assignments = keys.Length == 0 ? [] : await manager.GetTagAssignmentsAsync(keys);
             if (assignments.Count == 0)
             {
@@ -87,20 +87,20 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
                 return;
             }
             var counts = await manager.GetTagCountsAsync();
-            var editor = new HistoryTagEditorViewModel(counts.Keys, assignments, history.PinnedTags);
+            var editor = new HistoryTagEditorViewModel(counts.Keys, assignments, history.Filters.PinnedTags);
             await show(editor, () => manager.EditTagsAsync(keys, editor.Added, editor.Removed));
         }, focusSearch);
 
     public Task ShowTagPickerAsync(Func<HistoryRecordVM, HistoryTagPickerViewModel, CancellationToken, Task> show)
     {
-        if (history.IsMultiSelecting || history.SelectedItem is not { } record)
+        if (history.Selection.IsMultiSelecting || history.Selection.SelectedItem is not { } record)
             return Task.CompletedTask;
         return RunAsync(Strings.HistoryTagsEdit, async () =>
         {
             // A refresh can replace the row with a new instance for the same key.
-            HistoryRecordVM? CurrentRow() => !history.IsMultiSelecting && history.SelectedItem?.Key == record.Key
-                ? history.SelectedItem : null;
-            var picker = await history.CreateTagPickerAsync(record.Key);
+            HistoryRecordVM? CurrentRow() => !history.Selection.IsMultiSelecting && history.Selection.SelectedItem?.Key == record.Key
+                ? history.Selection.SelectedItem : null;
+            var picker = await history.Filters.CreateTagPickerAsync(record.Key);
             if (picker is null || CurrentRow() is not { } current)
                 return;
 
@@ -110,8 +110,8 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
                 if (CurrentRow() is null)
                     lifetime.Cancel();
             }
-            history.PropertyChanged += SelectionChanged;
-            using var subscription = new ScopeGuard(() => history.PropertyChanged -= SelectionChanged);
+            history.Selection.PropertyChanged += SelectionChanged;
+            using var subscription = new ScopeGuard(() => history.Selection.PropertyChanged -= SelectionChanged);
             await show(current, picker, lifetime.Token);
         }, focusSearch: false);
     }
@@ -122,17 +122,17 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
         // Only one content dialog may be open. Reopen from saved settings after editing or confirming.
         while (true)
         {
-            var model = new HistoryCategoryManagerViewModel(history.Categories);
+            var model = new HistoryCategoryManagerViewModel(history.Filters.Categories);
             await showManager(model);
             switch (model.Next)
             {
                 case HistoryCategoryRequest.Edit edit:
-                    await showEditor(history.CreateCategoryEditor(edit.Rule));
+                    await showEditor(history.Filters.CreateCategoryEditor(edit.Rule));
                     break;
                 case HistoryCategoryRequest.Delete delete:
                     var prompt = string.Format(Strings.HistoryCategoryConfirm, delete.Rule.Name);
                     if (await messages.ShowConfirmationAsync(Strings.HistoryCategoryDelete, prompt))
-                        history.Categories.Delete(delete.Rule);
+                        history.Filters.Categories.Delete(delete.Rule);
                     break;
                 default:
                     return;

@@ -12,12 +12,12 @@ public partial class HistoryViewModel
     private HistoryRecordKey[]? numberedQuickActionRecords;
     internal Task? ActiveQuickAction { get; private set; }
 
-    public bool ShowingQuickActionHints => hintConfig is not null && SelectedFilter != HistoryFilterType.Transferring;
+    public bool ShowingQuickActionHints => hintConfig is not null && Filters.SelectedFilter != HistoryFilterType.Transferring;
 
     private void UpdateQuickActionPrefix(HistoryShortcutConfig config, Hotkey modifiers)
     {
         var prefix = config.GetShortcut(HistoryShortcutAction.QuickActionPrefix);
-        if (IsMultiSelecting || prefix == Hotkey.Nothing || !prefix.Keys.All(modifiers.Keys.Contains))
+        if (Selection.IsMultiSelecting || prefix == Hotkey.Nothing || !prefix.Keys.All(modifiers.Keys.Contains))
         {
             ClearQuickActionHints();
             return;
@@ -32,9 +32,9 @@ public partial class HistoryViewModel
 
     public void RefreshQuickActionHints()
     {
-        if (hintConfig is null || SelectedFilter == HistoryFilterType.Transferring || Volatile.Read(ref pendingReloads) > 0)
+        if (hintConfig is null || Filters.SelectedFilter == HistoryFilterType.Transferring || Browser.IsReloading)
             return;
-        if (IsMultiSelecting || HasModalOperation)
+        if (Selection.IsMultiSelecting || HasModalOperation)
         {
             ClearQuickActionHints();
             return;
@@ -44,7 +44,7 @@ public partial class HistoryViewModel
         if (numberedQuickActionRecords is null)
         {
             // Layout can still expose containers from before a reload.
-            if (visible.Count == 0 || visible.Take(9).Any(row => !allHistoryItems.Contains(row, ReferenceEqualityComparer.Instance)))
+            if (visible.Count == 0 || visible.Take(9).Any(row => !Browser.HistoryItems.Contains(row, ReferenceEqualityComparer.Instance)))
                 return;
             numberedQuickActionRecords = visible.Take(9).Select(row => row.Key).ToArray();
         }
@@ -92,10 +92,10 @@ public partial class HistoryViewModel
         visibleQuickActionRecords = null;
     }
 
-    partial void OnIsMultiSelectingChanged(bool value)
+    private void ResetNumberedActions()
     {
-        if (value)
-            ClearQuickActionHints();
+        numberedQuickActionRecords = null;
+        ClearVisibleHints();
     }
 
     private void ClearQuickActionHints()
@@ -118,43 +118,23 @@ public partial class HistoryViewModel
         if (!target.HasValue)
             return false;
         if (ActiveQuickAction is not { IsCompleted: false })
-            ActiveQuickAction = RunQuickActionAsync(config.QuickAction, target.Value, hotkey);
+            ActiveQuickAction = Clipboard.RunQuickActionAsync(config.QuickAction, target.Value, hotkey);
         return true;
     }
 
     public void UpdateQuickActionModifiers(Hotkey modifiers)
     {
-        if (HasModalOperation || IsMultiSelecting || modifiers == Hotkey.Nothing)
+        if (HasModalOperation || Selection.IsMultiSelecting || modifiers == Hotkey.Nothing)
             ClearQuickActionHints();
         else
             UpdateQuickActionPrefix(_configManager.GetConfig<HistoryShortcutConfig>(), modifiers);
     }
 
-    private async Task RunQuickActionAsync(HistoryQuickAction action, HistoryRecordKey target, Hotkey hotkey)
+    private void RemoveRecordShortcut(HistoryRecordKey key)
     {
-        try
-        {
-            var paste = action == HistoryQuickAction.Paste && Clipboard.TryReleasePasteShortcut(hotkey);
-            var record = await Operations.RunAsync("load history record",
-                token => historyManager.GetHistoryRecord(target.Hash, target.Type, token), canceledResult: null);
-            if (record is { IsDeleted: false })
-                await HandleCopyButtonAsync(new HistoryRecordVM(record), paste);
-        }
-        catch (Exception ex)
-        {
-            await logger.WriteAsync("Failed to run history quick action:", ex.Message);
-        }
-    }
-
-    private void RemoveRecordShortcut(HistoryRecord record)
-    {
-        var key = HistoryRecordKey.From(record);
-        _ = _threadDispatcher.RunOnMainThreadAsync(() =>
-        {
-            var config = _configManager.GetConfig<HistoryShortcutConfig>();
-            if (config.RecordShortcuts.Any(binding => binding.Record == key))
-                _configManager.SetConfig(config.SetRecordShortcut(key, Hotkey.Nothing));
-        });
+        var config = _configManager.GetConfig<HistoryShortcutConfig>();
+        if (config.RecordShortcuts.Any(binding => binding.Record == key))
+            _configManager.SetConfig(config.SetRecordShortcut(key, Hotkey.Nothing));
     }
 
     public HistoryRecordShortcutEditor CreateRecordShortcutEditor(HistoryRecordKey record) => new(_configManager, historyManager, record);

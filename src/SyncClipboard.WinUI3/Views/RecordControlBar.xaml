@@ -16,7 +16,7 @@
             <FontIcon Glyph="&#xE783;" />
         </Button>
         <!--  Sync buttons container  -->
-        <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(ViewModel.EnableSyncHistory), Mode=OneWay}">
+        <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(ViewModel.Transfers.EnableSyncHistory), Mode=OneWay}">
             <Button Click="DownloadButtonClicked" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(Record.ShowDownloadButton), Mode=OneWay}">
                 <FontIcon Glyph="&#xE896;" />
             </Button>

@@ -48,7 +48,7 @@
                             Height="28"
                             Margin="4,0,0,0"
                             FontSize="14"
-                            IsVisible="{Binding !#_PreviewPanel.ViewModel.IsMultiSelecting}"
+                            IsVisible="{Binding !#_PreviewPanel.ViewModel.Selection.IsMultiSelecting}"
                             ToolTip.Tip="{Binding TitleActionText}"
                             AutomationProperties.Name="{Binding TitleActionText}"
                             Click="EditTitle_Click">
@@ -108,7 +108,7 @@
                     <ItemsControl.ItemsSource>
                         <MultiBinding Converter="{x:Static vc:FuncConverter.OrderHistoryTags}">
                             <Binding Path="PreviewTags" />
-                            <Binding Path="#_PreviewPanel.ViewModel.PinnedTags" />
+                            <Binding Path="#_PreviewPanel.ViewModel.Filters.PinnedTags" />
                         </MultiBinding>
                     </ItemsControl.ItemsSource>
                     <ItemsControl.ItemsPanel>

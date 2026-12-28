@@ -24,53 +24,39 @@ namespace SyncClipboard.Test.Client.History;
 public class HistoryQuickActionTests
 {
     private Fixture fixture = null!;
-    private readonly Mock<IHistoryWindow> window = new();
+    private Mock<IHistoryWindow> Window => fixture.Window;
     private readonly Mock<IMainWindowDialog> dialog = new(MockBehavior.Strict);
     private HistoryRecordVM[] visible = [];
     private readonly Hotkey prefix = new(Key.Ctrl, Key.Shift);
-    private ConfigurationTestServices configServices = null!;
-    private ConfigManager config = null!;
+    private ConfigManager Config => fixture.Config;
     private readonly List<string?> copied = [];
     private readonly Mock<IEventSimulator> simulator = new();
-    private ServiceProvider clipboardServices = null!;
-    private VirtualKeyboard keyboard = null!;
     private HistoryViewModel Model => fixture.ViewModel;
     public TestContext TestContext { get; set; } = null!;
 
     [TestInitialize]
     public async Task Initialize()
     {
-        fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        await fixture.LoadAsync();
-        configServices = new ConfigurationTestServices();
-        config = new ConfigManager(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), configServices.Upgrader);
-        config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = prefix } });
-        window.Setup(w => w.GetVisibleHistoryRecords()).Returns(() => visible);
-        visible = fixture.Records.Skip(4).Take(12).ToArray();
-
         var setter = new Mock<IClipboardSetter<TextProfile>>();
         setter.Setup(s => s.SetLocalClipboard(It.IsAny<ClipboardMetaInfomation>(), It.IsAny<CancellationToken>()))
             .Callback<ClipboardMetaInfomation, CancellationToken>((info, _) => copied.Add(info.Text)).Returns(Task.CompletedTask);
-        clipboardServices = new ServiceCollection().AddSingleton(setter.Object).BuildServiceProvider();
-        fixture.Dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task>>())).Returns<Func<Task>>(run => run());
-        var profileEnv = Mock.Of<IProfileEnv>(env => env.GetPersistentDir() == Path.GetTempPath());
         var permissions = Mock.Of<IPermissionProvider>(p => p.GetState(PermissionCapability.SimulateInput) == PermissionState.Available);
-        keyboard = new VirtualKeyboard(permissions, () => simulator.Object);
-        Fixture.SetField(Model, "_configManager", config);
-        Fixture.SetField(Model, "localClipboardSetter", new LocalClipboardSetter(clipboardServices, fixture.Dispatcher.Object, profileEnv));
-        Fixture.SetField(Model, "window", window.Object);
-        Fixture.SetField(Model, "keyboard", keyboard);
+        fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token, services =>
+        {
+            services.AddSingleton(setter.Object);
+            services.AddSingleton(_ => new VirtualKeyboard(permissions, () => simulator.Object));
+            services.AddSingleton(sp => new LocalClipboardSetter(sp, sp.GetRequiredService<IThreadDispatcher>(),
+                Mock.Of<IProfileEnv>(env => env.GetPersistentDir() == Path.GetTempPath())));
+        });
+        fixture.Dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task>>())).Returns<Func<Task>>(run => run());
+        Config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = prefix } });
+        await fixture.LoadAsync();
+        visible = fixture.Records.Skip(4).Take(12).ToArray();
+        Window.Setup(w => w.GetVisibleHistoryRecords()).Returns(() => visible);
     }
 
     [TestCleanup]
-    public async Task Cleanup()
-    {
-        keyboard.Dispose();
-        await clipboardServices.DisposeAsync();
-        File.Delete(config.Path);
-        configServices.Dispose();
-        await fixture.DisposeAsync();
-    }
+    public async Task Cleanup() => await fixture.DisposeAsync();
 
     [TestMethod]
     public async Task ScrollingKeepsNumberedTargetsUntilThePrefixIsReleased()
@@ -134,11 +120,11 @@ public class HistoryQuickActionTests
         var oldFirst = visible[0];
         Assert.AreEqual("1", oldFirst.QuickActionKeys.Single().Label);
 
-        window.Setup(w => w.GetVisibleHistoryRecords()).Returns(() => fixture.Records.Take(10).ToArray());
+        Window.Setup(w => w.GetVisibleHistoryRecords()).Returns(() => fixture.Records.Take(10).ToArray());
         if (switchTag)
-            Model.SelectedTags = ["Blue"];
+            Model.Filters.SelectedTags = ["Blue"];
         else
-            Model.SelectedFilter = HistoryFilterType.Starred;
+            Model.Filters.SelectedFilter = HistoryFilterType.Starred;
         visible = await WaitForNumberedViewportAsync();
         Assert.IsFalse(oldFirst.HasQuickActionKeys);
 
@@ -174,18 +160,18 @@ public class HistoryQuickActionTests
     public async Task TransfersDisableQuickActionsAndLeavingRenumbersWithThePrefixHeld()
     {
         var shortcut = new Hotkey(Key.Ctrl, Key.Shift, Key.K);
-        config.SetConfig(config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(visible[0].Key, shortcut));
+        Config.SetConfig(Config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(visible[0].Key, shortcut));
         Model.HandleKeyPress(Key.Ctrl, new Hotkey(Key.Ctrl));
         Model.HandleKeyPress(Key.Shift, prefix);
         Assert.AreEqual("2", visible[1].QuickActionKeys.Single().Label);
-        Model.SelectedFilter = HistoryFilterType.Transferring;
+        Model.Filters.SelectedFilter = HistoryFilterType.Transferring;
         Assert.IsFalse(Model.HandleKeyPress(Key._2, prefix));
         Assert.IsFalse(Model.HandleKeyPress(Key.K, prefix));
         Assert.IsFalse(visible.Any(row => row.HasQuickActionKeys));
         Assert.IsEmpty(copied);
 
-        window.Setup(w => w.GetVisibleHistoryRecords()).Returns(() => fixture.Records.ToArray());
-        Model.SelectedFilter = HistoryFilterType.All;
+        Window.Setup(w => w.GetVisibleHistoryRecords()).Returns(() => fixture.Records.ToArray());
+        Model.Filters.SelectedFilter = HistoryFilterType.All;
         await WaitForNumberedViewportAsync();
         Assert.AreEqual("2", fixture.Records[1].QuickActionKeys.Single().Label);
         Assert.IsTrue(Model.HandleKeyPress(Key._2, prefix));
@@ -213,8 +199,7 @@ public class HistoryQuickActionTests
         var editor = Model.CreateRecordShortcutEditor(key);
         editor.EditingShortcut = new(Key.F7);
         Assert.IsTrue(await editor.TrySaveAsync(dialog.Object));
-        config = new ConfigManager(config.Path, configServices.Upgrader);
-        Fixture.SetField(Model, "_configManager", config);
+        Config.Reload();
 
         using (Model.HoldForModalOperation())
             Assert.IsFalse(Model.HandleKeyPress(Key.F7));
@@ -251,7 +236,7 @@ public class HistoryQuickActionTests
     public async Task CopyQuickActionCopiesNumberedRecordWithoutSimulatingKeys()
     {
         var ctrl = new Hotkey(Key.Ctrl);
-        config.SetConfig(new HistoryShortcutConfig
+        Config.SetConfig(new HistoryShortcutConfig
         {
             QuickAction = HistoryQuickAction.Copy,
             Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = ctrl }
@@ -281,7 +266,7 @@ public class HistoryQuickActionTests
         Assert.IsTrue(shortcuts.CanAssign(HistoryShortcutAction.Search, search));
         shortcuts.Shortcuts[HistoryShortcutAction.Search] = search;
         shortcuts.Shortcuts[HistoryShortcutAction.TogglePreview] = new([.. modifiers.Keys, Key.NumPad1]);
-        config.SetConfig(shortcuts);
+        Config.SetConfig(shortcuts);
 
         var editor = Model.CreateRecordShortcutEditor(visible[9].Key);
         editor.EditingShortcut = search;
@@ -289,7 +274,7 @@ public class HistoryQuickActionTests
         Assert.IsFalse(await editor.TrySaveAsync(dialog.Object));
         editor.EditingShortcut = custom;
         Assert.IsTrue(await editor.TrySaveAsync(dialog.Object));
-        shortcuts = config.GetConfig<HistoryShortcutConfig>();
+        shortcuts = Config.GetConfig<HistoryShortcutConfig>();
         Assert.IsFalse(shortcuts.CanAssign(HistoryShortcutAction.Search, custom));
         Assert.IsFalse(shortcuts.CanAssign(HistoryShortcutAction.QuickActionPrefix, new(Key.Alt, Key.F)));
         Assert.IsTrue(shortcuts.CanAssign(HistoryShortcutAction.QuickActionPrefix, modifiers));
@@ -300,7 +285,7 @@ public class HistoryQuickActionTests
         Assert.AreEqual("NumPad3", visible[2].QuickActionKeys.Single().Label);
         Assert.AreEqual("1", visible[9].QuickActionKeys.Last().Label);
         Assert.IsTrue(Model.HandleKeyPress(Key._3, modifiers));
-        window.Verify(w => w.FocusSearch(), Times.Once);
+        Window.Verify(w => w.FocusSearch(), Times.Once);
         Assert.IsTrue(Model.HandleKeyPress(Key._1, modifiers));
         await Model.ActiveQuickAction!;
         Assert.IsTrue(Model.HandleKeyPress(Key._2, modifiers));
@@ -318,9 +303,9 @@ public class HistoryQuickActionTests
         var owner = new HistoryRecordKey(ProfileType.Text, 99.ToString("D64"));
         var shortcut = new Hotkey(Key.F8);
         var target = visible[0].Key;
-        var before = config.GetConfig<HistoryShortcutConfig>()
+        var before = Config.GetConfig<HistoryShortcutConfig>()
             .SetRecordShortcut(owner, shortcut).SetRecordShortcut(target, new(Key.F7));
-        config.SetConfig(before);
+        Config.SetConfig(before);
         var editor = Model.CreateRecordShortcutEditor(target);
         editor.EditingShortcut = shortcut;
         Assert.IsTrue(editor.CanSave);
@@ -330,7 +315,7 @@ public class HistoryQuickActionTests
         Assert.AreEqual(confirm, await editor.TrySaveAsync(dialog.Object));
 
         dialog.Verify(d => d.ShowConfirmationAsync(Strings.HistoryShortcutReassignTitle, message), Times.Once);
-        var saved = config.GetConfig<HistoryShortcutConfig>();
+        var saved = Config.GetConfig<HistoryShortcutConfig>();
         if (confirm)
             Assert.AreEqual(new HistoryRecordShortcut(target, shortcut), saved.RecordShortcuts.Single());
         else
@@ -343,18 +328,18 @@ public class HistoryQuickActionTests
         var shortcut = new Hotkey(Key.F8);
         var first = visible[1];
         var second = visible[2];
-        config.SetConfig(config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(first.Key, shortcut));
+        Config.SetConfig(Config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(first.Key, shortcut));
         var editor = Model.CreateRecordShortcutEditor(visible[0].Key);
         editor.EditingShortcut = shortcut;
         var firstMessage = string.Format(Strings.HistoryShortcutReassignMessage, "F8", first.Text);
         var secondMessage = string.Format(Strings.HistoryShortcutReassignMessage, "F8", second.Text);
         dialog.Setup(d => d.ShowConfirmationAsync(Strings.HistoryShortcutReassignTitle, firstMessage))
-            .Callback(() => config.SetConfig(config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(second.Key, shortcut)))
+            .Callback(() => Config.SetConfig(Config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(second.Key, shortcut)))
             .ReturnsAsync(true);
         dialog.Setup(d => d.ShowConfirmationAsync(Strings.HistoryShortcutReassignTitle, secondMessage)).ReturnsAsync(false);
 
         Assert.IsFalse(await editor.TrySaveAsync(dialog.Object));
-        Assert.AreEqual(new HistoryRecordShortcut(second.Key, shortcut), config.GetConfig<HistoryShortcutConfig>().RecordShortcuts.Single());
+        Assert.AreEqual(new HistoryRecordShortcut(second.Key, shortcut), Config.GetConfig<HistoryShortcutConfig>().RecordShortcuts.Single());
     }
 
     [TestMethod]
@@ -363,7 +348,7 @@ public class HistoryQuickActionTests
         var target = visible[0];
         var owner = visible[1];
         var shortcut = new Hotkey(Key.F8);
-        config.SetConfig(config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(owner.Key, shortcut));
+        Config.SetConfig(Config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(owner.Key, shortcut));
         var editor = Model.CreateRecordShortcutEditor(target.Key);
         editor.EditingShortcut = shortcut;
         dialog.Setup(d => d.ShowConfirmationAsync(Strings.HistoryShortcutReassignTitle, It.IsAny<string>()))
@@ -374,7 +359,7 @@ public class HistoryQuickActionTests
             });
 
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => editor.TrySaveAsync(dialog.Object));
-        Assert.AreEqual(new HistoryRecordShortcut(owner.Key, shortcut), config.GetConfig<HistoryShortcutConfig>().RecordShortcuts.Single());
+        Assert.AreEqual(new HistoryRecordShortcut(owner.Key, shortcut), Config.GetConfig<HistoryShortcutConfig>().RecordShortcuts.Single());
     }
 
     [TestMethod]
@@ -390,13 +375,13 @@ public class HistoryQuickActionTests
             owner = deleted.Key;
         }
         var shortcut = new Hotkey(Key.F8);
-        config.SetConfig(config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(owner, shortcut));
+        Config.SetConfig(Config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(owner, shortcut));
         var editor = Model.CreateRecordShortcutEditor(visible[0].Key);
         editor.EditingShortcut = shortcut;
 
         Assert.IsTrue(await editor.TrySaveAsync(dialog.Object));
         Assert.AreEqual(new HistoryRecordShortcut(visible[0].Key, shortcut),
-            config.GetConfig<HistoryShortcutConfig>().RecordShortcuts.Single());
+            Config.GetConfig<HistoryShortcutConfig>().RecordShortcuts.Single());
         dialog.VerifyNoOtherCalls();
     }
 }

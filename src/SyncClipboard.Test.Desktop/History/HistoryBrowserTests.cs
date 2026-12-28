@@ -30,6 +30,64 @@ public class HistoryBrowserTests
         .UseHeadless(new AvaloniaHeadlessPlatformOptions());
 
     [TestMethod]
+    public async Task ModifiedClicksKeepNativeSelectionInSyncThroughReloadAndExit()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
+            var list = window.FindControl<ListBox>("_ListBox")!;
+            var selection = fixture.ViewModel.Selection;
+            void Click(int index, RawInputModifiers modifiers)
+            {
+                window.UpdateLayout();
+                var row = list.ContainerFromIndex(index)!;
+                var point = row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value;
+                window.MouseMove(point);
+                window.MouseDown(point, MouseButton.Left, modifiers);
+                window.MouseUp(point, MouseButton.Left, modifiers);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                list.SelectedIndex = 0;
+                Click(2, RawInputModifiers.Control);
+                Assert.IsTrue(selection.IsMultiSelecting);
+                Assert.AreEqual(2, list.SelectedItems!.Count);
+                Click(4, RawInputModifiers.Shift);
+                Assert.AreEqual(4, list.SelectedItems!.Count);
+                var previous = fixture.Records[2];
+                await fixture.ReloadAsync();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreNotSame(previous, fixture.Records[2]);
+                Assert.AreEqual(4, list.SelectedItems!.Count);
+                foreach (var index in new[] { 0, 2, 3, 4 })
+                    Assert.IsTrue(list.SelectedItems!.Cast<object>().Any(row => ReferenceEquals(row, fixture.Records[index])));
+
+                selection.ExitMultiSelect();
+                Dispatcher.UIThread.RunJobs();
+                list.SelectedIndex = 1;
+                Assert.AreSame(fixture.Records[1], selection.PreviewedHistoryItem);
+                Assert.AreEqual(1, list.SelectedItems!.Count);
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
     [DataRow(512)]
     [DataRow(850)]
     public async Task RowActionsAppearToTheLeftWithoutMovingTheTime(int width)
@@ -83,9 +141,9 @@ public class HistoryBrowserTests
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.AddTagsAsync();
         var model = fixture.ViewModel;
-        await model.RefreshTagOptionsAsync();
+        await model.Filters.RefreshTagOptionsAsync();
         fixture.SetFilterWithoutReload(HistoryFilterType.Text);
-        model.SelectedTags = ["Red"];
+        model.Filters.SelectedTags = ["Red"];
         await fixture.ReloadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
@@ -102,7 +160,7 @@ public class HistoryBrowserTests
                 window.KeyTextInput("record 12");
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
-                Assert.AreEqual("record 12", model.SearchText);
+                Assert.AreEqual("record 12", model.Filters.SearchText);
                 Assert.IsTrue(clear.IsEffectivelyVisible);
                 var point = clear.TranslatePoint(new Rect(clear.Bounds.Size).Center, window)!.Value;
                 window.MouseDown(point, MouseButton.Left);
@@ -110,10 +168,10 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(string.Empty, search.Text);
                 Assert.IsFalse(clear.IsEffectivelyVisible);
-                Assert.AreEqual(HistoryFilterType.Text, model.SelectedFilter);
-                Assert.AreEqual("Red", model.SelectedTags.Single());
+                Assert.AreEqual(HistoryFilterType.Text, model.Filters.SelectedFilter);
+                Assert.AreEqual("Red", model.Filters.SelectedTags.Single());
                 window.KeyTextInput("next");
-                Assert.AreEqual("next", model.SearchText);
+                Assert.AreEqual("next", model.Filters.SearchText);
                 await fixture.ReloadAsync();
             }
             finally
@@ -132,8 +190,8 @@ public class HistoryBrowserTests
         await using var fixture = await Fixture.CreateAsync(token);
         var model = fixture.ViewModel;
         await fixture.AddTagsAsync();
-        await model.RefreshTagOptionsAsync();
-        var editor = model.CreateCategoryEditor();
+        await model.Filters.RefreshTagOptionsAsync();
+        var editor = model.Filters.CreateCategoryEditor();
         editor.Name = "Project";
         Assert.IsTrue(editor.TrySave(), editor.Error);
         await fixture.ReloadAsync();
@@ -150,7 +208,7 @@ public class HistoryBrowserTests
                 {
                     window.Height = i % 4 < 2 ? 622 : 300;
                     model.ShowPreviewPanel = i % 6 < 3;
-                    model.Categories.Selected = i % 2 == 0 ? model.Categories.Options[0] : model.Categories.Options[^1];
+                    model.Filters.Categories.Selected = i % 2 == 0 ? model.Filters.Categories.Options[0] : model.Filters.Categories.Options[^1];
                     await fixture.ReloadAsync();
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
@@ -173,7 +231,7 @@ public class HistoryBrowserTests
                 }
                 ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(transfers)!).Invoke();
                 Dispatcher.UIThread.RunJobs();
-                Assert.AreEqual(HistoryFilterType.Transferring, model.SelectedFilter);
+                Assert.AreEqual(HistoryFilterType.Transferring, model.Filters.SelectedFilter);
                 await fixture.ReloadAsync();
             }
             finally
@@ -193,7 +251,7 @@ public class HistoryBrowserTests
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.LoadAsync();
         var model = fixture.ViewModel;
-        var categories = model.Categories;
+        var categories = model.Filters.Categories;
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
         {
@@ -235,18 +293,18 @@ public class HistoryBrowserTests
                 Assert.AreEqual(image, categories.Options[1]);
                 Assert.AreEqual(image, list.SelectedItem);
                 Assert.AreEqual(1, list.SelectedIndex);
-                model.NavigateToPreviousFilter();
+                model.Filters.NavigateToPreviousFilter();
                 Assert.AreEqual(categories.Options[0], list.SelectedItem);
                 var transfers = window.FindControl<Button>("_Transfers")!;
                 ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(transfers)!).Invoke();
                 Dispatcher.UIThread.RunJobs();
-                Assert.AreEqual(HistoryFilterType.Transferring, model.SelectedFilter);
+                Assert.AreEqual(HistoryFilterType.Transferring, model.Filters.SelectedFilter);
                 Assert.IsNull(list.SelectedItem);
-                model.NavigateToNextFilter();
+                model.Filters.NavigateToNextFilter();
                 Assert.AreEqual(categories.Options[0], list.SelectedItem);
-                model.NavigateToPreviousFilter();
+                model.Filters.NavigateToPreviousFilter();
                 Assert.AreEqual(categories.Options[^1], list.SelectedItem);
-                model.NavigateToNextFilter();
+                model.Filters.NavigateToNextFilter();
                 Assert.AreEqual(categories.Options[0], list.SelectedItem);
                 await fixture.ReloadAsync();
             }
@@ -271,7 +329,7 @@ public class HistoryBrowserTests
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
-            var listItems = model.Categories.Options;
+            var listItems = model.Filters.Categories.Options;
             for (var i = 0; i < 16; i++)
                 listItems.Add(new HistoryCategoryOption(HistoryFilterType.Custom, $"Project {i}", ""));
             var window = new HistoryWindow(model, fixture.Logger.Object) { Height = 330 };
@@ -313,17 +371,17 @@ public class HistoryBrowserTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
         var model = fixture.ViewModel;
-        var editor = model.CreateCategoryEditor();
+        var editor = model.Filters.CreateCategoryEditor();
         editor.Name = "Bookmarks";
         Assert.IsTrue(editor.TrySave(), editor.Error);
-        var rule = model.Categories.Selected.Custom!;
+        var rule = model.Filters.Categories.Selected.Custom!;
         await fixture.ReloadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
             var owner = new Window { Width = 720, Height = 600 };
-            var manager = new HistoryCategoryManagerViewModel(model.Categories);
+            var manager = new HistoryCategoryManagerViewModel(model.Filters.Categories);
             var dialog = new HistoryCategoryManagerDialog(manager);
             var list = dialog.FindControl<ListBox>("_Rows")!;
             Point Center(Control element) => element.TranslatePoint(new Rect(element.Bounds.Size).Center, owner)!.Value;
@@ -342,18 +400,18 @@ public class HistoryBrowserTests
                 owner.UpdateLayout();
                 var checks = list.GetVisualDescendants().OfType<CheckBox>().ToArray();
                 Click(checks.Single(check => check.DataContext is HistoryCategoryRow { Option.IsCustom: true }));
-                Assert.IsFalse(model.Categories.Options.Any(option => option.IsCustom));
+                Assert.IsFalse(model.Filters.Categories.Options.Any(option => option.IsCustom));
                 Click(checks.Single(check => check.DataContext is HistoryCategoryRow { Option.Kind: HistoryFilterType.Image }));
-                Assert.IsFalse(model.Categories.Options.Any(option => option.Kind == HistoryFilterType.Image));
+                Assert.IsFalse(model.Filters.Categories.Options.Any(option => option.Kind == HistoryFilterType.Image));
                 Click(dialog.FindControl<CheckBox>("_Transfers")!);
-                Assert.IsFalse(model.Categories.ShowTransfersButton);
+                Assert.IsFalse(model.Filters.Categories.ShowTransfersButton);
                 var from = list.ContainerFromIndex(2)!.TranslatePoint(new Point(15, 20), owner)!.Value;
                 var to = Center(list.ContainerFromIndex(0)!);
                 owner.MouseDown(from, MouseButton.Left);
                 owner.MouseMove(to);
                 owner.MouseUp(to, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
-                Assert.AreEqual(HistoryFilterType.Link, model.Categories.Options[0].Kind);
+                Assert.AreEqual(HistoryFilterType.Link, model.Filters.Categories.Options[0].Kind);
                 var edit = list.GetVisualDescendants().OfType<Button>().Single(button =>
                     button.CommandParameter is HistoryCategoryRequest.Edit { Rule: not null });
                 Click(edit);
@@ -375,8 +433,8 @@ public class HistoryBrowserTests
         await using var fixture = await Fixture.CreateAsync(token);
         var model = fixture.ViewModel;
         await fixture.AddTagsAsync();
-        await model.RefreshTagOptionsAsync();
-        var editor = model.CreateCategoryEditor();
+        await model.Filters.RefreshTagOptionsAsync();
+        var editor = model.Filters.CreateCategoryEditor();
         editor.Name = "Project";
         editor.File = false;
         editor.Tags.Single(tag => tag.Name == "Red").Selected = true;
@@ -390,7 +448,7 @@ public class HistoryBrowserTests
             try
             {
                 owner.Show();
-                var dialog = new HistoryCategoryDialog(model.CreateCategoryEditor(model.Categories.Selected.Custom));
+                var dialog = new HistoryCategoryDialog(model.Filters.CreateCategoryEditor(model.Filters.Categories.Selected.Custom));
                 var result = dialog.ShowAsync(owner);
                 Dispatcher.UIThread.RunJobs();
                 var blue = dialog.GetVisualDescendants().OfType<ToggleButton>()
@@ -401,7 +459,7 @@ public class HistoryBrowserTests
                 ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(save)!).Invoke();
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(FAContentDialogResult.Primary, await result.WaitAsync(TimeSpan.FromSeconds(5), token));
-                var saved = model.Categories.Selected.Custom!;
+                var saved = model.Filters.Categories.Selected.Custom!;
                 Assert.AreEqual(ProfileTypeFilter.Text | ProfileTypeFilter.Image, saved.Types);
                 Assert.IsTrue(saved.MatchAllTags);
                 string[] expectedTags = ["Red", "Blue"];
@@ -482,7 +540,7 @@ public class HistoryBrowserTests
                     FilePath = [path]
                 });
                 fixture.Publish(record);
-                fixture.ViewModel.SelectedItem = record;
+                fixture.ViewModel.Selection.SelectedItem = record;
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 var row = window.FindControl<ListBox>("_ListBox")!.ContainerFromIndex(0)!;
@@ -491,7 +549,7 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 Assert.IsNotNull(thumbnail.Source);
-                Assert.AreSame(record, fixture.ViewModel.SelectedItem);
+                Assert.AreSame(record, fixture.ViewModel.Selection.SelectedItem);
                 File.Delete(path); // Keep the rendered thumbnail without launching a system viewer.
                 bool? handled = null;
                 row.AddHandler(InputElement.DoubleTappedEvent, (_, e) =>
@@ -533,7 +591,7 @@ public class HistoryBrowserTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.AddTagsAsync();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
         await fixture.LoadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
@@ -558,21 +616,21 @@ public class HistoryBrowserTests
                     window.UpdateLayout();
                 }
 
-                model.SelectedItem = fixture.Records[0];
+                model.Selection.SelectedItem = fixture.Records[0];
                 Layout();
                 Assert.IsTrue(list.GetVisualDescendants().OfType<RecordControlBar>().Any(bar => bar.ViewModel == model));
-                var refresh = window.GetVisualDescendants().OfType<Button>().Single(button => button.Command == model.RefreshCommand);
+                var refresh = window.GetVisualDescendants().OfType<Button>().Single(button => button.Command == model.Browser.RefreshCommand);
                 var ring = refresh.GetVisualDescendants().OfType<FAProgressRing>().Single();
-                model.IsSyncing = true;
-                categories.SelectedItem = model.Categories.Options.Single(option => option.Kind == HistoryFilterType.Image);
+                model.Browser.IsSyncing = true;
+                categories.SelectedItem = model.Filters.Categories.Options.Single(option => option.Kind == HistoryFilterType.Image);
                 await fixture.ReloadAsync();
                 Layout();
                 Assert.IsTrue(ring.IsEffectivelyVisible && ring.IsActive);
-                Assert.IsFalse(model.IsEmpty);
-                model.IsSyncing = false;
+                Assert.IsFalse(model.Browser.IsEmpty);
+                model.Browser.IsSyncing = false;
                 Layout();
                 Assert.IsFalse(ring.IsVisible || ring.IsActive);
-                Assert.IsTrue(model.IsEmpty);
+                Assert.IsTrue(model.Browser.IsEmpty);
                 for (var i = 0; i < 24; i++)
                 {
                     fixture.Publish(new HistoryRecordVM(new HistoryRecord
@@ -584,8 +642,8 @@ public class HistoryBrowserTests
                     }));
                 }
 
-                model.SelectedItem = fixture.Records[0];
-                Assert.IsFalse(model.IsEmpty);
+                model.Selection.SelectedItem = fixture.Records[0];
+                Assert.IsFalse(model.Browser.IsEmpty);
                 Layout();
                 var images = list.GetVisualDescendants().OfType<PreviewImage>().ToArray();
                 await Task.WhenAll(images.Select(image => image.PendingLoad));
@@ -605,7 +663,7 @@ public class HistoryBrowserTests
                 Assert.AreNotEqual(width, first.Bounds.Width);
                 Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
 
-                var selected = model.SelectedItem;
+                var selected = model.Selection.SelectedItem;
                 model.CompactListWhenPreview = true;
                 Layout();
                 var compactRow = list.ContainerFromIndex(0)!;
@@ -615,7 +673,7 @@ public class HistoryBrowserTests
                 Layout();
                 Assert.IsNotNull(compactImage.Source);
                 Assert.AreEqual(new Size(30, 30), compactImage.Bounds.Size);
-                Assert.AreSame(selected, model.SelectedItem);
+                Assert.AreSame(selected, model.Selection.SelectedItem);
 
                 model.CompactListWhenPreview = false;
                 Layout();
@@ -626,8 +684,8 @@ public class HistoryBrowserTests
                 model.ShowPreviewPanel = false;
                 Layout();
                 Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
-                Assert.AreSame(selected, model.SelectedItem);
-                model.SelectedFilter = HistoryFilterType.All;
+                Assert.AreSame(selected, model.Selection.SelectedItem);
+                model.Filters.SelectedFilter = HistoryFilterType.All;
                 await fixture.ReloadAsync();
                 Layout();
                 Assert.IsGreaterThan(list.ContainerFromIndex(0)!.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);

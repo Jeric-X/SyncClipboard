@@ -1,6 +1,4 @@
 using Moq;
-using SyncClipboard.Core.Commons;
-using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.Keyboard;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
@@ -20,67 +18,56 @@ public class HistoryTagShortcutTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.LoadAsync();
-        using var services = new ConfigurationTestServices();
-        var path = Path.GetTempFileName();
-        try
+        var config = fixture.Config;
+        config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = Hotkey.Nothing } });
+        var window = fixture.Window;
+        window.Invocations.Clear();
+        var model = fixture.ViewModel;
+        model.Selection.SelectedItem = fixture.Records[0];
+        model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true);
+        Assert.IsTrue(model.HandleKeyPress(Key.T, isCtrlPressed: true));
+        window.Verify(value => value.ShowTagPicker(), Times.Once);
+        window.Invocations.Clear();
+
+        using (model.HoldForModalOperation())
         {
-            File.WriteAllText(path, "{}");
-            var config = new ConfigManager(path, services.Upgrader);
-            config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = Hotkey.Nothing } });
-            var window = new Mock<IHistoryWindow>();
-            var model = fixture.ViewModel;
-            Fixture.SetField(model, "_configManager", config);
-            Fixture.SetField(model, "window", window.Object);
-            model.SelectedItem = fixture.Records[0];
-            model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true);
-            Assert.IsTrue(model.HandleKeyPress(Key.T, isCtrlPressed: true));
-            window.Verify(value => value.ShowTagPicker(), Times.Once);
-            window.Invocations.Clear();
-
-            using (model.HoldForModalOperation())
-            {
-                var selected = model.SelectedItem;
-                Assert.IsFalse(model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true));
-                Assert.IsFalse(model.HandleKeyPress(Key.T, isCtrlPressed: true));
-                Assert.IsFalse(model.HandleKeyPress(Key.Down));
-                Assert.IsFalse(model.HandleKeyPress(Key.Enter));
-                Assert.IsFalse(model.HandleKeyPress(Key.Esc));
-                Assert.AreSame(selected, model.SelectedItem);
-            }
-            var ctrl = new Hotkey(Key.Ctrl);
-            Assert.IsFalse(model.HandleKeyPress(Key.T, ctrl));
-            Assert.IsFalse(model.HandleKeyPress(Key.Enter, new Hotkey(Key.Alt)));
-            window.VerifyNoOtherCalls();
-            model.HandleKeyRelease(Key.Ctrl, Hotkey.Nothing);
-            model.HandleKeyPress(Key.Ctrl, ctrl);
-            Assert.IsTrue(model.HandleKeyPress(Key.T, ctrl));
-            window.Verify(value => value.ShowTagPicker(), Times.Once);
-            window.Invocations.Clear();
-
-            model.HandleKeyRelease(Key.Ctrl, ctrl);
-            Assert.IsFalse(model.HandleKeyPress(Key.T, ctrl));
-            model.HandleKeyPress(Key.Ctrl, ctrl);
-            model.IsMultiSelecting = true;
-            model.HandleKeyPress(Key.T, isCtrlPressed: true);
-            model.IsMultiSelecting = false;
-            fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
-            model.HandleKeyPress(Key.T, isCtrlPressed: true);
-            fixture.SetFilterWithoutReload(HistoryFilterType.All);
-            model.SelectedItem = null;
-            model.HandleKeyPress(Key.T, isCtrlPressed: true);
-            window.VerifyNoOtherCalls();
-
-            var shortcuts = config.GetConfig<HistoryShortcutConfig>();
-            config.SetConfig(shortcuts with { Shortcuts = new(shortcuts.Shortcuts) { [HistoryShortcutAction.EditTags] = new(Key.F2) } });
-            model.SelectedItem = fixture.Records[0];
+            var selected = model.Selection.SelectedItem;
+            Assert.IsFalse(model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true));
             Assert.IsFalse(model.HandleKeyPress(Key.T, isCtrlPressed: true));
-            Assert.IsTrue(model.HandleKeyPress(Key.F2));
-            window.Verify(value => value.ShowTagPicker(), Times.Once);
+            Assert.IsFalse(model.HandleKeyPress(Key.Down));
+            Assert.IsFalse(model.HandleKeyPress(Key.Enter));
+            Assert.IsFalse(model.HandleKeyPress(Key.Esc));
+            Assert.AreSame(selected, model.Selection.SelectedItem);
         }
-        finally
-        {
-            File.Delete(path);
-        }
+        var ctrl = new Hotkey(Key.Ctrl);
+        Assert.IsFalse(model.HandleKeyPress(Key.T, ctrl));
+        Assert.IsFalse(model.HandleKeyPress(Key.Enter, new Hotkey(Key.Alt)));
+        window.VerifyNoOtherCalls();
+        model.HandleKeyRelease(Key.Ctrl, Hotkey.Nothing);
+        model.HandleKeyPress(Key.Ctrl, ctrl);
+        Assert.IsTrue(model.HandleKeyPress(Key.T, ctrl));
+        window.Verify(value => value.ShowTagPicker(), Times.Once);
+        window.Invocations.Clear();
+
+        model.HandleKeyRelease(Key.Ctrl, ctrl);
+        Assert.IsFalse(model.HandleKeyPress(Key.T, ctrl));
+        model.HandleKeyPress(Key.Ctrl, ctrl);
+        model.Selection.IsMultiSelecting = true;
+        model.HandleKeyPress(Key.T, isCtrlPressed: true);
+        model.Selection.IsMultiSelecting = false;
+        fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
+        model.HandleKeyPress(Key.T, isCtrlPressed: true);
+        fixture.SetFilterWithoutReload(HistoryFilterType.All);
+        model.Selection.SelectedItem = null;
+        model.HandleKeyPress(Key.T, isCtrlPressed: true);
+        window.VerifyNoOtherCalls();
+
+        var shortcuts = config.GetConfig<HistoryShortcutConfig>();
+        config.SetConfig(shortcuts with { Shortcuts = new(shortcuts.Shortcuts) { [HistoryShortcutAction.EditTags] = new(Key.F2) } });
+        model.Selection.SelectedItem = fixture.Records[0];
+        Assert.IsFalse(model.HandleKeyPress(Key.T, isCtrlPressed: true));
+        Assert.IsTrue(model.HandleKeyPress(Key.F2));
+        window.Verify(value => value.ShowTagPicker(), Times.Once);
     }
 
     [TestMethod]
@@ -89,8 +76,8 @@ public class HistoryTagShortcutTests
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
         var model = fixture.ViewModel;
-        await model.RefreshTagOptionsAsync();
-        var tags = model.TagOptions.ToArray();
+        await model.Filters.RefreshTagOptionsAsync();
+        var tags = model.Filters.TagOptions.ToArray();
         Assert.HasCount(4, tags);
         var layout = new HistoryTagLayout();
         layout.Begin(0, 200, 30, 40);
@@ -98,17 +85,17 @@ public class HistoryTagShortcutTests
         layout.Add(tags[1], 80, 0, 70, 30);
         layout.Add(tags[2], 0, 40, 70, 70);
         layout.Add(tags[3], 80, 40, 70, 70);
-        model.SelectedTags = [tags[2].Name!, tags[1].Name!];
+        model.Filters.SelectedTags = [tags[2].Name!, tags[1].Name!];
         await fixture.ReloadAsync();
 
         Assert.AreEqual(40d, model.NavigateTag(layout, forward: true, vertical: true));
-        Assert.AreEqual(tags[3].Name, model.SelectedTags.Single());
+        Assert.AreEqual(tags[3].Name, model.Filters.SelectedTags.Single());
         await fixture.ReloadAsync();
         model.NavigateTag(layout, forward: true, vertical: false);
-        Assert.IsEmpty(model.SelectedTags);
+        Assert.IsEmpty(model.Filters.SelectedTags);
         await fixture.ReloadAsync();
         model.NavigateTag(layout, forward: false, vertical: false);
-        Assert.AreEqual(tags[3].Name, model.SelectedTags.Single());
+        Assert.AreEqual(tags[3].Name, model.Filters.SelectedTags.Single());
         await fixture.ReloadAsync();
     }
 
@@ -117,11 +104,11 @@ public class HistoryTagShortcutTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
         var model = fixture.ViewModel;
-        model.SelectedTags = ["Red"];
+        model.Filters.SelectedTags = ["Red"];
         Assert.IsNull(model.NavigateTag(new HistoryTagLayout(), forward: true, vertical: false));
-        Assert.AreEqual("Red", model.SelectedTags.Single());
+        Assert.AreEqual("Red", model.Filters.SelectedTags.Single());
         await fixture.ReloadAsync();
     }
 
@@ -129,40 +116,29 @@ public class HistoryTagShortcutTests
     public async Task HiddenBarAndModalOperation_DoNotConsumeTagShortcuts()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        using var services = new ConfigurationTestServices();
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(path, "{}");
-            var config = new ConfigManager(path, services.Upgrader);
-            config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = Hotkey.Nothing } });
-            var window = new Mock<IHistoryWindow>();
-            var model = fixture.ViewModel;
-            Fixture.SetField(model, "_configManager", config);
-            Fixture.SetField(model, "window", window.Object);
-            model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true);
-            await model.RefreshTagOptionsAsync();
-            Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
-            window.VerifyNoOtherCalls();
+        var config = fixture.Config;
+        config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = Hotkey.Nothing } });
+        var window = fixture.Window;
+        window.Invocations.Clear();
+        var model = fixture.ViewModel;
+        model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true);
+        await model.Filters.RefreshTagOptionsAsync();
+        Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
+        window.VerifyNoOtherCalls();
 
-            await model.SetPinnedTagsAsync(["Work"]);
-            Assert.IsTrue(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
-            window.Verify(value => value.NavigateTagFilter(true), Times.Once);
-            window.Invocations.Clear();
+        await model.Filters.SetPinnedTagsAsync(["Work"]);
+        Assert.IsTrue(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
+        window.Verify(value => value.NavigateTagFilter(true), Times.Once);
+        window.Invocations.Clear();
 
-            fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { ShowTagBar = false });
-            Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
-            fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig());
-            fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
-            Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
-            fixture.SetFilterWithoutReload(HistoryFilterType.All);
-            using var modal = model.HoldForModalOperation();
-            Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
-            window.VerifyNoOtherCalls();
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { ShowTagBar = false });
+        Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
+        fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig());
+        fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
+        Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
+        fixture.SetFilterWithoutReload(HistoryFilterType.All);
+        using var modal = model.HoldForModalOperation();
+        Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
+        window.VerifyNoOtherCalls();
     }
 }

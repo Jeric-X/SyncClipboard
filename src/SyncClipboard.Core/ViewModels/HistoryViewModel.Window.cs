@@ -5,6 +5,22 @@ namespace SyncClipboard.Core.ViewModels;
 
 public partial class HistoryViewModel
 {
+    private int _modalOperations;
+    private bool _remainWindowForFolderPicker;
+    public bool HasModalOperation => _modalOperations > 0;
+
+    public IDisposable HoldForNativeFolderPicker()
+    {
+        _remainWindowForFolderPicker = true;
+        return new ScopeGuard(() => _remainWindowForFolderPicker = false);
+    }
+
+    public IDisposable HoldForModalOperation()
+    {
+        _modalOperations++;
+        return new ScopeGuard(() => _modalOperations--);
+    }
+
     public int Width
     {
         get => runtimeConfig.GetConfig<HistoryWindowConfig>().Width;
@@ -119,7 +135,7 @@ public partial class HistoryViewModel
     /// 是否处于紧凑列表模式（CompactListWhenPreview 且 ShowPreviewPanel 都为 true）
     /// </summary>
     public bool IsCompactListMode => CompactListWhenPreview && ShowPreviewPanel;
-    public bool ShowImageGallery => Categories.IsImageOnly && !IsCompactListMode;
+    public bool ShowImageGallery => Filters.Categories.IsImageOnly && !IsCompactListMode;
 
     /// <summary>
     /// 是否显示同步状态指示器（ShowSyncState 为 true 且 ShowPreviewPanel 为 false）

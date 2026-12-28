@@ -39,22 +39,22 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         fixture.ObserveHistoryUpdates();
-        Fixture.SetField(fixture.ViewModel, "searchText", term);
-        await fixture.LoadAsync();
+        fixture.ViewModel.Filters.SearchText = term;
+        await fixture.ReloadAsync();
         var first = new HistoryRecordKey(ProfileType.Text, 0.ToString("D64"));
         var second = new HistoryRecordKey(ProfileType.Text, 1.ToString("D64"));
-        await fixture.ViewModel.SetTitleAsync(first, match);
-        await fixture.ViewModel.SetTitleAsync(second, other);
+        await fixture.ViewModel.Actions.SetTitleAsync(first, match);
+        await fixture.ViewModel.Actions.SetTitleAsync(second, other);
         Assert.AreEqual(first, fixture.Records.Single().Key);
 
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
         await fixture.RefreshCountsAsync();
         var visible = fixture.Records.Single();
         Assert.AreEqual(first, visible.Key);
         Assert.IsTrue(visible.IsSelected);
-        Assert.AreEqual(1, fixture.ViewModel.SelectedHistoryCount);
-        Assert.AreEqual(1, fixture.ViewModel.SelectedInCurrentFilterCount);
+        Assert.AreEqual(1, fixture.ViewModel.Selection.SelectedHistoryCount);
+        Assert.AreEqual(1, fixture.ViewModel.Selection.SelectedInCurrentFilterCount);
     }
 
     [TestMethod]
@@ -62,15 +62,15 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         fixture.ObserveHistoryUpdates();
-        Fixture.SetField(fixture.ViewModel, "searchText", "Cafe\u0301");
-        await fixture.LoadAsync();
+        fixture.ViewModel.Filters.SearchText = "Cafe\u0301";
+        await fixture.ReloadAsync();
         Assert.IsEmpty(fixture.Records);
         var key = new HistoryRecordKey(ProfileType.Text, 0.ToString("D64"));
-        await fixture.ViewModel.SetTitleAsync(key, "Café");
+        await fixture.ViewModel.Actions.SetTitleAsync(key, "Café");
         Assert.AreEqual("Café", fixture.Records.Single().Title);
         await fixture.ReloadAsync();
         Assert.AreEqual("Café", fixture.Records.Single().Title);
-        await fixture.ViewModel.SetTitleAsync(key, "other");
+        await fixture.ViewModel.Actions.SetTitleAsync(key, "other");
         Assert.IsEmpty(fixture.Records);
     }
 
@@ -87,12 +87,12 @@ public class HistoryViewModelPagingTests
         Assert.HasCount(20, fixture.Records);
 
         // During layout an extent can arrive before a usable viewport.
-        await fixture.ViewModel.NotifyScrollPositionAsync(0, 0, 20);
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(0, 0, 20);
         Assert.HasCount(20, fixture.Records);
 
         fixture.MetricsAvailable = true;
         fixture.ViewportHeight = 50;
-        await fixture.ViewModel.NotifyScrollPositionAsync(0, 50, 20);
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(0, 50, 20);
         Assert.HasCount(60, fixture.Records);
         Assert.HasCount(60, fixture.Records.Select(record => record.Hash).Distinct().ToArray());
         fixture.Logger.VerifyNoOtherCalls();
@@ -107,9 +107,9 @@ public class HistoryViewModelPagingTests
 
         await fixture.LoadAsync();
         Assert.HasCount(20, fixture.Records);
-        await fixture.ViewModel.NotifyScrollPositionAsync(0, 10, 20);
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(0, 10, 20);
         Assert.HasCount(20, fixture.Records);
-        await fixture.ViewModel.NotifyScrollPositionAsync(10, 10, 20);
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(10, 10, 20);
         Assert.HasCount(40, fixture.Records);
         fixture.Logger.VerifyNoOtherCalls();
     }
@@ -119,44 +119,44 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        Fixture.SetField(fixture.ViewModel, "_selectedTags", InitialRedFilter);
-        await fixture.LoadAsync();
+        fixture.ViewModel.Filters.SelectedTags = InitialRedFilter;
+        await fixture.ReloadAsync();
         Assert.HasCount(20, fixture.Records);
         Assert.IsTrue(fixture.Records.All(record => int.Parse(record.Hash) % 2 == 0));
-        await fixture.ViewModel.NotifyScrollPositionAsync(10, 10, 20);
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(10, 10, 20);
         Assert.HasCount(40, fixture.Records);
 
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
         await fixture.RefreshCountsAsync();
-        Assert.AreEqual(50, fixture.ViewModel.SelectedHistoryCount);
-        Assert.AreEqual(50, fixture.ViewModel.SelectedInCurrentFilterCount);
-        Assert.IsTrue(fixture.ViewModel.IsCurrentFilterFullySelected);
+        Assert.AreEqual(50, fixture.ViewModel.Selection.SelectedHistoryCount);
+        Assert.AreEqual(50, fixture.ViewModel.Selection.SelectedInCurrentFilterCount);
+        Assert.IsTrue(fixture.ViewModel.Selection.IsCurrentFilterFullySelected);
 
         var summaryChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.ViewModel.PropertyChanged += (_, args) =>
+        fixture.ViewModel.Selection.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(HistoryViewModel.IsCurrentFilterFullySelected)
-                && fixture.ViewModel.IsCurrentFilterFullySelected is null)
+            if (args.PropertyName == nameof(HistorySelectionViewModel.IsCurrentFilterFullySelected)
+                && fixture.ViewModel.Selection.IsCurrentFilterFullySelected is null)
                 summaryChanged.TrySetResult();
         };
         await fixture.ChangeStoredTagsAsync(99, ["Red", "Blue"]);
         await summaryChanged.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
         Assert.HasCount(40, fixture.Records);
-        Assert.AreEqual(50, fixture.ViewModel.SelectedInCurrentFilterCount);
+        Assert.AreEqual(50, fixture.ViewModel.Selection.SelectedInCurrentFilterCount);
 
-        fixture.ViewModel.SelectedTags = ["Blue", "Red"];
+        fixture.ViewModel.Filters.SelectedTags = ["Blue", "Red"];
         await fixture.ReloadAsync();
         await fixture.RefreshCountsAsync();
         Assert.HasCount(20, fixture.Records);
         Assert.IsTrue(fixture.Records.All(record => int.Parse(record.Hash) % 2 == 0 || int.Parse(record.Hash) % 3 == 0));
-        Assert.IsNull(fixture.ViewModel.IsCurrentFilterFullySelected);
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(67, fixture.ViewModel.SelectedHistoryCount);
+        Assert.IsNull(fixture.ViewModel.Selection.IsCurrentFilterFullySelected);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(67, fixture.ViewModel.Selection.SelectedHistoryCount);
 
-        fixture.ViewModel.SelectedTags = [];
+        fixture.ViewModel.Filters.SelectedTags = [];
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(100, fixture.ViewModel.SelectedHistoryCount);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(100, fixture.ViewModel.Selection.SelectedHistoryCount);
         fixture.Logger.VerifyNoOtherCalls();
     }
 
@@ -166,21 +166,21 @@ public class HistoryViewModelPagingTests
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
         fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { OnlyShowStarred = true });
-        Fixture.SetField(fixture.ViewModel, "_selectedTags", InitialRedFilter);
-        Fixture.SetField(fixture.ViewModel, "searchText", "record 1");
-        await fixture.LoadAsync();
+        fixture.ViewModel.Filters.SelectedTags = InitialRedFilter;
+        fixture.ViewModel.Filters.SearchText = "record 1";
+        await fixture.ReloadAsync();
         CollectionAssert.AreEqual(ExpectedCombinedFilter, fixture.Records.Select(record => int.Parse(record.Hash)).ToArray());
 
         var removed = fixture.Records[0].ToHistoryRecord();
         removed.Tags = ["red"];
-        fixture.ViewModel.RecordEntityUpdated(removed);
+        fixture.ViewModel.Browser.RecordEntityUpdated(removed);
         Assert.HasCount(1, fixture.Records);
         removed.Tags = ["Red", "Blue"];
-        fixture.ViewModel.RecordEntityUpdated(removed);
+        fixture.ViewModel.Browser.RecordEntityUpdated(removed);
         Assert.HasCount(2, fixture.Records);
         var updated = fixture.Records[0].ToHistoryRecord();
         updated.Tags = ["Red"];
-        fixture.ViewModel.RecordEntityUpdated(updated);
+        fixture.ViewModel.Browser.RecordEntityUpdated(updated);
         CollectionAssert.AreEqual(updated.Tags, fixture.Records[0].Tags);
         CollectionAssert.AreEqual(updated.Tags, fixture.Records[0].ToHistoryRecord().Tags);
         fixture.Logger.VerifyNoOtherCalls();
@@ -191,12 +191,12 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        var red = fixture.ViewModel.TagOptions.Single(option => option.Name == "Red");
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        var red = fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "Red");
         Assert.AreEqual("Red", red.Text);
-        fixture.ViewModel.ShowTagCounts = true;
+        fixture.ViewModel.Filters.ShowTagCounts = true;
         Assert.AreEqual("Red (50)", red.Text);
-        Assert.AreEqual("Blue (34)", fixture.ViewModel.TagOptions.Single(option => option.Name == "Blue").Text);
+        Assert.AreEqual("Blue (34)", fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "Blue").Text);
 
         red.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
@@ -205,21 +205,21 @@ public class HistoryViewModelPagingTests
         red.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
         Assert.IsTrue(fixture.Records.Any(record => !record.Tags.Contains("Red")));
-        Assert.IsTrue(fixture.ViewModel.TagOptions.Single(option => option.Name is null).IsSelected);
+        Assert.IsTrue(fixture.ViewModel.Filters.TagOptions.Single(option => option.Name is null).IsSelected);
 
         red.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
-        fixture.ViewModel.ShowTagBar = false;
+        fixture.ViewModel.Filters.ShowTagBar = false;
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(100, fixture.ViewModel.SelectedHistoryCount);
-        Assert.IsFalse(fixture.ViewModel.HasTagFilters);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(100, fixture.ViewModel.Selection.SelectedHistoryCount);
+        Assert.IsFalse(fixture.ViewModel.Filters.HasTagFilters);
         var reloaded = new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>();
         Assert.IsFalse(reloaded.ShowTagBar);
         Assert.IsTrue(reloaded.ShowTagCounts);
-        fixture.ViewModel.ShowTagBar = true;
-        Assert.IsTrue(fixture.ViewModel.HasTagFilters);
-        Assert.IsTrue(fixture.ViewModel.TagOptions.Single(option => option.Name is null).IsSelected);
+        fixture.ViewModel.Filters.ShowTagBar = true;
+        Assert.IsTrue(fixture.ViewModel.Filters.HasTagFilters);
+        Assert.IsTrue(fixture.ViewModel.Filters.TagOptions.Single(option => option.Name is null).IsSelected);
         fixture.Logger.VerifyNoOtherCalls();
     }
 
@@ -228,69 +228,68 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        var red = fixture.ViewModel.TagOptions.Single(option => option.Name == "Red");
-        var blue = fixture.ViewModel.TagOptions.Single(option => option.Name == "Blue");
-        var all = fixture.ViewModel.TagOptions.Single(option => option.Name is null);
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        var red = fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "Red");
+        var blue = fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "Blue");
+        var all = fixture.ViewModel.Filters.TagOptions.Single(option => option.Name is null);
 
-        fixture.ViewModel.MultiTagFilter = true;
+        fixture.ViewModel.Filters.MultiTagFilter = true;
         red.IsSelected = true;
         red.SelectCommand.Execute(null);
         blue.IsSelected = true;
         blue.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(67, fixture.ViewModel.SelectedHistoryCount);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(67, fixture.ViewModel.Selection.SelectedHistoryCount);
         await fixture.RefreshCountsAsync();
-        Assert.AreEqual(string.Format(Strings.HistoryMultiSelectStatus, 67), fixture.ViewModel.SelectionStatus);
+        Assert.AreEqual(string.Format(Strings.HistoryMultiSelectStatus, 67), fixture.ViewModel.Selection.SelectionStatus);
         Assert.IsTrue(fixture.Records.All(record => int.Parse(record.Hash) % 2 == 0 || int.Parse(record.Hash) % 3 == 0));
         Assert.IsTrue(red.IsSelected && blue.IsSelected);
         Assert.IsFalse(all.IsSelected);
         var reloaded = new ConfigBase(fixture.RuntimeConfig.Path);
-        Fixture.SetField(fixture.ViewModel, "runtimeConfig", reloaded);
-        Assert.IsTrue(fixture.ViewModel.MultiTagFilter);
-        Assert.HasCount(2, fixture.ViewModel.SelectedTags);
+        Assert.IsTrue(reloaded.GetConfig<HistoryWindowConfig>().MultiTagFilter);
+        Assert.HasCount(2, fixture.ViewModel.Filters.SelectedTags);
 
         blue.IsSelected = false;
         blue.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
         await fixture.RefreshCountsAsync();
-        Assert.AreEqual(50, fixture.ViewModel.SelectedInCurrentFilterCount);
-        Assert.AreEqual(string.Format(Strings.HistoryMultiSelectFilteredStatus, 67, 50), fixture.ViewModel.SelectionStatus);
+        Assert.AreEqual(50, fixture.ViewModel.Selection.SelectedInCurrentFilterCount);
+        Assert.AreEqual(string.Format(Strings.HistoryMultiSelectFilteredStatus, 67, 50), fixture.ViewModel.Selection.SelectionStatus);
         Assert.IsTrue(fixture.Records.All(record => int.Parse(record.Hash) % 2 == 0));
         Assert.IsTrue(red.IsSelected);
         Assert.IsFalse(blue.IsSelected);
 
         blue.IsSelected = true;
         blue.SelectCommand.Execute(null);
-        await fixture.ViewModel.SetPinnedTagsAsync(["red", "Red"]);
-        fixture.ViewModel.MultiTagFilter = false;
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync(["red", "Red"]);
+        fixture.ViewModel.Filters.MultiTagFilter = false;
         await fixture.ReloadAsync();
         await fixture.RefreshCountsAsync();
-        Assert.HasCount(1, fixture.ViewModel.SelectedTags);
-        Assert.AreEqual("Red", fixture.ViewModel.SelectedTags[0]);
-        Assert.AreEqual(50, fixture.ViewModel.SelectedInCurrentFilterCount);
+        Assert.HasCount(1, fixture.ViewModel.Filters.SelectedTags);
+        Assert.AreEqual("Red", fixture.ViewModel.Filters.SelectedTags[0]);
+        Assert.AreEqual(50, fixture.ViewModel.Selection.SelectedInCurrentFilterCount);
         Assert.IsTrue(fixture.Records.All(record => record.Tags.Contains("Red")));
         Assert.IsFalse(new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>().MultiTagFilter);
 
         all.IsSelected = true;
         all.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(100, fixture.ViewModel.SelectedHistoryCount);
-        Assert.IsEmpty(fixture.ViewModel.SelectedTags);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(100, fixture.ViewModel.Selection.SelectedHistoryCount);
+        Assert.IsEmpty(fixture.ViewModel.Filters.SelectedTags);
         Assert.IsTrue(all.IsSelected);
 
-        fixture.ViewModel.MultiTagFilter = true;
+        fixture.ViewModel.Filters.MultiTagFilter = true;
         red.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
         var savedConfig = new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>();
         await using var restarted = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         restarted.RuntimeConfig.SetConfig(savedConfig);
         await restarted.LoadAsync();
-        await restarted.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(100, restarted.ViewModel.SelectedHistoryCount);
-        Assert.IsTrue(restarted.ViewModel.MultiTagFilter);
+        await restarted.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(100, restarted.ViewModel.Selection.SelectedHistoryCount);
+        Assert.IsTrue(restarted.ViewModel.Filters.MultiTagFilter);
         restarted.Logger.VerifyNoOtherCalls();
         fixture.Logger.VerifyNoOtherCalls();
     }
@@ -300,9 +299,9 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.ViewModel.ShowTagCounts = true;
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        var options = fixture.ViewModel.TagOptions;
+        fixture.ViewModel.Filters.ShowTagCounts = true;
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        var options = fixture.ViewModel.Filters.TagOptions;
         var all = options[0];
         var red = options.Single(option => option.Name == "Red");
         var blue = options.Single(option => option.Name == "Blue");
@@ -323,11 +322,11 @@ public class HistoryViewModelPagingTests
         var collectionChanges = 0;
         options.CollectionChanged += (_, _) => collectionChanges++;
 
-        await fixture.ViewModel.RefreshTagOptionsAsync();
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
         Assert.AreEqual(0, collectionChanges);
         await fixture.ChangeStoredTagsAsync(2, ["Blue"]);
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        Assert.AreSame(options, fixture.ViewModel.TagOptions);
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        Assert.AreSame(options, fixture.ViewModel.Filters.TagOptions);
         Assert.AreSame(red, options.Single(option => option.Name == "Red"));
         Assert.AreEqual("Red (49)", red.Text);
         Assert.AreEqual("Blue (35)", blue.Text);
@@ -335,7 +334,7 @@ public class HistoryViewModelPagingTests
         Assert.AreEqual(0, collectionChanges);
 
         await fixture.ReplaceTagsAsync("Blue", "Amber");
-        await fixture.ViewModel.RefreshTagOptionsAsync();
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
         Assert.AreSame(all, options[0]);
         Assert.AreSame(red, options.Single(option => option.Name == "Red"));
         Assert.AreEqual("Amber (35)", options[1].Text);
@@ -351,9 +350,9 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        fixture.ViewModel.ShowTagCounts = true;
-        fixture.ViewModel.TagOptions.Single(option => option.Name == "red").SelectCommand.Execute(null);
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        fixture.ViewModel.Filters.ShowTagCounts = true;
+        fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "red").SelectCommand.Execute(null);
         await fixture.ReloadAsync();
         var firstResultReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirstResult = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -371,16 +370,16 @@ public class HistoryViewModelPagingTests
         try
         {
             for (var i = 0; i < 100; i++)
-                refreshes.Add(fixture.ViewModel.RefreshTagOptionsAsync());
+                refreshes.Add(fixture.ViewModel.Filters.RefreshTagOptionsAsync());
             await firstResultReady.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
             await fixture.ReplaceTagsAsync("red", "new");
             for (var i = 0; i < 100; i++)
-                refreshes.Add(fixture.ViewModel.RefreshTagOptionsAsync());
+                refreshes.Add(fixture.ViewModel.Filters.RefreshTagOptionsAsync());
             releaseFirstResult.SetResult();
             await Task.WhenAll(refreshes).WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
             Assert.AreEqual(2, publications);
-            Assert.AreEqual("new (33)", fixture.ViewModel.TagOptions.Single(option => option.Name == "new").Text);
-            var selected = fixture.ViewModel.TagOptions.Single(option => option.Name == "red");
+            Assert.AreEqual("new (33)", fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "new").Text);
+            var selected = fixture.ViewModel.Filters.TagOptions.Single(option => option.Name == "red");
             Assert.AreEqual("red (0)", selected.Text);
             Assert.IsTrue(selected.IsSelected);
             selected.SelectCommand.Execute(null);
@@ -402,20 +401,21 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.LoadAsync();
+        var menu = new HistoryContextMenu(fixture.ViewModel.Selection, fixture.ViewModel.Actions, Mock.Of<IHistoryMenuView>());
         var clicked = fixture.Records[0];
         var targets = multiple ? new[] { fixture.Records[1], fixture.Records[2] } : [clicked];
         if (multiple)
         {
-            var (_, enterCommand, enterParameter) = fixture.ViewModel.BuildHistoryMenuCommands(targets[0])
+            var (_, enterCommand, enterParameter) = menu.RecordCommands(targets[0])
                 .Single(item => item.Text == SyncClipboard.Core.I18n.Strings.HistoryMultiSelectEnter);
-            enterCommand.Execute(enterParameter);
-            Assert.IsTrue(fixture.ViewModel.IsMultiSelecting);
-            CollectionAssert.AreEqual(new[] { targets[0].Key }, fixture.ViewModel.GetTagEditSelection());
-            fixture.ViewModel.EnterMultiSelect(targets[1]);
+            enterCommand!.Execute(enterParameter);
+            Assert.IsTrue(fixture.ViewModel.Selection.IsMultiSelecting);
+            CollectionAssert.AreEqual(new[] { targets[0].Key }, fixture.ViewModel.Selection.GetTagEditSelection());
+            fixture.ViewModel.Selection.EnterMultiSelect(targets[1]);
         }
-        var commands = fixture.ViewModel.BuildHistoryMenuCommands(clicked);
+        var commands = menu.RecordCommands(clicked);
         var (_, starCommand, starParameter) = commands.Single(item => item.Text == SyncClipboard.Core.I18n.Strings.HistoryMultiSelectStar);
-        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)starCommand).ExecuteAsync(starParameter);
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)starCommand!).ExecuteAsync(starParameter);
         foreach (var record in targets)
             Assert.IsTrue((await fixture.ReadStoredRecordAsync(record)).Stared);
         var untouched = multiple ? clicked : fixture.Records[1];
@@ -426,12 +426,12 @@ public class HistoryViewModelPagingTests
             .Callback<IReadOnlyList<HistoryRecordKey>?, bool>((keys, _) => exported = keys)
             .Returns(Task.CompletedTask);
         var (_, exportCommand, exportParameter) = commands.Single(item => item.Text == SyncClipboard.Core.I18n.Strings.HistoryExportSelected);
-        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)exportCommand).ExecuteAsync(exportParameter);
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)exportCommand!).ExecuteAsync(exportParameter);
         Assert.IsNotNull(exported);
         CollectionAssert.AreEquivalent(targets.Select(record => record.Key).ToArray(), exported.ToArray());
 
         var (_, deleteCommand, deleteParameter) = commands.Single(item => item.Text == SyncClipboard.Core.I18n.Strings.HistoryMultiSelectDelete);
-        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)deleteCommand).ExecuteAsync(deleteParameter);
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)deleteCommand!).ExecuteAsync(deleteParameter);
         foreach (var record in targets)
             Assert.IsTrue((await fixture.ReadStoredRecordAsync(record)).IsDeleted);
         Assert.IsFalse((await fixture.ReadStoredRecordAsync(untouched)).IsDeleted);
@@ -445,30 +445,30 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         for (var index = 0; index < 50; index++)
-            await fixture.ViewModel.SetTitleAsync(new(ProfileType.Text, index.ToString("D64")), "Shared title");
+            await fixture.ViewModel.Actions.SetTitleAsync(new(ProfileType.Text, index.ToString("D64")), "Shared title");
         // This record matches by its original text, even with a different title.
-        await fixture.ViewModel.SetTitleAsync(new(ProfileType.Text, 99.ToString("D64")), "other");
-        await fixture.ViewModel.SetTitleAsync(new(ProfileType.Text, 98.ToString("D64")), "record 99");
-        Fixture.SetField(fixture.ViewModel, "searchText", "SHARED TITLE");
-        await fixture.LoadAsync();
+        await fixture.ViewModel.Actions.SetTitleAsync(new(ProfileType.Text, 99.ToString("D64")), "other");
+        await fixture.ViewModel.Actions.SetTitleAsync(new(ProfileType.Text, 98.ToString("D64")), "record 99");
+        fixture.ViewModel.Filters.SearchText = "SHARED TITLE";
+        await fixture.ReloadAsync();
         Assert.HasCount(20, fixture.Records);
-        await fixture.ViewModel.NotifyScrollPositionAsync(10, 10, 20);
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(10, 10, 20);
         Assert.HasCount(40, fixture.Records);
-        await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(50, fixture.ViewModel.SelectedInCurrentFilterCount);
+        await fixture.ViewModel.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(50, fixture.ViewModel.Selection.SelectedInCurrentFilterCount);
         fixture.ObserveHistoryUpdates();
         var countsChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.ViewModel.PropertyChanged += (_, args) =>
+        fixture.ViewModel.Selection.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(HistoryViewModel.SelectedInCurrentFilterCount)
-                && fixture.ViewModel.SelectedInCurrentFilterCount == 49)
+            if (args.PropertyName == nameof(HistorySelectionViewModel.SelectedInCurrentFilterCount)
+                && fixture.ViewModel.Selection.SelectedInCurrentFilterCount == 49)
                 countsChanged.TrySetResult();
         };
-        await fixture.ViewModel.SetTitleAsync(new(ProfileType.Text, 49.ToString("D64")), "out of filter");
+        await fixture.ViewModel.Actions.SetTitleAsync(new(ProfileType.Text, 49.ToString("D64")), "out of filter");
         await countsChanged.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
         Assert.HasCount(40, fixture.Records);
 
-        Fixture.SetField(fixture.ViewModel, "searchText", "record 99");
+        fixture.ViewModel.Filters.SearchText = "record 99";
         await fixture.ReloadAsync();
         CollectionAssert.AreEqual(ExpectedTitleAndTextMatches, fixture.Records.Select(record => int.Parse(record.Hash)).ToArray());
         fixture.Logger.VerifyNoOtherCalls();
@@ -481,25 +481,25 @@ public class HistoryViewModelPagingTests
         await fixture.AddTagsAsync();
         fixture.ObserveHistoryUpdates();
         fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { OnlyShowStarred = true });
-        Fixture.SetField(fixture.ViewModel, "_selectedTags", InitialRedFilter);
-        Fixture.SetField(fixture.ViewModel, "searchText", "title");
-        await fixture.LoadAsync();
+        fixture.ViewModel.Filters.SelectedTags = InitialRedFilter;
+        fixture.ViewModel.Filters.SearchText = "title";
+        await fixture.ReloadAsync();
         Assert.IsEmpty(fixture.Records);
 
         var key = new HistoryRecordKey(ProfileType.Text, 0.ToString("D64"));
-        await fixture.ViewModel.SetTitleAsync(key, " First title ");
+        await fixture.ViewModel.Actions.SetTitleAsync(key, " First title ");
         Assert.HasCount(1, fixture.Records);
         var displayed = fixture.Records[0];
         Assert.AreEqual("First title", displayed.Title);
         Assert.IsTrue(displayed.HasTitle);
         Assert.AreEqual("record 0", displayed.Text);
         Assert.AreEqual("First title", displayed.ToHistoryRecord().Title);
-        await fixture.ViewModel.SetTitleAsync(key, "Second title");
+        await fixture.ViewModel.Actions.SetTitleAsync(key, "Second title");
         Assert.AreSame(displayed, fixture.Records[0]);
         Assert.AreEqual("Second title", displayed.Title);
-        await fixture.ViewModel.SetTitleAsync(new(ProfileType.Text, 1.ToString("D64")), "Excluded title");
+        await fixture.ViewModel.Actions.SetTitleAsync(new(ProfileType.Text, 1.ToString("D64")), "Excluded title");
         Assert.HasCount(1, fixture.Records);
-        await fixture.ViewModel.SetTitleAsync(key, "");
+        await fixture.ViewModel.Actions.SetTitleAsync(key, "");
         Assert.IsEmpty(fixture.Records);
         await fixture.ReloadAsync();
         Assert.IsEmpty(fixture.Records);
@@ -526,7 +526,7 @@ public class HistoryViewModelPagingTests
             discovery.ReturnsAsync(false);
         fixture.SetServer(remote.Object);
         var key = new HistoryRecordKey(ProfileType.Text, 0.ToString("D64"));
-        await fixture.ViewModel.SetTitleAsync(key, "Offline title")
+        await fixture.ViewModel.Actions.SetTitleAsync(key, "Offline title")
             .WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
         var record = await fixture.Manager.GetSyncSnapshotAsync(key, TestContext.CancellationTokenSource.Token);
         Assert.IsNotNull(record);
@@ -581,12 +581,14 @@ public class HistoryViewModelPagingTests
         private readonly HistoryDbContext db = new();
         private readonly SemaphoreSlim semaphore = new(1, 1);
         private readonly ServiceProvider services;
+        public Mock<IHistoryWindow> Window { get; } = new();
         public Mock<IHistoryExportDialog> ExportDialog { get; } = new();
         public Mock<IMainWindowDialog> ConfirmationDialog { get; } = new();
         private readonly AppCore? previousApp = AppCore.TryGetCurrent();
         public HistoryManager Manager { get; } = (HistoryManager)RuntimeHelpers.GetUninitializedObject(typeof(HistoryManager));
+        public ConfigManager Config => services.GetRequiredService<ConfigManager>();
         public HistoryViewModel ViewModel { get; }
-        public ReadOnlyObservableCollection<HistoryRecordVM> Records => ViewModel.HistoryItems;
+        public ReadOnlyObservableCollection<HistoryRecordVM> Records => ViewModel.Browser.HistoryItems;
         public SemaphoreSlim DatabaseLock => semaphore;
         private readonly string userConfigPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         public ConfigBase RuntimeConfig { get; } = CreateRuntimeConfig();
@@ -602,7 +604,7 @@ public class HistoryViewModelPagingTests
             return new ConfigBase(path);
         }
 
-        private Fixture()
+        private Fixture(Action<IServiceCollection>? configure)
         {
             // Keep application startup, user configuration, and the real history database out of this test.
             var profileEnv = Mock.Of<IProfileEnv>(env => env.GetHistoryPersistentDir() == Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
@@ -610,7 +612,7 @@ public class HistoryViewModelPagingTests
             var collection = new ServiceCollection();
             AppCore.ConfigCommonService(collection);
             AppCore.ConfigurateViewModels(collection);
-            services = collection
+            collection
                 .AddSingleton(sp => new ConfigManager(userConfigPath, sp.GetRequiredService<SyncClipboardConfigUpgrader>()))
                 .AddKeyedSingleton(Env.RuntimeConfigName, RuntimeConfig)
                 .AddSingleton(Manager)
@@ -627,8 +629,9 @@ public class HistoryViewModelPagingTests
                 .AddSingleton(Dispatcher.Object)
                 .AddSingleton(profileEnv)
                 .AddSingleton(ExportDialog.Object)
-                .AddKeyedSingleton<IMainWindowDialog>("HistoryWindow", ConfirmationDialog.Object)
-                .BuildServiceProvider();
+                .AddKeyedSingleton<IMainWindowDialog>("HistoryWindow", ConfirmationDialog.Object);
+            configure?.Invoke(collection);
+            services = collection.BuildServiceProvider();
             var app = (AppCore)RuntimeHelpers.GetUninitializedObject(typeof(AppCore));
             SetField(app, "<Services>k__BackingField", services);
             SetField(app, "<Logger>k__BackingField", Logger.Object);
@@ -644,8 +647,7 @@ public class HistoryViewModelPagingTests
                     return Task.CompletedTask;
                 });
             ViewModel = services.GetRequiredService<HistoryViewModel>();
-            var window = new Mock<IHistoryWindow>();
-            window.Setup(value => value.GetScrollViewMetrics(out It.Ref<double>.IsAny, out It.Ref<double>.IsAny,
+            Window.Setup(value => value.GetScrollViewMetrics(out It.Ref<double>.IsAny, out It.Ref<double>.IsAny,
                 out It.Ref<double>.IsAny)).Returns((out double offset, out double viewport, out double extent) =>
                 {
                     offset = 0;
@@ -653,12 +655,12 @@ public class HistoryViewModelPagingTests
                     extent = Records.Count;
                     return MetricsAvailable;
                 });
-            SetField(ViewModel, "window", window.Object);
+            ViewModel.Attach(Window.Object);
         }
 
-        public static async Task<Fixture> CreateAsync(CancellationToken token)
+        public static async Task<Fixture> CreateAsync(CancellationToken token, Action<IServiceCollection>? configure = null)
         {
-            var fixture = new Fixture();
+            var fixture = new Fixture(configure);
             fixture.db.Database.SetConnectionString("Data Source=:memory:");
             await fixture.db.Database.OpenConnectionAsync(token);
             await fixture.db.Database.EnsureCreatedAsync(token);
@@ -675,18 +677,18 @@ public class HistoryViewModelPagingTests
             return fixture;
         }
 
-        public void ObserveHistoryUpdates() => Manager.HistoryUpdated += ViewModel.RecordEntityUpdated;
+        public void ObserveHistoryUpdates() => Manager.HistoryUpdated += ViewModel.Browser.RecordEntityUpdated;
 
         public void SetServer(IRemoteClipboardServer server)
         {
             SetField(services.GetRequiredService<RemoteClipboardServerFactory>(), "_current", server);
-            ViewModel.EnableSyncHistory = true;
+            ViewModel.Transfers.EnableSyncHistory = true;
         }
 
         public Task<HistoryRecord> ReadStoredRecordAsync(HistoryRecordVM record) =>
             db.HistoryRecords.AsNoTracking().SingleAsync(item => item.Hash == record.Hash && item.Type == record.Type);
 
-        public Task LoadAsync() => ViewModel.LoadPagesAsync(CancellationToken.None);
+        public Task LoadAsync() => ViewModel.Browser.LoadPagesAsync(CancellationToken.None);
 
         public async Task SetRecordTextAsync(Func<int, string> text)
         {
@@ -719,27 +721,27 @@ public class HistoryViewModelPagingTests
             var record = await db.HistoryRecords.SingleAsync(record => record.Hash == index.ToString("D64"));
             record.Tags = tags;
             await db.SaveChangesAsync();
-            ViewModel.RecordEntityUpdated(record);
+            ViewModel.Browser.RecordEntityUpdated(record);
         }
 
-        public Task ReloadAsync() => ViewModel.Reload();
+        public Task ReloadAsync() => ViewModel.Browser.Reload();
 
-        public Task RefreshCountsAsync() => ViewModel.RefreshSelectionSummaryAsync();
+        public Task RefreshCountsAsync() => ViewModel.Selection.RefreshSelectionSummaryAsync();
 
-        public void Publish(HistoryRecordVM row) => ViewModel.RecordUpdated(row);
+        public void Publish(HistoryRecordVM row) => ViewModel.Browser.RecordUpdated(row);
 
         public void SetFilterWithoutReload(HistoryFilterType kind) =>
-            SetField(ViewModel.Categories, "selected", kind == HistoryFilterType.Transferring
-                ? ViewModel.Categories.Transfers : ViewModel.Categories.Options.Single(item => item.Kind == kind));
+            SetField(ViewModel.Filters.Categories, "selected", kind == HistoryFilterType.Transferring
+                ? ViewModel.Filters.Categories.Transfers : ViewModel.Filters.Categories.Options.Single(item => item.Kind == kind));
 
-        public static void SetField<T>(object target, string name, T value) => target.GetType()
+        private static void SetField<T>(object target, string name, T value) => target.GetType()
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
 
         public async ValueTask DisposeAsync()
         {
             typeof(AppCore).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, previousApp);
-            ViewModel.StopTransferUpdates();
-            await ViewModel.RefreshTagOptionsAsync();
+            ViewModel.Browser.StopTransferUpdates();
+            await ViewModel.Filters.RefreshTagOptionsAsync();
             await db.DisposeAsync();
             await services.DisposeAsync();
             semaphore.Dispose();

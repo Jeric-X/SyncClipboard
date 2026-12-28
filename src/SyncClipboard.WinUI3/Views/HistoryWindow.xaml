@@ -323,7 +323,7 @@
                          CornerRadius="10"
                          Height="34"
                          VerticalContentAlignment="Center"
-                         Text="{x:Bind _viewModel.SearchText, Mode=TwoWay}"
+                         Text="{x:Bind _viewModel.Filters.SearchText, Mode=TwoWay}"
                          PlaceholderText="{x:Bind i18n:Strings.HistorySearchPlaceholder}"
                          KeyboardAcceleratorPlacementMode="Hidden"
                          TextChanged="SearchTextBox_TextChanged" />
@@ -344,15 +344,15 @@
                         Spacing="3">
                 <Button Width="32"
                         Height="32"
-                        Command="{x:Bind _viewModel.RefreshCommand}"
+                        Command="{x:Bind _viewModel.Browser.RefreshCommand}"
                         ToolTipService.ToolTip="{x:Bind i18n:Strings.Refresh}">
                     <Grid>
-                        <FontIcon Glyph="&#xE72C;" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(_viewModel.IsLoading), Mode=OneWay}" />
+                        <FontIcon Glyph="&#xE72C;" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(_viewModel.Browser.IsLoading), Mode=OneWay}" />
                         <ProgressRing x:Name="_LoadingProgressRing"
                                       Width="16"
                                       Height="16"
-                                      IsActive="{x:Bind _viewModel.IsLoading, Mode=OneWay}"
-                                      Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.IsLoading), Mode=OneWay}" />
+                                      IsActive="{x:Bind _viewModel.Browser.IsLoading, Mode=OneWay}"
+                                      Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Browser.IsLoading), Mode=OneWay}" />
                     </Grid>
                 </Button>
                 <Button Width="32"
@@ -368,7 +368,7 @@
                 <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.WindowTopmost}" IsChecked="{x:Bind _viewModel.IsTopmost, Mode=TwoWay}">
                     <FontIcon Glyph="&#xE840;" />
                 </ToggleButton>
-                <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.OnlyShowStarred}" IsChecked="{x:Bind _viewModel.OnlyShowStarred, Mode=TwoWay}">
+                <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.OnlyShowStarred}" IsChecked="{x:Bind _viewModel.Filters.OnlyShowStarred, Mode=TwoWay}">
                     <FontIcon Glyph="&#xE734;" />
                 </ToggleButton>
                 <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.PreviewPanel}" IsChecked="{x:Bind _viewModel.ShowPreviewPanel, Mode=TwoWay}">
@@ -388,10 +388,10 @@
                             <MenuFlyoutSeparator />
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ShowSyncStatus}" IsChecked="{x:Bind _viewModel.ShowSyncState, Mode=TwoWay}" />
                             <MenuFlyoutSeparator />
-                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ShowTagBar}" IsChecked="{x:Bind _viewModel.ShowTagBar, Mode=TwoWay}" />
-                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ShowTagCounts}" IsChecked="{x:Bind _viewModel.ShowTagCounts, Mode=TwoWay}" />
+                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ShowTagBar}" IsChecked="{x:Bind _viewModel.Filters.ShowTagBar, Mode=TwoWay}" />
+                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ShowTagCounts}" IsChecked="{x:Bind _viewModel.Filters.ShowTagCounts, Mode=TwoWay}" />
                             <MenuFlyoutSeparator />
-                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.SortByLastAccessed}" IsChecked="{x:Bind _viewModel.SortByLastAccessed, Mode=TwoWay}" />
+                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.SortByLastAccessed}" IsChecked="{x:Bind _viewModel.Filters.SortByLastAccessed, Mode=TwoWay}" />
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.CompactListWhenPreview}" IsChecked="{x:Bind _viewModel.CompactListWhenPreview, Mode=TwoWay}" />
                             <MenuFlyoutSeparator />
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.FollowCaretPosition}" IsChecked="{x:Bind _viewModel.Placement.FollowCaretPosition, Mode=TwoWay}" />
@@ -425,8 +425,8 @@
                       AllowDrop="True"
                       DragItemsStarting="Categories_DragItemsStarting"
                       DragItemsCompleted="Categories_DragItemsCompleted"
-                      ItemsSource="{x:Bind _viewModel.Categories.Options, Mode=OneWay}"
-                      SelectedItem="{x:Bind _viewModel.Categories.SelectedOption, Mode=OneWay}"
+                      ItemsSource="{x:Bind _viewModel.Filters.Categories.Options, Mode=OneWay}"
+                      SelectedItem="{x:Bind _viewModel.Filters.Categories.SelectedOption, Mode=OneWay}"
                       SelectionChanged="Category_SelectionChanged"
                       Margin="7,0"
                       Background="Transparent"
@@ -512,19 +512,19 @@
                                TextTrimming="CharacterEllipsis" />
                 </Grid>
             </Button>
-            <Grid Grid.Row="2" Margin="9,4,9,0" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Categories.ShowTransfersButton), Mode=OneWay}">
-                <Border CornerRadius="8" Background="{ThemeResource SubtleFillColorTertiaryBrush}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Categories.IsTransferring), Mode=OneWay}" />
+            <Grid Grid.Row="2" Margin="9,4,9,0" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.Categories.ShowTransfersButton), Mode=OneWay}">
+                <Border CornerRadius="8" Background="{ThemeResource SubtleFillColorTertiaryBrush}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.Categories.IsTransferring), Mode=OneWay}" />
                 <Button HorizontalAlignment="Stretch"
                         Width="Auto"
                         Height="34"
                         Padding="9,0"
                         HorizontalContentAlignment="Stretch"
-                        Command="{x:Bind _viewModel.Categories.ShowTransfersCommand}"
+                        Command="{x:Bind _viewModel.Filters.Categories.ShowTransfersCommand}"
                         x:Name="_Transfers"
                         ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryFilterTransferring}"
                         AutomationProperties.Name="{x:Bind i18n:Strings.HistoryFilterTransferring}">
                     <Grid ColumnDefinitions="20,*">
-                        <FontIcon Glyph="{x:Bind _viewModel.Categories.Transfers.Glyph}"
+                        <FontIcon Glyph="{x:Bind _viewModel.Filters.Categories.Transfers.Glyph}"
                                   FontSize="15"
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Center" />
@@ -544,7 +544,7 @@
               Padding="0,0,12,8"
               PointerPressed="WindowSpace_PointerPressed"
               ColumnDefinitions="*,Auto"
-              Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.HasTagFilters), Mode=OneWay}"
+              Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.HasTagFilters), Mode=OneWay}"
               Background="Transparent">
             <Grid.ContextFlyout>
                 <MenuFlyout Opening="HistoryFlyout_Opening">
@@ -562,7 +562,7 @@
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{ThemeResource ControlStrokeColorOnAccentDefault}" />
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{ThemeResource ControlStrokeColorOnAccentDefault}" />
                 </ScrollViewer.Resources>
-                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{x:Bind _viewModel.TagOptions, Mode=OneWay}" LayoutUpdated="TagFilterItems_LayoutUpdated">
+                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{x:Bind _viewModel.Filters.TagOptions, Mode=OneWay}" LayoutUpdated="TagFilterItems_LayoutUpdated">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <toolkit:WrapPanel VerticalSpacing="6" />
@@ -597,7 +597,7 @@
                         Spacing="4"
                         Margin="8,0,0,0"
                         VerticalAlignment="Top">
-                <ToggleButton IsChecked="{x:Bind _viewModel.MultiTagFilter, Mode=TwoWay}"
+                <ToggleButton IsChecked="{x:Bind _viewModel.Filters.MultiTagFilter, Mode=TwoWay}"
                               IsTabStop="False"
                               AllowFocusOnInteraction="False"
                               ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryTagsMultiSelect}"
@@ -632,11 +632,10 @@
                                       Background="{ThemeResource ControlFillColorDefaultBrush}"
                                       CornerRadius="12"
                                       Padding="4"
-                                      ItemsSource="{x:Bind _viewModel.HistoryItems, Mode=OneWay}"
+                                      ItemsSource="{x:Bind _viewModel.Browser.HistoryItems, Mode=OneWay}"
                                       SelectionMode="Single"
                                       IsMultiSelectCheckBoxEnabled="False"
-                                      SuppressPointerSelection="{x:Bind _viewModel.IsMultiSelecting, Mode=OneWay}"
-                                      ContainerContentChanging="ListView_ContainerContentChanging">
+                                      SuppressPointerSelection="{x:Bind _viewModel.Selection.IsMultiSelecting, Mode=OneWay}">
                 <controls:HistoryListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                         <Setter Property="Padding" Value="4,0" />
@@ -649,7 +648,7 @@
                         Spacing="10"
                         Opacity="0.6"
                         IsHitTestVisible="False"
-                        Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.IsEmpty), Mode=OneWay}">
+                        Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Browser.IsEmpty), Mode=OneWay}">
                 <FontIcon Glyph="&#xE8C8;" FontSize="28" HorizontalAlignment="Center" />
                 <TextBlock Text="{x:Bind i18n:Strings.HistoryEmpty}" TextWrapping="Wrap" HorizontalAlignment="Center" />
             </StackPanel>
@@ -678,20 +677,20 @@
                                    Grid.Column="2"
                                    Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowPreviewPanel), Mode=OneWay}"
                                    ViewModel="{x:Bind _viewModel, Mode=OneWay}"
-                                   SelectedItem="{x:Bind _viewModel.PreviewedHistoryItem, Mode=OneWay}" />
+                                   SelectedItem="{x:Bind _viewModel.Selection.PreviewedHistoryItem, Mode=OneWay}" />
             <Border Grid.Row="1"
                     Grid.ColumnSpan="3"
                     Margin="0,8,0,0"
                     Padding="8,3"
                     CornerRadius="12"
                     Background="{ThemeResource ControlFillColorDefaultBrush}"
-                    Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.IsMultiSelecting), Mode=OneWay}">
+                    Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Selection.IsMultiSelecting), Mode=OneWay}">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="40">
                     <Button Width="Auto"
                             Height="32"
                             Padding="6,0"
                             CornerRadius="8"
-                            Command="{x:Bind _viewModel.ToggleCurrentFilterSelectionCommand}"
+                            Command="{x:Bind _viewModel.Selection.ToggleCurrentFilterSelectionCommand}"
                             AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectAll}">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <FontIcon x:Name="_SelectAllIcon" Glyph="&#xE739;" FontSize="16" />
@@ -711,8 +710,8 @@
                                 OverflowButtonVisibility="Auto"
                                 Background="Transparent">
                         <CommandBar.Content>
-                            <TextBlock Text="{x:Bind _viewModel.SelectionStatus, Mode=OneWay}"
-                                       ToolTipService.ToolTip="{x:Bind _viewModel.SelectionStatus, Mode=OneWay}"
+                            <TextBlock Text="{x:Bind _viewModel.Selection.SelectionStatus, Mode=OneWay}"
+                                       ToolTipService.ToolTip="{x:Bind _viewModel.Selection.SelectionStatus, Mode=OneWay}"
                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                        FontSize="13"
                                        FontWeight="Medium"
@@ -720,14 +719,14 @@
                                        Margin="0,0,8,0"
                                        TextTrimming="CharacterEllipsis" />
                         </CommandBar.Content>
-                        <AppBarButton Label="{x:Bind _viewModel.SelectionStarLabel, Mode=OneWay}" LabelPosition="Default" Command="{x:Bind _viewModel.ConfirmToggleSelectedStarredCommand}">
+                        <AppBarButton Label="{x:Bind _viewModel.Selection.SelectionStarLabel, Mode=OneWay}" LabelPosition="Default" Command="{x:Bind _viewModel.Selection.ConfirmToggleSelectedStarredCommand}">
                             <AppBarButton.Icon>
                                 <SymbolIcon x:Name="_ToggleStarIcon" Symbol="OutlineStar" />
                             </AppBarButton.Icon>
                         </AppBarButton>
                         <AppBarButton Label="{x:Bind i18n:Strings.HistoryTagsEdit}"
                                       LabelPosition="Default"
-                                      IsEnabled="{x:Bind _viewModel.HasSelectedRecords, Mode=OneWay}"
+                                      IsEnabled="{x:Bind _viewModel.Selection.HasSelectedRecords, Mode=OneWay}"
                                       Click="EditTags_Click">
                             <AppBarButton.Icon>
                                 <FontIcon Glyph="&#xE8EC;" />
@@ -736,12 +735,12 @@
                         <AppBarButton Label="{x:Bind i18n:Strings.HistoryExportSelected}"
                                       Icon="Save"
                                       LabelPosition="Default"
-                                      Command="{x:Bind _viewModel.ExportSelectedCommand}" />
+                                      Command="{x:Bind _viewModel.Selection.ExportSelectedCommand}" />
                         <AppBarButton Label="{x:Bind i18n:Strings.HistoryMultiSelectDelete}"
                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                       LabelPosition="Default"
                                       Icon="Delete"
-                                      Command="{x:Bind _viewModel.ConfirmDeleteSelectedCommand}" />
+                                      Command="{x:Bind _viewModel.Selection.ConfirmDeleteSelectedCommand}" />
                     </CommandBar>
                     <Border Grid.Column="3"
                             Width="1"
@@ -753,7 +752,7 @@
                             Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                             ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryMultiSelectExit}"
                             AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectExit}"
-                            Command="{x:Bind _viewModel.ExitMultiSelectCommand}">
+                            Command="{x:Bind _viewModel.Selection.ExitMultiSelectCommand}">
                         <FontIcon Glyph="&#xE711;" FontSize="12" />
                     </Button>
                 </Grid>
@@ -766,8 +765,8 @@
                  Margin="0,0,0,100"
                  HorizontalAlignment="Center"
                  VerticalAlignment="Bottom"
-                 IsOpen="{x:Bind _viewModel.ShowInfoBar, Mode=OneWay}"
-                 Message="{x:Bind _viewModel.InfoBarMessage, Mode=OneWay}"
+                 IsOpen="{x:Bind _viewModel.Notifications.ShowInfoBar, Mode=OneWay}"
+                 Message="{x:Bind _viewModel.Notifications.InfoBarMessage, Mode=OneWay}"
                  Severity="Warning"
                  IsClosable="True" />
         <local:HotkeyEditDialog x:Name="_RecordShortcutEditor"

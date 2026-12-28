@@ -38,7 +38,7 @@
         </Button>
 
         <!--  Download / Upload cluster (sync buttons container)  -->
-        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding ViewModel.EnableSyncHistory, ElementName=_RecordControlBar, FallbackValue=False}">
+        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding ViewModel.Transfers.EnableSyncHistory, ElementName=_RecordControlBar, FallbackValue=False}">
             <!--  Download button  -->
             <Button Click="DownloadButtonClicked" IsVisible="{Binding ShowDownloadButton}">
                 <ui:FAFontIcon Glyph="&#xE896;" FontFamily="{StaticResource SymbolThemeFontFamily}" />

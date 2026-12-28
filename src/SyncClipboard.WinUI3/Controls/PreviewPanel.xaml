@@ -44,7 +44,7 @@
                             Margin="4,0,0,0"
                             Background="Transparent"
                             BorderThickness="0"
-                            Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(ViewModel.IsMultiSelecting), Mode=OneWay}"
+                            Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(ViewModel.Selection.IsMultiSelecting), Mode=OneWay}"
                             ToolTipService.ToolTip="{x:Bind SelectedItem.TitleActionText, Mode=OneWay}"
                             AutomationProperties.Name="{x:Bind SelectedItem.TitleActionText, Mode=OneWay}"
                             Click="EditTitle_Click">

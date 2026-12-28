@@ -91,9 +91,9 @@ public class HistoryCategoryTests
         fixture.SetFilterWithoutReload(HistoryFilterType.Link);
         await fixture.LoadAsync();
         Assert.HasCount(20, fixture.Records);
-        await model.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(40, model.SelectedHistoryCount);
-        var editor = model.Categories.CreateEditor(null, ["Red"], ["Red"]);
+        await model.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(40, model.Selection.SelectedHistoryCount);
+        var editor = model.Filters.Categories.CreateEditor(null, ["Red"], ["Red"]);
         Assert.IsTrue(editor.Link);
         Assert.IsFalse(editor.Text);
         editor.Name = "Reference";
@@ -107,7 +107,7 @@ public class HistoryCategoryTests
         Assert.IsTrue(fixture.Records.Any(record => int.Parse(record.Hash) == 1));
         await fixture.ChangeStoredTagsAsync(3, ["Red"]);
         Assert.IsFalse(fixture.Records.Any(record => int.Parse(record.Hash) == 3));
-        model.SelectedFilter = HistoryFilterType.Text;
+        model.Filters.SelectedFilter = HistoryFilterType.Text;
         await fixture.ReloadAsync();
         Assert.IsTrue(fixture.Records.Any(record => int.Parse(record.Hash) == 0));
         Assert.IsTrue(fixture.Records.Any(record => int.Parse(record.Hash) == 3));
@@ -187,23 +187,23 @@ public class HistoryCategoryTests
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
         var model = fixture.ViewModel;
-        var editor = model.Categories.CreateEditor(null, ["Red", "Blue"], ["Red", "Blue"]);
+        var editor = model.Filters.Categories.CreateEditor(null, ["Red", "Blue"], ["Red", "Blue"]);
         editor.Name = "Tagged";
         editor.MatchAllTags = matchAll;
         Assert.IsTrue(editor.TrySave(), editor.Error);
         await fixture.ReloadAsync();
         Assert.HasCount(Math.Min(20, expected), fixture.Records);
-        await model.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(expected, model.SelectedHistoryCount);
+        await model.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(expected, model.Selection.SelectedHistoryCount);
         await fixture.ChangeStoredTagsAsync(1, ["Red", "Blue"]);
         Assert.IsTrue(fixture.Records.Any(record => record.Text == "record 1"));
         await fixture.ChangeStoredTagsAsync(1, ["red"]);
         Assert.IsFalse(fixture.Records.Any(record => record.Text == "record 1"));
 
-        model.SelectedTags = ["Blue"];
+        model.Filters.SelectedTags = ["Blue"];
         await fixture.ReloadAsync();
         await fixture.RefreshCountsAsync();
-        Assert.AreEqual(matchAll ? 17 : 34, model.SelectedInCurrentFilterCount);
+        Assert.AreEqual(matchAll ? 17 : 34, model.Selection.SelectedInCurrentFilterCount);
         Assert.IsTrue(fixture.Records.All(record => record.Tags!.Contains("Blue")));
     }
 
@@ -237,7 +237,7 @@ public class HistoryCategoryTests
         var history = fixture.ViewModel;
         var rule = new HistoryCategory(Guid.NewGuid(), "Projects", ProfileTypeFilter.Text, [], false);
         fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { Categories = [rule] });
-        history.Categories.Refresh();
+        history.Filters.Categories.Refresh();
         fixture.ConfirmationDialog.SetupSequence(dialog => dialog.ShowConfirmationAsync(
             Strings.HistoryCategoryDelete, string.Format(Strings.HistoryCategoryConfirm, rule.Name)))
             .ReturnsAsync(false).ReturnsAsync(true);

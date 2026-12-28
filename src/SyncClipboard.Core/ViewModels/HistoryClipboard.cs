@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
@@ -11,11 +14,36 @@ using SyncClipboard.Core.ViewModels.Sub;
 namespace SyncClipboard.Core.ViewModels;
 
 /// <summary>Clipboard copy and paste operations for history records.</summary>
-internal sealed class HistoryClipboard(IHistoryWindow window, ConfigBase runtimeConfig,
+public sealed class HistoryClipboard([FromKeyedServices(Env.RuntimeConfigName)] ConfigBase runtimeConfig,
     HistoryRecordActions actions, LocalClipboardSetter localClipboardSetter, VirtualKeyboard keyboard,
     ForegroundWindowTrackingService foreground, HistoryOperationRunner operations, ILogger logger,
-    Action scrollToTop, Action<string> notify)
+    HistoryManager historyManager, HistoryNotifications notifications)
 {
+    private IHistoryWindow window = null!;
+    private Action scrollToTop = null!;
+
+    internal void Attach(IHistoryWindow window, Action scrollToTop)
+    {
+        this.window = window;
+        this.scrollToTop = scrollToTop;
+    }
+
+    internal async Task RunQuickActionAsync(HistoryQuickAction action, HistoryRecordKey target, Hotkey hotkey)
+    {
+        try
+        {
+            var paste = action == HistoryQuickAction.Paste && TryReleasePasteShortcut(hotkey);
+            var record = await operations.RunAsync("load history record",
+                token => historyManager.GetHistoryRecord(target.Hash, target.Type, token), canceledResult: null);
+            if (record is { IsDeleted: false })
+                await CopyAsync(new HistoryRecordVM(record), paste);
+        }
+        catch (Exception ex)
+        {
+            await logger.WriteAsync("Failed to run history quick action:", ex.Message);
+        }
+    }
+
     private HistoryWindowConfig Settings => runtimeConfig.GetConfig<HistoryWindowConfig>();
 
     private static readonly TimeSpan ForegroundActivationTimeout = TimeSpan.FromMilliseconds(300);
@@ -43,7 +71,7 @@ internal sealed class HistoryClipboard(IHistoryWindow window, ConfigBase runtime
     {
         if (await actions.GetLocalProfileAsync(record, token) is not { } profile)
         {
-            notify(I18n.Strings.UnableToCopyByMissingFile);
+            notifications.Show(I18n.Strings.UnableToCopyByMissingFile);
             return;
         }
 
@@ -67,7 +95,7 @@ internal sealed class HistoryClipboard(IHistoryWindow window, ConfigBase runtime
         return true;
     }
 
-    public bool TryReleasePasteShortcut(Hotkey shortcut)
+    private bool TryReleasePasteShortcut(Hotkey shortcut)
     {
         try
         {

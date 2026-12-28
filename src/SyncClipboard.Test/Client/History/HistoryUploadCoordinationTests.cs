@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using System.Collections.ObjectModel;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using System.Threading.Channels;
@@ -1107,12 +1106,16 @@ public class HistoryUploadCoordinationTests
         var dispatcher = new Mock<IThreadDispatcher>();
         dispatcher.Setup(x => x.RunOnMainThreadAsync(It.IsAny<Func<Task>>()))
             .Returns<Func<Task>>(action => action());
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
         var record = await fixture.Manager.GetHistoryRecord(await profile.GetHash(Token), profile.Type, Token);
         Assert.IsNotNull(record);
         var item = new HistoryRecordVM(record);
-        SetObjectField(viewModel, "allHistoryItems", new ObservableCollection<HistoryRecordVM> { item });
-        using var feed = new HistoryTransferFeed(fixture.Queue, dispatcher.Object, viewModel.ApplyTransferAsync, Mock.Of<ILogger>());
+        var rows = new HistoryRows();
+        rows.Mutable.Add(item);
+        using var feed = new HistoryTransferFeed(fixture.Queue, dispatcher.Object, (task, token) =>
+        {
+            rows.UpdateTransfer(task, out _);
+            return Task.CompletedTask;
+        }, Mock.Of<ILogger>());
         await foreach (var change in notifications.Reader.ReadAllAsync(Token))
             await feed.DispatchAsync(change, Token).WaitAsync(TimeSpan.FromSeconds(5), Token);
         Assert.IsTrue(item.IsUploading);

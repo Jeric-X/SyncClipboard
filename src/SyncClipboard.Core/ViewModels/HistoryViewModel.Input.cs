@@ -9,8 +9,8 @@ public partial class HistoryViewModel
 {
     private void Navigate(int offset)
     {
-        if (!IsMultiSelecting && HistoryItems.Count > 0)
-            ScrollTo(Math.Clamp(SelectedIndex + offset, 0, HistoryItems.Count - 1));
+        if (!Selection.IsMultiSelecting && Browser.HistoryItems.Count > 0)
+            ScrollTo(Math.Clamp(Selection.SelectedIndex + offset, 0, Browser.HistoryItems.Count - 1));
     }
 
     [RelayCommand]
@@ -18,10 +18,10 @@ public partial class HistoryViewModel
 
     private void ScrollTo(int index)
     {
-        if (HistoryItems.Count == 0)
+        if (Browser.HistoryItems.Count == 0)
             return;
 
-        SelectedIndex = index;
+        Selection.SelectedIndex = index;
         window?.ScrollToSelectedItem();
     }
 
@@ -62,8 +62,8 @@ public partial class HistoryViewModel
         if (key == Key.Esc)
         {
             ClearQuickActionHints();
-            if (IsMultiSelecting)
-                ExitMultiSelect();
+            if (Selection.IsMultiSelecting)
+                Selection.ExitMultiSelect();
             else
                 window?.Hide();
             return true;
@@ -103,7 +103,7 @@ public partial class HistoryViewModel
         UpdateQuickActionPrefix(config, modifiers);
         if (config.Match(hotkey) is { } action)
             return HandleShortcut(action, hotkey);
-        return !IsMultiSelecting && SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey);
+        return !Selection.IsMultiSelecting && Filters.SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey);
     }
 
     private bool HandleShortcut(HistoryShortcutAction action, Hotkey hotkey)
@@ -118,14 +118,14 @@ public partial class HistoryViewModel
             case HistoryShortcutAction.PreviousItem: Navigate(-1); break;
             case HistoryShortcutAction.NextItem: Navigate(1); break;
             case HistoryShortcutAction.FirstItem: ScrollToTop(); break;
-            case HistoryShortcutAction.LastItem: ScrollTo(HistoryItems.Count - 1); break;
+            case HistoryShortcutAction.LastItem: ScrollTo(Browser.HistoryItems.Count - 1); break;
             case HistoryShortcutAction.ToggleStar: HandleToggleStarShortcut(); break;
-            case HistoryShortcutAction.ToggleStarredFilter: OnlyShowStarred = !OnlyShowStarred; break;
+            case HistoryShortcutAction.ToggleStarredFilter: Filters.OnlyShowStarred = !Filters.OnlyShowStarred; break;
             case HistoryShortcutAction.ToggleTopmost: IsTopmost = !IsTopmost; break;
             case HistoryShortcutAction.Delete: HandleDeleteShortcut(); break;
             case HistoryShortcutAction.TogglePreview: ShowPreviewPanel = !ShowPreviewPanel; break;
-            case HistoryShortcutAction.NextFilter: NavigateToNextFilter(); break;
-            case HistoryShortcutAction.PreviousFilter: NavigateToPreviousFilter(); break;
+            case HistoryShortcutAction.NextFilter: Filters.NavigateToNextFilter(); break;
+            case HistoryShortcutAction.PreviousFilter: Filters.NavigateToPreviousFilter(); break;
             case HistoryShortcutAction.PreviousTag:
             case HistoryShortcutAction.NextTag:
             case HistoryShortcutAction.TagAbove:
@@ -134,21 +134,48 @@ public partial class HistoryViewModel
                 return HandleTagShortcut(action);
             case HistoryShortcutAction.CopyAndPaste:
             case HistoryShortcutAction.Copy:
-                if (SelectedItem is { } record)
+                if (Selection.SelectedItem is { } record)
                     _ = HandleCopyButtonAsync(record, action == HistoryShortcutAction.CopyAndPaste, hotkey);
                 break;
             case HistoryShortcutAction.ExecuteRecommendedAction:
-                if (SelectedItem is { } selectedItem)
-                    _ = HandleRecommendedActionAsync(selectedItem);
+                if (Selection.SelectedItem is { } selectedItem)
+                    _ = Actions.HandleRecommendedActionAsync(selectedItem);
                 break;
             default: return false;
         }
         return true;
     }
 
+    private bool HandleTagShortcut(HistoryShortcutAction action)
+    {
+        if (!Filters.HasTagFilters || HasModalOperation)
+            return false;
+
+        switch (action)
+        {
+            case HistoryShortcutAction.PreviousTag:
+            case HistoryShortcutAction.NextTag:
+                window?.NavigateTagFilter(action == HistoryShortcutAction.NextTag);
+                break;
+            case HistoryShortcutAction.TagAbove:
+            case HistoryShortcutAction.TagBelow:
+                window?.NavigateTagFilterVertically(action == HistoryShortcutAction.TagBelow);
+                break;
+            case HistoryShortcutAction.ToggleTagsExpanded:
+                window?.ToggleTagBarExpanded();
+                break;
+            default:
+                return false;
+        }
+        return true;
+    }
+
+    public double? NavigateTag(HistoryTagLayout layout, bool forward, bool vertical) =>
+        HasModalOperation ? null : Filters.NavigateTag(layout, forward, vertical);
+
     private void HandleEditShortcut(HistoryShortcutAction action)
     {
-        if (IsMultiSelecting || SelectedItem is null || SelectedFilter == HistoryFilterType.Transferring)
+        if (Selection.IsMultiSelecting || Selection.SelectedItem is null || Filters.SelectedFilter == HistoryFilterType.Transferring)
             return;
 
         OnPopupOpened();
@@ -160,18 +187,18 @@ public partial class HistoryViewModel
 
     private async void HandleToggleStarShortcut()
     {
-        if (IsMultiSelecting)
-            await ConfirmToggleSelectedStarredAsync();
-        else if (SelectedItem is { } row)
-            await ChangeStarStatus(row);
+        if (Selection.IsMultiSelecting)
+            await Selection.ConfirmToggleSelectedStarredAsync();
+        else if (Selection.SelectedItem is { } row)
+            await Actions.ChangeStarStatus(row);
     }
 
     private async void HandleDeleteShortcut()
     {
-        if (IsMultiSelecting)
-            await ConfirmDeleteSelectedAsync();
-        else if (SelectedItem is { } row)
-            await DeleteItem(row);
+        if (Selection.IsMultiSelecting)
+            await Selection.ConfirmDeleteSelectedAsync();
+        else if (Selection.SelectedItem is { } row)
+            await Selection.DeleteItem(row);
     }
 
     public void OnPopupOpened() => ResetShortcutState();
@@ -195,32 +222,32 @@ public partial class HistoryViewModel
         bool rightButtonPressed)
     {
         if (rightButtonPressed)
-            return IsMultiSelecting;
+            return Selection.IsMultiSelecting;
 
         if (!primaryButtonPressed && !middleButtonPressed)
             return false;
 
         if (primaryButtonPressed)
-            HandleRecordClick(record, ctrlPressed, shiftPressed);
-        SelectSingleRecord(record);
+            Selection.HandleRecordClick(record, ctrlPressed, shiftPressed);
+        Selection.SelectSingleRecord(record);
 
         if (middleButtonPressed)
             ExecuteMouseAction(record, _configManager.GetConfig<HistoryShortcutConfig>().MiddleClickAction);
 
         return middleButtonPressed
             || (primaryButtonPressed
-                && (IsMultiSelecting || ctrlPressed || shiftPressed));
+                && (Selection.IsMultiSelecting || ctrlPressed || shiftPressed));
     }
 
     public void HandleSelectionCheckBoxClick(HistoryRecordVM record)
     {
-        ToggleRecordSelection(record);
-        SelectSingleRecord(record);
+        Selection.ToggleRecordSelection(record);
+        Selection.SelectSingleRecord(record);
     }
 
     public void HandleItemDoubleClick(HistoryRecordVM record)
     {
-        if (IsMultiSelecting)
+        if (Selection.IsMultiSelecting)
             return;
 
         ExecuteMouseAction(record, _configManager.GetConfig<HistoryShortcutConfig>().DoubleClickAction);
@@ -237,7 +264,7 @@ public partial class HistoryViewModel
         {
             case HistoryMouseAction.Copy: _ = HandleCopyButtonAsync(record, false); break;
             case HistoryMouseAction.CopyAndPaste: _ = HandleCopyButtonAsync(record, true); break;
-            case HistoryMouseAction.ExecuteRecommendedAction: _ = HandleRecommendedActionAsync(record); break;
+            case HistoryMouseAction.ExecuteRecommendedAction: _ = Actions.HandleRecommendedActionAsync(record); break;
         }
     }
 }

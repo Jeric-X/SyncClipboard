@@ -21,7 +21,7 @@ public sealed partial class PreviewPanel : UserControl
 
     private void EditTitle_Click(object sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (ViewModel is { IsMultiSelecting: false } && SelectedItem is { } record)
+        if (ViewModel is { Selection.IsMultiSelecting: false } && SelectedItem is { } record)
             TitleEditRequested?.Invoke(record);
     }
 
@@ -72,11 +72,11 @@ public sealed partial class PreviewPanel : UserControl
         {
             if (e.OldValue is HistoryViewModel oldViewModel)
             {
-                oldViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+                oldViewModel.Transfers.PropertyChanged -= ViewModel_PropertyChanged;
             }
             if (e.NewValue is HistoryViewModel viewModel)
             {
-                viewModel.PropertyChanged += ViewModel_PropertyChanged;
+                viewModel.Transfers.PropertyChanged += ViewModel_PropertyChanged;
             }
             UpdatePreviewImageContent();
             UpdateStatusText();
@@ -103,7 +103,7 @@ public sealed partial class PreviewPanel : UserControl
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(HistoryViewModel.EnableSyncHistory))
+        if (e.PropertyName == nameof(HistoryTransfersViewModel.EnableSyncHistory))
         {
             UpdateStatusText();
         }
@@ -145,7 +145,7 @@ public sealed partial class PreviewPanel : UserControl
         }
         try
         {
-            await viewModel.MarkLocalFileMissingAsync(record);
+            await viewModel.Actions.MarkLocalFileMissingAsync(record);
         }
         catch (Exception ex)
         {
@@ -163,7 +163,7 @@ public sealed partial class PreviewPanel : UserControl
             SyncState: SyncStatus.LocalOnly,
             IsLocalFileReady: false
         };
-        var isSynced = ViewModel.EnableSyncHistory && SelectedItem?.SyncState == SyncStatus.Synced;
+        var isSynced = ViewModel.Transfers.EnableSyncHistory && SelectedItem?.SyncState == SyncStatus.Synced;
 
         _StatusText.Text = isLocalFileMissing ? Strings.FileMissing : Strings.Synced;
         _StatusText.IsVisible = isLocalFileMissing || isSynced;
@@ -231,7 +231,7 @@ public sealed partial class PreviewPanel : UserControl
         var dragStartEventArgs = _dragStartEventArgs;
         ResetPendingDrag();
 
-        await AvaloniaDragDropHelper.DoDragDropAsync(dragStartEventArgs, data => ViewModel.FillDragPackage(data, item));
+        await AvaloniaDragDropHelper.DoDragDropAsync(dragStartEventArgs, data => ViewModel.Actions.FillDragPackage(data, item));
     }
 
     private void PreviewImage_PointerReleased(object? sender, PointerReleasedEventArgs e)

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.Utilities.Runner;
 using SyncClipboard.Core.ViewModels.Sub;
 using System.Collections.ObjectModel;
@@ -12,15 +13,41 @@ using System.Collections.Specialized;
 namespace SyncClipboard.Core.ViewModels;
 
 /// <summary>History-list preview, multi-select gestures and batch commands.</summary>
-public partial class HistoryViewModel
+public sealed partial class HistorySelectionViewModel : ObservableObject
 {
+    private readonly HistoryFiltersViewModel filters;
+    private readonly HistoryManager historyManager;
+    private readonly IThreadDispatcher threadDispatcher;
+    private readonly Lazy<IMainWindowDialog> messages;
+    private readonly IHistoryExportDialog exportDialog;
+    private readonly HistoryOperationRunner operations;
+    private readonly ReadOnlyObservableCollection<HistoryRecordVM> items;
     private readonly HistorySelection selectedHistoryRecords = new();
-    private CoalescingTask<int> selectionSummaryRefreshTask = null!;
+    private readonly CoalescingTask<int> selectionSummaryRefreshTask;
     private int summaryVersion;
     private int filterSelectionRequest;
     private CancellationTokenSource? multiSelectLongPressCancellation;
     private static readonly TimeSpan MultiSelectLongPressDelay = TimeSpan.FromMilliseconds(600);
     private HistoryRecordVM? selectedItem;
+
+    public HistorySelectionViewModel(HistoryFiltersViewModel filters, HistoryManager historyManager,
+        IThreadDispatcher threadDispatcher, ILogger logger, IHistoryExportDialog exportDialog,
+        [FromKeyedServices("HistoryWindow")] Lazy<IMainWindowDialog> messages,
+        HistoryOperationRunner operations, HistoryRows rows)
+    {
+        this.filters = filters;
+        this.historyManager = historyManager;
+        this.threadDispatcher = threadDispatcher;
+        this.messages = messages;
+        this.exportDialog = exportDialog;
+        this.operations = operations;
+        selectionSummaryRefreshTask = new(
+            (_, latest) => latest,
+            QuerySelectionCountsAsync,
+            ex => logger.WriteAsync("Failed to refresh history selection summary:", ex.Message));
+        items = rows.Items;
+        ((INotifyCollectionChanged)items).CollectionChanged += OnHistoryItemsCollectionChanged;
+    }
 
     /// <summary>The current preview/navigation record, independent of the batch selection.</summary>
     public HistoryRecordVM? SelectedItem
@@ -45,10 +72,10 @@ public partial class HistoryViewModel
         ? selectedHistoryRecords.Keys.ToArray()
         : SelectedItem is { } selected ? [selected.Key] : [];
 
-    private int SelectedIndex
+    internal int SelectedIndex
     {
-        get => SelectedItem is { } record ? HistoryItems.IndexOf(record) : -1;
-        set => SelectedItem = value >= 0 && value < HistoryItems.Count ? HistoryItems[value] : null;
+        get => SelectedItem is { } record ? items.IndexOf(record) : -1;
+        set => SelectedItem = value >= 0 && value < items.Count ? items[value] : null;
     }
 
     public ReadOnlyObservableCollection<HistoryRecordVM> VisibleSelectedItems => selectedHistoryRecords.Visible;
@@ -83,35 +110,25 @@ public partial class HistoryViewModel
     [ObservableProperty]
     private bool? isCurrentFilterFullySelected = false;
 
-    private void InitializeSelection()
-    {
-        allHistoryItems.CollectionChanged += OnHistoryItemsCollectionChanged;
-        selectionSummaryRefreshTask = new(
-            (_, latest) => latest,
-            QuerySelectionCountsAsync,
-            ex => logger.WriteAsync("Failed to refresh history selection summary:", ex.Message));
-    }
-
     private async void OnHistoryItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.Action == NotifyCollectionChangedAction.Move)
             return;
 
-        OnPropertyChanged(nameof(IsEmpty));
         selectedHistoryRecords.OnRowsChanged(e);
         if (e.Action == NotifyCollectionChangedAction.Reset)
             ClearSelectedItem();
 
         // Paging changes which instances are visible, never the database-wide counts.
-        if (SelectedFilter == HistoryFilterType.Transferring)
+        if (filters.SelectedFilter == HistoryFilterType.Transferring)
             RequestSelectionSummaryRefresh();
 
-        if (e.Action != NotifyCollectionChangedAction.Add || HistoryItems.Count != 1)
+        if (e.Action != NotifyCollectionChangedAction.Add || items.Count != 1)
             return;
 
         // Wait for the list control to consume the first row before setting its selection.
         await Task.Yield();
-        if (!IsMultiSelecting && SelectedItem is null && HistoryItems.Count > 0)
+        if (!IsMultiSelecting && SelectedItem is null && items.Count > 0)
             SelectedIndex = 0;
     }
 
@@ -125,7 +142,7 @@ public partial class HistoryViewModel
         if (initial is not null)
             selectedHistoryRecords.Select(initial);
 
-        var rangeSelected = shiftPressed && selectedHistoryRecords.TrySelectRange(HistoryItems, record);
+        var rangeSelected = shiftPressed && selectedHistoryRecords.TrySelectRange(items, record);
         if (!rangeSelected && initial?.Key != record.Key)
             selectedHistoryRecords.Toggle(record);
         SelectionChanged();
@@ -134,29 +151,29 @@ public partial class HistoryViewModel
     /// <summary>Sets the preview and keyboard focus to one visible history record.</summary>
     public bool SelectSingleRecord(HistoryRecordVM record)
     {
-        var index = HistoryItems.IndexOf(record);
+        var index = items.IndexOf(record);
         if (index < 0)
             return false;
 
-        SelectedItem = HistoryItems[index];
+        SelectedItem = items[index];
         return true;
     }
 
-    private HistoryRecordVM? PrepareSelectionForRecordRemoval(HistoryRecordVM removedRecord)
+    internal HistoryRecordVM? PrepareSelectionForRecordRemoval(HistoryRecordVM removedRecord)
     {
         if (!ReferenceEquals(SelectedItem, removedRecord))
             return null;
 
-        var index = HistoryItems.IndexOf(removedRecord);
+        var index = items.IndexOf(removedRecord);
         ClearSelectedItem();
         if (IsMultiSelecting || index < 0)
             return null;
-        if (index + 1 < HistoryItems.Count)
-            return HistoryItems[index + 1];
-        return index > 0 ? HistoryItems[index - 1] : null;
+        if (index + 1 < items.Count)
+            return items[index + 1];
+        return index > 0 ? items[index - 1] : null;
     }
 
-    private void ClearSelectedItem() => SelectedItem = null;
+    internal void ClearSelectedItem() => SelectedItem = null;
 
     [RelayCommand]
     public Task DeleteItem(HistoryRecordVM record) => historyManager.DeleteHistory(record.ToHistoryRecord());
@@ -164,8 +181,12 @@ public partial class HistoryViewModel
     [RelayCommand]
     public void EnterMultiSelect(HistoryRecordVM record)
     {
+        // A menu can stay open while a page is replaced or a record is removed.
+        var index = items.IndexOf(record);
+        if (index < 0)
+            return;
         IsMultiSelecting = true;
-        selectedHistoryRecords.Select(record);
+        selectedHistoryRecords.Select(items[index]);
         SelectionChanged();
     }
 
@@ -194,10 +215,10 @@ public partial class HistoryViewModel
         try
         {
             await Task.Delay(MultiSelectLongPressDelay, token);
-            await _threadDispatcher.RunOnMainThreadAsync(() =>
+            await threadDispatcher.RunOnMainThreadAsync(() =>
             {
                 if (!token.IsCancellationRequested && !IsMultiSelecting
-                    && HistoryItems.Contains(record, ReferenceEqualityComparer.Instance))
+                    && items.Contains(record, ReferenceEqualityComparer.Instance))
                     EnterMultiSelect(record);
             });
         }
@@ -222,13 +243,11 @@ public partial class HistoryViewModel
             return;
 
         var version = summaryVersion;
-        var matches = SelectedFilter == HistoryFilterType.Transferring
-            ? HistoryItems.Select(record => new HistorySelectionEntry(record.Key, record.Stared)).ToList()
-            : await historyManager.GetHistorySelectionAsync(BuildQueryParameters(), SortByLastAccessed);
+        var matches = await GetSelectionTargetsAsync();
         if (request != filterSelectionRequest)
             return;
 
-        selectedHistoryRecords.SetFilterSelection(matches, select, HistoryItems);
+        selectedHistoryRecords.SetFilterSelection(matches, select, items);
         PublishSelectionTotals();
         if (version != summaryVersion)
         {
@@ -242,6 +261,14 @@ public partial class HistoryViewModel
         SetFilterCounts(matches.Count, select ? matches.Count : 0);
     }
 
+    private Task<List<HistorySelectionEntry>> GetSelectionTargetsAsync()
+    {
+        if (filters.SelectedFilter == HistoryFilterType.Transferring)
+            return Task.FromResult(items.Select(row => new HistorySelectionEntry(row.Key, row.Stared)).ToList());
+        var (query, byAccess) = filters.Snapshot();
+        return historyManager.GetHistorySelectionAsync(query, byAccess);
+    }
+
     [RelayCommand]
     public void ExitMultiSelect()
     {
@@ -253,21 +280,34 @@ public partial class HistoryViewModel
     [RelayCommand]
     private Task ToggleCurrentFilterSelectionAsync() => SetCurrentFilterSelectionAsync(IsCurrentFilterFullySelected != true);
 
+    internal event Action? ExportOpening;
+
     [RelayCommand(CanExecute = nameof(HasSelectedRecords))]
-    private async Task ConfirmDeleteSelectedAsync()
+    private Task ExportSelectedAsync() =>
+        HasSelectedRecords ? ShowExportDialogAsync(selectedHistoryRecords.Keys.ToArray()) : Task.CompletedTask;
+
+    internal Task ShowExportDialogAsync(IReadOnlyList<HistoryRecordKey> records)
+    {
+        ExportOpening?.Invoke();
+        return exportDialog.ShowAsync(records, fromHistoryWindow: true);
+    }
+
+    private Task<bool> ConfirmBatchAsync(string title, string message, int count) =>
+        messages.Value.ShowConfirmationAsync(title, string.Format(message, count));
+
+    [RelayCommand(CanExecute = nameof(HasSelectedRecords))]
+    internal async Task ConfirmDeleteSelectedAsync()
     {
         if (!HasSelectedRecords)
             return;
 
         var keys = selectedHistoryRecords.Keys.ToArray();
-        var dialog = _serviceProvider.GetRequiredKeyedService<IMainWindowDialog>("HistoryWindow");
-        if (!await dialog.ShowConfirmationAsync(
-                Strings.HistoryMultiSelectDelete, string.Format(Strings.HistoryMultiSelectDeleteConfirmMessage, keys.Length)))
+        if (!await ConfirmBatchAsync(Strings.HistoryMultiSelectDelete, Strings.HistoryMultiSelectDeleteConfirmMessage, keys.Length))
             return;
 
         try
         {
-            await Operations.RunAsync("delete selected history records", async token =>
+            await operations.RunAsync("delete selected history records", async token =>
             {
                 foreach (var key in keys)
                 {
@@ -280,44 +320,40 @@ public partial class HistoryViewModel
         }
         finally
         {
-            selectedHistoryRecords.RefreshVisible(HistoryItems);
+            selectedHistoryRecords.RefreshVisible(items);
             SelectionChanged();
         }
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedRecords))]
-    private async Task ConfirmToggleSelectedStarredAsync()
+    internal async Task ConfirmToggleSelectedStarredAsync()
     {
         if (!HasSelectedRecords)
             return;
 
         var keys = selectedHistoryRecords.Keys.ToArray();
         var isUnstar = AreSelectedRecordsStarred;
-        var dialog = _serviceProvider.GetRequiredKeyedService<IMainWindowDialog>("HistoryWindow");
         var message = isUnstar ? Strings.HistoryMultiSelectUnstarConfirmMessage : Strings.HistoryMultiSelectStarConfirmMessage;
-        if (!await dialog.ShowConfirmationAsync(SelectionStarLabel, string.Format(message, keys.Length)))
+        if (!await ConfirmBatchAsync(SelectionStarLabel, message, keys.Length))
             return;
 
         await historyManager.SetStarredAsync(keys, !isUnstar);
         foreach (var key in keys)
             selectedHistoryRecords.UpdateStarred(key, !isUnstar);
         SelectedStarredHistoryCount = selectedHistoryRecords.StarredCount;
-        if (IsStarredScopeActive)
+        if (filters.IsStarredScopeActive)
             RequestSelectionSummaryRefresh();
     }
 
-    private void ApplySelectionToRecord(HistoryRecordVM record)
+    internal void ApplySelectionToRecord(HistoryRecordVM record)
     {
         selectedHistoryRecords.UpdateStarred(record.Key, record.Stared);
         SelectedStarredHistoryCount = selectedHistoryRecords.StarredCount;
     }
 
-    private void ApplyHistoryRecordRemoval(HistoryRecord record)
+    internal void RemoveKey(HistoryRecordKey key)
     {
-        var key = HistoryRecordKey.From(record);
         selectedHistoryRecords.Remove(key);
-        if (allHistoryItems.FirstOrDefault(item => item.Key == key) is { } visibleRecord)
-            RemoveVisibleRecord(visibleRecord);
         SelectionChanged();
     }
 
@@ -334,15 +370,15 @@ public partial class HistoryViewModel
         RequestSelectionSummaryRefresh();
     }
 
-    private void RequestSelectionSummaryRefresh() => _ = RefreshSelectionSummaryAsync();
+    internal void RequestSelectionSummaryRefresh() => _ = RefreshSelectionSummaryAsync();
 
     internal Task RefreshSelectionSummaryAsync()
     {
         var version = ++summaryVersion;
         if (!HasSelectedRecords)
             SetFilterCounts(0, 0);
-        else if (SelectedFilter == HistoryFilterType.Transferring)
-            SetFilterCounts(HistoryItems.Count, HistoryItems.Count(selectedHistoryRecords.Contains));
+        else if (filters.SelectedFilter == HistoryFilterType.Transferring)
+            SetFilterCounts(items.Count, items.Count(selectedHistoryRecords.Contains));
         else
             return selectionSummaryRefreshTask.RunAsync(version);
         return Task.CompletedTask;
@@ -354,7 +390,7 @@ public partial class HistoryViewModel
         if (version != summaryVersion)
             return;
         var (total, selected) = await historyManager.GetHistorySelectionCountsAsync(
-            BuildQueryParameters(), selectedHistoryRecords.Keys.ToArray(), token);
+            filters.Snapshot().Query, selectedHistoryRecords.Keys.ToArray(), token);
         if (version == summaryVersion)
             SetFilterCounts(total, selected);
     }

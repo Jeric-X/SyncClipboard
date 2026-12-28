@@ -479,6 +479,18 @@ namespace SyncClipboard.Core
             services.AddSingleton<HotkeyViewModel>();
             services.AddSingleton<HotkeyBlacklistViewModel>();
             services.AddSingleton<HistoryWindowPlacement>();
+            services.AddSingleton<HistoryNotifications>();
+            services.AddSingleton<HistoryOperationRunner>();
+            services.AddSingleton<HistoryRecordActions>();
+            services.AddSingleton<HistoryClipboard>();
+            services.AddSingleton<HistoryRows>();
+            services.AddSingleton<HistoryFiltersViewModel>();
+            services.AddSingleton<HistorySelectionViewModel>();
+            services.AddSingleton<HistoryTransfersViewModel>();
+            services.AddSingleton<HistoryBrowserViewModel>();
+            // The dialog needs the native history window, whose constructor resolves these view models.
+            services.AddKeyedSingleton<Lazy<IMainWindowDialog>>("HistoryWindow", (sp, key) =>
+                new(() => sp.GetRequiredKeyedService<IMainWindowDialog>(key)));
             services.AddSingleton<HistoryViewModel>();
             services.AddSingleton<HistorySettingViewModel>();
         }

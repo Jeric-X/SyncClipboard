@@ -23,7 +23,7 @@ public sealed partial class PreviewPanel : UserControl
 
     internal void EditTitle_Click(object _, RoutedEventArgs __)
     {
-        if (ViewModel is { IsMultiSelecting: false } && SelectedItem is { } record)
+        if (ViewModel is { Selection.IsMultiSelecting: false } && SelectedItem is { } record)
             TitleEditRequested?.Invoke(record);
     }
 
@@ -71,9 +71,15 @@ public sealed partial class PreviewPanel : UserControl
             return;
 
         if (e.OldValue is HistoryViewModel oldViewModel)
-            oldViewModel.PropertyChanged -= panel.ViewModel_PropertyChanged;
+        {
+            oldViewModel.Filters.PropertyChanged -= panel.ViewModel_PropertyChanged;
+            oldViewModel.Transfers.PropertyChanged -= panel.ViewModel_PropertyChanged;
+        }
         if (e.NewValue is HistoryViewModel viewModel)
-            viewModel.PropertyChanged += panel.ViewModel_PropertyChanged;
+        {
+            viewModel.Filters.PropertyChanged += panel.ViewModel_PropertyChanged;
+            viewModel.Transfers.PropertyChanged += panel.ViewModel_PropertyChanged;
+        }
 
         panel.UpdateTags();
         panel.UpdatePreviewImageContent();
@@ -82,9 +88,9 @@ public sealed partial class PreviewPanel : UserControl
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(HistoryViewModel.PinnedTags))
+        if (e.PropertyName == nameof(HistoryFiltersViewModel.PinnedTags))
             UpdateTags();
-        if (e.PropertyName == nameof(HistoryViewModel.EnableSyncHistory))
+        if (e.PropertyName == nameof(HistoryTransfersViewModel.EnableSyncHistory))
             UpdateStatusText();
     }
 
@@ -127,7 +133,7 @@ public sealed partial class PreviewPanel : UserControl
     }
 
     private void UpdateTags() =>
-        _PreviewTags.ItemsSource = HistoryTagOrdering.OrderForDisplay(SelectedItem?.PreviewTags, ViewModel?.PinnedTags);
+        _PreviewTags.ItemsSource = HistoryTagOrdering.OrderForDisplay(SelectedItem?.PreviewTags, ViewModel?.Filters.PinnedTags);
 
     internal void StatusTextLoaded(object _, RoutedEventArgs _1)
     {
@@ -144,7 +150,7 @@ public sealed partial class PreviewPanel : UserControl
             SyncState: SyncStatus.LocalOnly,
             IsLocalFileReady: false
         };
-        var isSynced = ViewModel.EnableSyncHistory && SelectedItem?.SyncState == SyncStatus.Synced;
+        var isSynced = ViewModel.Transfers.EnableSyncHistory && SelectedItem?.SyncState == SyncStatus.Synced;
 
         _StatusText.Text = isLocalFileMissing ? Strings.FileMissing : Strings.Synced;
         _StatusText.Visibility = isLocalFileMissing || isSynced ? Visibility.Visible : Visibility.Collapsed;
@@ -171,7 +177,7 @@ public sealed partial class PreviewPanel : UserControl
 
         try
         {
-            await viewModel.MarkLocalFileMissingAsync(record);
+            await viewModel.Actions.MarkLocalFileMissingAsync(record);
         }
         catch (Exception ex)
         {
@@ -200,7 +206,7 @@ public sealed partial class PreviewPanel : UserControl
         {
             e.Data.RequestedOperation = DataPackageOperation.Copy;
             await DragUiHelper.SetDragIconAsync(e.DragUI, record);
-            var success = await ViewModel.FillDragPackage(e.Data, record);
+            var success = await ViewModel.Actions.FillDragPackage(e.Data, record);
 
             if (!success)
             {

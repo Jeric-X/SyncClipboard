@@ -4,13 +4,11 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SyncClipboard.WinUI3.Controls;
 using SyncClipboard.WinUI3.Utilities;
-using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.Images;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Shared.Profiles;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using SyncClipboard.Test.WinUI3.App;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -77,6 +75,7 @@ public class HistoryImageTests
         var window = new Window { Content = parent };
         window.AppWindow.Move(new PointInt32(-32000, -32000));
         var state = PreviewImageLoader.GetState(image);
+        using var fixture = new HistoryControlsFixture();
         try
         {
             PreviewImageLoader.SetFilePath(image, largePath);
@@ -165,7 +164,7 @@ public class HistoryImageTests
             await VerifyCachedDimensionsAsync(largePath);
             await VerifySharedCacheAsync(largePath);
             await VerifyDecodeConcurrencyAsync(largePath);
-            await VerifyPreviewPanelAsync(window, largePath, smallPath, directory.FullName);
+            await VerifyPreviewPanelAsync(window, largePath, smallPath, fixture.ViewModel);
             await VerifyScrollPositionAsync(window, largePath);
             await VerifyCompactListScrollPositionAsync(window, largePath);
             await VerifyRecyclingAsync(window, largePath);
@@ -215,18 +214,10 @@ public class HistoryImageTests
             CancellationToken.None, _ => Task.FromResult((400u, 200u))));
     }
 
-    private static async Task VerifyPreviewPanelAsync(Window window, string largePath, string smallPath, string directory)
+    private static async Task VerifyPreviewPanelAsync(Window window, string largePath, string smallPath, HistoryViewModel viewModel)
     {
-        var configPath = Path.Combine(directory, "config.json");
-        File.WriteAllText(configPath, "{}");
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-        typeof(HistoryViewModel).GetField("runtimeConfig", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(viewModel, new ConfigBase(configPath));
         viewModel.ShowPreviewPanel = false;
-        var record = (HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM));
-        record.Type = ProfileType.Image;
-        record.PreviewImage = largePath;
-        record.Text = string.Empty;
+        var record = new HistoryRecordVM(new HistoryRecord { Type = ProfileType.Image }) { PreviewImage = largePath };
         var panel = new PreviewPanel { ViewModel = viewModel, SelectedItem = record };
         window.Content = panel;
         var image = (Image)panel.FindName("_PreviewImage");

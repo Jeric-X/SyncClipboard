@@ -2,7 +2,6 @@ using SyncClipboard.Desktop.Services;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
@@ -19,10 +18,8 @@ using Hotkey = SyncClipboard.Core.Models.Keyboard.Hotkey;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
-using SyncClipboard.Desktop.Controls;
 using SyncClipboard.Desktop.Utilities;
 using System;
-using System.Collections.Specialized;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -30,10 +27,12 @@ using System.Threading.Tasks;
 
 namespace SyncClipboard.Desktop.Views;
 
-public partial class HistoryWindow : Window, IHistoryWindow
+public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
 {
     private readonly HistoryCategoryDrag _categoryDrag;
+    private readonly HistoryListBoxInteraction _listInteraction;
 
+    private HistoryContextMenu Menu => new(_viewModel.Selection, _viewModel.Actions, this);
     private HistoryDialogs? _dialogs;
     private HistoryDialogs Dialogs => _dialogs ??=
         _viewModel.CreateDialogs(new AvaloniaDialog(this), () => _SearchTextBox.Focus());
@@ -148,17 +147,21 @@ public partial class HistoryWindow : Window, IHistoryWindow
             _ListBox.Classes.Set("NarrowList", e.NewSize.Width < 240);
             UpdateGalleryColumns();
         };
-        _viewModel.Categories.PropertyChanged += (_, args) =>
+        _viewModel.Filters.Categories.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(HistoryCategoriesViewModel.Options))
                 _categoryDrag.Cancel();
-            if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Categories.SelectedOption is { } selected)
+            if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Filters.Categories.SelectedOption is { } selected)
                 _Categories.ScrollIntoView(selected);
         };
-        ((INotifyCollectionChanged)_viewModel.VisibleSelectedItems).CollectionChanged += OnVisibleSelectedItemsCollectionChanged;
-        ApplyListBoxSelectionMode();
-        UpdateSelectAllIcon();
-        UpdateToggleStarIcon();
+        _listInteraction = new(_ListBox, _viewModel);
+        _viewModel.Selection.PropertyChanged += SelectionChanged;
+        UpdateSelectionIcons();
+        Closed += (_, _) =>
+        {
+            _viewModel.Selection.PropertyChanged -= SelectionChanged;
+            _listInteraction.Detach();
+        };
 
         this.Deactivated += (_, _) =>
         {
@@ -202,18 +205,6 @@ public partial class HistoryWindow : Window, IHistoryWindow
             {
                 UpdateBrowserMode();
             }
-            else if (e.PropertyName == nameof(HistoryViewModel.IsMultiSelecting))
-            {
-                ApplyListBoxSelectionMode();
-            }
-            else if (e.PropertyName == nameof(HistoryViewModel.IsCurrentFilterFullySelected))
-            {
-                UpdateSelectAllIcon();
-            }
-            else if (e.PropertyName == nameof(HistoryViewModel.AreSelectedRecordsStarred))
-            {
-                UpdateToggleStarIcon();
-            }
         };
     }
 
@@ -221,7 +212,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
     {
         try
         {
-            var categories = _viewModel.Categories;
+            var categories = _viewModel.Filters.Categories;
             categories.Options.Move(from, to);
             _Categories.SetCurrentValue(ListBox.SelectedItemProperty, categories.SelectedOption);
             categories.SaveOrder();
@@ -236,7 +227,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
     private void Category_SelectionChanged(object? _, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count > 0 && e.AddedItems[0] is HistoryCategoryOption option)
-            _viewModel.Categories.Selected = option;
+            _viewModel.Filters.Categories.Selected = option;
     }
 
     private async void Category_Click(object? sender, RoutedEventArgs _)
@@ -249,13 +240,13 @@ public partial class HistoryWindow : Window, IHistoryWindow
     private void GalleryDownload_Click(object? sender, RoutedEventArgs _)
     {
         if (sender is Button { DataContext: HistoryRecordVM record })
-            _viewModel.DownloadRemoteProfileCommand.Execute(record);
+            _viewModel.Transfers.DownloadRemoteProfileCommand.Execute(record);
     }
 
     private void GalleryStar_Click(object? sender, RoutedEventArgs _)
     {
         if (sender is Button { DataContext: HistoryRecordVM record })
-            _viewModel.ChangeStarStatusCommand.Execute(record);
+            _viewModel.Actions.ChangeStarStatusCommand.Execute(record);
     }
 
     private void UpdateBrowserLayout()
@@ -389,7 +380,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
 
     private void ClearSearch_Click(object? sender, RoutedEventArgs e)
     {
-        _viewModel.SearchText = string.Empty;
+        _viewModel.Filters.SearchText = string.Empty;
         _SearchTextBox.Focus();
     }
 
@@ -439,97 +430,11 @@ public partial class HistoryWindow : Window, IHistoryWindow
             var viewport = scroll.Viewport.Height;
             var extent = scroll.Extent.Height;
 
-            await ViewModel.NotifyScrollPositionAsync(offsetY, viewport, extent);
+            await ViewModel.Browser.NotifyScrollPositionAsync(offsetY, viewport, extent);
         };
     }
 
     private ScrollViewer? _scrollViewer = null;
-
-    private BindingExpressionBase? _selectedItemBinding;
-
-    private void ApplyListBoxSelectionMode()
-    {
-        // Detach before changing mode so the control cannot clear the preview in the VM.
-        _selectedItemBinding?.Dispose();
-        _selectedItemBinding = null;
-        var selectionMode = _viewModel.IsMultiSelecting
-            ? SelectionMode.Multiple
-            : SelectionMode.Single;
-        if (_ListBox.SelectionMode != selectionMode)
-            _ListBox.SelectionMode = selectionMode;
-
-        if (selectionMode == SelectionMode.Multiple)
-            ApplyVisibleSelectionSnapshot();
-        else
-            _selectedItemBinding = _ListBox.Bind(ListBox.SelectedItemProperty, new Binding(nameof(HistoryViewModel.SelectedItem))
-            {
-                Source = _viewModel,
-                Mode = BindingMode.TwoWay
-            });
-    }
-
-    private void ApplyVisibleSelectionSnapshot()
-    {
-        if (!_viewModel.IsMultiSelecting
-            || _ListBox.SelectedItems is not IList<object> selectedItems)
-            return;
-
-        selectedItems.Clear();
-        foreach (var record in _viewModel.VisibleSelectedItems)
-            SetVisibleRecordSelected(record, true);
-    }
-
-    private void SetVisibleRecordSelected(HistoryRecordVM record, bool selected)
-    {
-        if (_ListBox.SelectedItems is not IList<object> selectedItems)
-            return;
-
-        var current = selectedItems.OfType<HistoryRecordVM>()
-            .FirstOrDefault(item => ReferenceEquals(item, record));
-        if (selected && current is null)
-            selectedItems.Add(record);
-        else if (!selected && current is not null)
-            selectedItems.Remove(current);
-    }
-
-    private void OnVisibleSelectedItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        var removed = e.OldItems?.OfType<HistoryRecordVM>().ToArray() ?? [];
-        var added = e.NewItems?.OfType<HistoryRecordVM>().ToArray() ?? [];
-
-        ApplyVisibleSelectionRemovals(e.Action, removed);
-        ApplyVisibleSelectionAdditions(added);
-    }
-
-    private void ApplyVisibleSelectionRemovals(
-        NotifyCollectionChangedAction action,
-        HistoryRecordVM[] removed)
-    {
-        if (action == NotifyCollectionChangedAction.Reset
-            && _ListBox.SelectedItems is IList<object> selectedItems)
-            selectedItems.Clear();
-        else
-            foreach (var record in removed)
-                SetVisibleRecordSelected(record, false);
-    }
-
-    private void ApplyVisibleSelectionAdditions(HistoryRecordVM[] added)
-    {
-        if (added.Length == 0)
-            return;
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!_viewModel.IsMultiSelecting)
-                return;
-            foreach (var record in added)
-            {
-                if (_viewModel.VisibleSelectedItems.Any(item => ReferenceEquals(item, record))
-                    && _viewModel.HistoryItems.Any(item => ReferenceEquals(item, record)))
-                    SetVisibleRecordSelected(record, true);
-            }
-        });
-    }
 
     IReadOnlyList<HistoryRecordVM> IHistoryWindow.GetVisibleHistoryRecords() => GetVisibleHistoryRecords(_ListBox);
 
@@ -566,76 +471,25 @@ public partial class HistoryWindow : Window, IHistoryWindow
     {
         _viewModel.OnPopupOpened();
         if (sender is not FAMenuFlyout flyout)
-        {
             return;
-        }
-
-        HistoryRecordVM? record = null;
-        if (flyout.Target is Control placement)
-        {
-            record = placement.DataContext as HistoryRecordVM;
-        }
-
-        if (record is null)
-        {
-            flyout.Items.Clear();
-            return;
-        }
-        var isMultiSelecting = _viewModel.IsMultiSelecting;
-        if (!isMultiSelecting)
-            _viewModel.SelectSingleRecord(record);
-        var actions = isMultiSelecting ? [] : await _viewModel.BuildActionsAsync(record);
-        if (isMultiSelecting != _viewModel.IsMultiSelecting || !ReferenceEquals(flyout.Target?.DataContext, record))
-            return;
-
         flyout.Items.Clear();
-        AddContextActions(flyout, actions);
-        AddHistoryMenuItems(flyout, record, isMultiSelecting);
-        AddContextActions(flyout, _viewModel.BuildDiagnosticActions(record));
-    }
-
-    private void AddHistoryMenuItems(FAMenuFlyout flyout, HistoryRecordVM record, bool isMultiSelecting)
-    {
-        if (flyout.Items.Count > 0)
-            flyout.Items.Add(new FAMenuFlyoutSeparator());
-        if (!isMultiSelecting)
-        {
-            var editTitle = new FAMenuFlyoutItem { Text = record.TitleActionText };
-            editTitle.Click += async (_, _) => await EditTitleAsync(record);
-            flyout.Items.Add(editTitle);
-            var shortcut = new FAMenuFlyoutItem { Text = Strings.RecordPasteShortcut };
-            shortcut.Click += async (_, _) => await EditRecordShortcutAsync(record);
-            flyout.Items.Add(shortcut);
-        }
-        var editTags = new FAMenuFlyoutItem
-        {
-            Text = Strings.HistoryTagsEdit,
-            IsEnabled = !isMultiSelecting || _viewModel.HasSelectedRecords
-        };
-        editTags.Click += async (_, _) =>
-        {
-            if (isMultiSelecting)
-                await EditTagsAsync();
-            else if (_viewModel.SelectedItem?.Key == record.Key)
-                ShowTagPicker();
-        };
-        flyout.Items.Add(editTags);
-        foreach (var (text, command, parameter) in _viewModel.BuildHistoryMenuCommands(record))
-            flyout.Items.Add(new FAMenuFlyoutItem { Text = text, Command = command, CommandParameter = parameter });
-    }
-
-    private static void AddContextActions(FAMenuFlyout flyout, List<SyncClipboard.Core.Interfaces.MenuItem> actions)
-    {
-        if (actions.Count == 0)
+        if (flyout.Target?.DataContext is not HistoryRecordVM record)
             return;
-        if (flyout.Items.Count > 0)
-            flyout.Items.Add(new FAMenuFlyoutSeparator());
-        foreach (var action in actions)
+
+        var entries = await Menu.ForRecordAsync(record);
+        if (entries is not null && ReferenceEquals(flyout.Target?.DataContext, record))
+            SetMenuItems(flyout, entries);
+    }
+
+    private static void SetMenuItems(FAMenuFlyout flyout, IEnumerable<HistoryMenuEntry> entries)
+    {
+        flyout.Items.Clear();
+        foreach (var entry in entries)
         {
-            var item = new FAMenuFlyoutItem { Text = action.Text };
-            if (action.Action is not null)
-                item.Click += (_, _) => action.Action();
-            flyout.Items.Add(item);
+            if (entry == HistoryMenuEntry.Separator)
+                flyout.Items.Add(new FAMenuFlyoutSeparator());
+            else
+                flyout.Items.Add(new FAMenuFlyoutItem { Text = entry.Text, Command = entry.Command, CommandParameter = entry.Parameter });
         }
     }
 
@@ -647,61 +501,42 @@ public partial class HistoryWindow : Window, IHistoryWindow
         _viewModel.OnPopupOpened();
         if (sender is not FAMenuFlyout flyout)
             return;
-        flyout.Items.Clear();
-        if (flyout.Target?.DataContext is HistoryTagFilter { Name: { } name })
-        {
-            var rename = new FAMenuFlyoutItem { Text = Strings.HistoryTagRename };
-            rename.Click += async (_, _) => await RenameTagAsync(name);
-            flyout.Items.Add(rename);
-            var delete = new FAMenuFlyoutItem { Text = Strings.HistoryTagDelete };
-            delete.Click += async (_, _) => await Dialogs.DeleteTagAsync(name);
-            flyout.Items.Add(delete);
-            flyout.Items.Add(new FAMenuFlyoutSeparator());
-        }
-        var settings = new FAMenuFlyoutItem { Text = Strings.HistoryTagBarEditPins };
-        settings.Click += TagBarSettings_Click;
-        flyout.Items.Add(settings);
+        var tag = flyout.Target?.DataContext as HistoryTagFilter;
+        SetMenuItems(flyout, Menu.ForTag(tag?.Name));
     }
+
+    public Task DeleteTagAsync(string name) => Dialogs.DeleteTagAsync(name);
 
     public async void ShowTitleEditor()
     {
-        if (_viewModel.SelectedItem is { } record)
+        if (_viewModel.Selection.SelectedItem is { } record)
             await EditTitleAsync(record);
     }
 
-    private Task EditRecordShortcutAsync(HistoryRecordVM record) => Dialogs.EditRecordShortcutAsync(record, async editor =>
+    public Task EditRecordShortcutAsync(HistoryRecordVM record) => Dialogs.EditRecordShortcutAsync(record, async editor =>
     {
         var dialog = (HotkeyEditDialog)Resources["RecordShortcutEditor"]!;
         dialog.DataContext = editor;
         return await dialog.ShowAsync(this) == FAContentDialogResult.Primary;
     });
 
-    private Task EditTitleAsync(HistoryRecordVM record) => Dialogs.EditTitleAsync(record, async (title, current) =>
+    public Task EditTitleAsync(HistoryRecordVM record) => Dialogs.EditTitleAsync(record, async (title, current) =>
     {
         var dialog = new HistoryTitleDialog(title, current);
         return await dialog.ShowAsync(this) == FAContentDialogResult.Primary ? dialog.Text : null;
     });
 
-    private Task RenameTagAsync(string name) =>
+    public Task RenameTagAsync(string name) =>
         Dialogs.RenameTagAsync(name, editor => new HistoryTagRenameDialog(editor).ShowAsync(this));
 
     private async void TagBarSettings_Click(object? _, RoutedEventArgs __) =>
-        await Dialogs.EditTagBarAsync((editor, save) => new HistoryTagBarSettingsDialog(editor, save).ShowAsync(this));
+        await EditTagBarAsync();
 
-    private Task EditTagsAsync() =>
+    public Task EditTagBarAsync() =>
+        Dialogs.EditTagBarAsync((editor, save) => new HistoryTagBarSettingsDialog(editor, save).ShowAsync(this));
+
+    public Task EditTagsAsync() =>
         Dialogs.EditTagsAsync((editor, save) => new HistoryTagEditorDialog(editor, save).ShowAsync(this), focusSearch: true);
-
-    private async void PasteButtonClicked(object? sender, RoutedEventArgs e)
-    {
-        var history = ((Button?)sender)?.DataContext;
-        if (history is not HistoryRecordVM record)
-        {
-            return;
-        }
-
-        e.Handled = true;
-        await _viewModel.HandleCopyButtonAsync(record, true);
-    }
 
     private void FontScaleMenuItem_Click(object? sender, RoutedEventArgs e)
     {
@@ -723,161 +558,6 @@ public partial class HistoryWindow : Window, IHistoryWindow
             _viewModel.FontScalePercent = (int)Math.Clamp((double)e.NewValue.Value, 25, 400);
     }
 
-    private async void CopyButtonClicked(object? sender, RoutedEventArgs e)
-    {
-        var history = ((Button?)sender)?.DataContext;
-        if (history is not HistoryRecordVM record)
-        {
-            return;
-        }
-
-        e.Handled = true;
-        await _viewModel.HandleCopyButtonAsync(record, false);
-    }
-
-    private void ListBox_DoubleTapped(object? sender, TappedEventArgs e)
-    {
-        if (_viewModel.PreviewedHistoryItem is not HistoryRecordVM record)
-        {
-            return;
-        }
-        _viewModel.HandleItemDoubleClick(record);
-    }
-
-    private void ListBox_ContainerPrepared(object? sender, ContainerPreparedEventArgs e)
-    {
-        if (e.Container is not ListBoxItem item)
-            return;
-
-        item.RemoveHandler(InputElement.PointerPressedEvent, ListBoxItem_PointerPressed);
-        item.AddHandler(
-            InputElement.PointerPressedEvent,
-            ListBoxItem_PointerPressed,
-            RoutingStrategies.Tunnel);
-        item.PointerMoved -= ListBoxItem_PointerMoved;
-        item.PointerMoved += ListBoxItem_PointerMoved;
-        item.PointerReleased -= ListBoxItem_PointerReleased;
-        item.PointerReleased += ListBoxItem_PointerReleased;
-    }
-
-    private void ListBox_ContainerClearing(object? sender, ContainerClearingEventArgs e)
-    {
-        if (e.Container is not ListBoxItem item)
-            return;
-
-        item.RemoveHandler(InputElement.PointerPressedEvent, ListBoxItem_PointerPressed);
-        item.PointerMoved -= ListBoxItem_PointerMoved;
-        item.PointerReleased -= ListBoxItem_PointerReleased;
-        if (ReferenceEquals(_dragSource, item))
-        {
-            _viewModel.CancelMultiSelectLongPress();
-            ResetPendingDrag();
-        }
-    }
-
-    private void ListBoxItem_PointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (sender is not ListBoxItem { DataContext: HistoryRecordVM clickedItem } item)
-            return;
-
-        var modifiers = e.KeyModifiers;
-        var isCtrlPressed = modifiers.HasFlag(KeyModifiers.Control);
-        var isShiftPressed = modifiers.HasFlag(KeyModifiers.Shift);
-
-        PointerPointProperties? properties = e.Pointer.Type == PointerType.Mouse
-            ? e.GetCurrentPoint(item).Properties
-            : null;
-        var isPrimaryPressed = e.Pointer.Type != PointerType.Mouse
-            || properties?.IsLeftButtonPressed == true;
-        var isMiddleButtonPressed = properties?.IsMiddleButtonPressed == true;
-        var isRightButtonPressed = properties?.IsRightButtonPressed == true;
-        if (!isRightButtonPressed && IsInteractiveItemChild(e.Source, item))
-            return;
-
-        e.Handled = _viewModel.HandleItemClick(
-            clickedItem,
-            isPrimaryPressed && isCtrlPressed,
-            isPrimaryPressed && isShiftPressed,
-            isPrimaryPressed,
-            isMiddleButtonPressed,
-            isRightButtonPressed);
-
-        if (e.Handled || !isPrimaryPressed)
-            return;
-
-        _viewModel.BeginMultiSelectLongPress(clickedItem);
-        if (OperatingSystem.IsLinux())
-            return;
-
-        ResetPendingDrag();
-        _isPendingDrag = true;
-        _dragStartPoint = e.GetPosition(null);
-        _pendingDragItem = clickedItem;
-        _dragSource = item;
-        _dragPointer = e.Pointer;
-        _dragStartEventArgs = e;
-        // 缩略图需要接收双击，拖拽事件仍会冒泡到列表项。
-        e.Pointer.Capture(e.Source is PreviewImage thumbnail ? thumbnail : item);
-    }
-
-    private static bool IsInteractiveItemChild(object? source, ListBoxItem container)
-    {
-        for (var current = source as Visual;
-             current is not null && !ReferenceEquals(current, container);
-             current = current.GetVisualParent())
-        {
-            if (current is Button or CheckBox)
-                return true;
-        }
-
-        return false;
-    }
-
-    private async void ListBoxItem_PointerMoved(object? sender, PointerEventArgs e)
-    {
-        if (sender is ListBoxItem container && e.Pointer.Type == PointerType.Mouse)
-        {
-            var point = e.GetCurrentPoint(container);
-            var position = point.Position;
-            if (point.Properties.IsLeftButtonPressed
-                && !new Rect(container.Bounds.Size).Contains(position))
-            {
-                _viewModel.CancelMultiSelectLongPress();
-            }
-        }
-
-        if (OperatingSystem.IsLinux() || _viewModel.IsMultiSelecting)
-        {
-            return;
-        }
-
-        if (!_isPendingDrag || _pendingDragItem == null || _dragSource == null || _dragStartEventArgs == null)
-            return;
-
-        var currentPoint = e.GetPosition(null);
-        var delta = currentPoint - _dragStartPoint;
-
-        // 检查是否超过拖拽阈值
-        if (Math.Abs(delta.X) < DragThreshold && Math.Abs(delta.Y) < DragThreshold)
-            return;
-
-        // 开始拖拽，此时阻止默认行为
-        _viewModel.CancelMultiSelectLongPress();
-        e.Handled = true;
-        var item = _pendingDragItem;
-        var dragStartEventArgs = _dragStartEventArgs;
-        ResetPendingDrag();
-
-        await AvaloniaDragDropHelper.DoDragDropAsync(dragStartEventArgs, data => _viewModel.FillDragPackage(data, item));
-    }
-
-    private void ListBoxItem_PointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        _viewModel.CancelMultiSelectLongPress();
-        ResetPendingDrag();
-        // 不设置 e.Handled = true，让 ListBox 正常处理选择
-    }
-
     private void RecordSelectionCheckBox_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is Control { DataContext: HistoryRecordVM record })
@@ -885,13 +565,18 @@ public partial class HistoryWindow : Window, IHistoryWindow
         e.Handled = true;
     }
 
-    private void UpdateSelectAllIcon() => _SelectAllIcon.Text = _viewModel.IsCurrentFilterFullySelected == true
-        ? "\uE73A"
-        : "\uE739";
+    private void SelectionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(HistorySelectionViewModel.IsCurrentFilterFullySelected)
+            or nameof(HistorySelectionViewModel.AreSelectedRecordsStarred))
+            UpdateSelectionIcons();
+    }
 
-    private void UpdateToggleStarIcon() => _ToggleStarIcon.Text = _viewModel.AreSelectedRecordsStarred
-        ? "\uE735"
-        : "\uE734";
+    private void UpdateSelectionIcons()
+    {
+        _SelectAllIcon.Text = _viewModel.Selection.IsCurrentFilterFullySelected == true ? "\uE73A" : "\uE739";
+        _ToggleStarIcon.Text = _viewModel.Selection.AreSelectedRecordsStarred ? "\uE735" : "\uE734";
+    }
 
     private void Image_DoubleTapped(object? sender, TappedEventArgs e)
     {
@@ -1049,31 +734,11 @@ public partial class HistoryWindow : Window, IHistoryWindow
     private double _splitterStartX = 0;
     private int _splitterStartWidth = 0;
 
-    // 列表项拖拽相关
-    private const double DragThreshold = 12; // 列表项拖拽阈值（Avalonia 逻辑像素）
-    private bool _isPendingDrag = false;
-    private Point _dragStartPoint;
-    private HistoryRecordVM? _pendingDragItem;
-    private Control? _dragSource;
-    private IPointer? _dragPointer;
-    private PointerPressedEventArgs? _dragStartEventArgs;
-
     private void ResetPointerInteractionState()
     {
         _categoryDrag.Cancel();
-        _viewModel.CancelMultiSelectLongPress();
-        ResetPendingDrag();
+        _listInteraction.CancelPointer();
         _PreviewPanel.ResetPendingDrag();
-    }
-
-    private void ResetPendingDrag()
-    {
-        _dragPointer?.Capture(null);
-        _dragPointer = null;
-        _dragStartEventArgs = null;
-        _isPendingDrag = false;
-        _pendingDragItem = null;
-        _dragSource = null;
     }
 
     private void PreviewSplitter_PointerEntered(object sender, PointerEventArgs e) => _SplitterGrip.Opacity = 0.6;

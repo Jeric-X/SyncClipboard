@@ -40,7 +40,7 @@ public partial class RecordControlBar : UserControl
     {
         if (Record != null && ViewModel != null)
         {
-            ViewModel.DownloadRemoteProfileCommand.Execute(Record);
+            ViewModel.Transfers.DownloadRemoteProfileCommand.Execute(Record);
         }
     }
 
@@ -48,7 +48,7 @@ public partial class RecordControlBar : UserControl
     {
         if (Record != null && ViewModel != null)
         {
-            ViewModel.CancelDownloadCommand.Execute(Record);
+            ViewModel.Transfers.CancelDownloadCommand.Execute(Record);
         }
     }
 
@@ -56,7 +56,7 @@ public partial class RecordControlBar : UserControl
     {
         if (Record != null && ViewModel != null)
         {
-            ViewModel.UploadLocalHistoryCommand.Execute(Record);
+            ViewModel.Transfers.UploadLocalHistoryCommand.Execute(Record);
         }
     }
 
@@ -64,7 +64,7 @@ public partial class RecordControlBar : UserControl
     {
         if (Record != null && ViewModel != null)
         {
-            ViewModel.CancelUploadCommand.Execute(Record);
+            ViewModel.Transfers.CancelUploadCommand.Execute(Record);
         }
     }
 
@@ -95,7 +95,7 @@ public partial class RecordControlBar : UserControl
         _AddTagButton.IsEnabled = false;
         try
         {
-            var picker = await ViewModel.CreateTagPickerAsync(key);
+            var picker = await ViewModel.Filters.CreateTagPickerAsync(key);
             if (picker is null || Record?.Key != key || !IsEffectivelyVisible || !owner.IsVisible || TopLevel.GetTopLevel(this) != owner)
                 return;
             await ShowTagPickerAsync(key, picker);
@@ -135,7 +135,7 @@ public partial class RecordControlBar : UserControl
     {
         if (Record != null && ViewModel != null)
         {
-            ViewModel.ChangeStarStatus(Record);
+            ViewModel.Actions.ChangeStarStatus(Record);
         }
     }
 
@@ -143,7 +143,7 @@ public partial class RecordControlBar : UserControl
     {
         if (Record != null && ViewModel != null)
         {
-            ViewModel.DeleteItem(Record);
+            ViewModel.Selection.DeleteItem(Record);
         }
     }
 }

@@ -2,7 +2,7 @@ using SyncClipboard.Core.Interfaces;
 
 namespace SyncClipboard.Core.ViewModels;
 
-internal sealed class HistoryOperationRunner(ILogger logger)
+public sealed class HistoryOperationRunner(ILogger logger)
 {
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(30);
 

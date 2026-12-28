@@ -11,30 +11,49 @@ public class HistoryMultiSelectionTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public async Task ContextMenuSelectsTheCurrentRowAndIgnoresDeletedTargets()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        await fixture.LoadAsync();
+        var selection = fixture.ViewModel.Selection;
+        var original = fixture.Records[0];
+        await fixture.ReloadAsync();
+        Assert.AreNotSame(original, fixture.Records[0]);
+
+        selection.EnterMultiSelectCommand.Execute(original);
+        Assert.AreSame(fixture.Records[0], selection.VisibleSelectedItems.Single());
+        selection.ExitMultiSelect();
+        fixture.ViewModel.Browser.OnHistoryRemoved(original.ToHistoryRecord());
+        selection.EnterMultiSelectCommand.Execute(original);
+        Assert.IsFalse(selection.IsMultiSelecting);
+        Assert.IsEmpty(selection.VisibleSelectedItems);
+    }
+
+    [TestMethod]
     public async Task ShiftClickExtendsFromOriginalAnchorAndTracksStarredRecordsOnlyOnce()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
         await fixture.LoadAsync();
         var model = fixture.ViewModel;
-        var rows = model.HistoryItems;
-        model.SelectedItem = rows[4];
-        model.HandleRecordClick(rows[4], ctrlPressed: true, shiftPressed: false);
-        Assert.IsTrue(model.AreSelectedRecordsStarred);
+        var rows = model.Browser.HistoryItems;
+        model.Selection.SelectedItem = rows[4];
+        model.Selection.HandleRecordClick(rows[4], ctrlPressed: true, shiftPressed: false);
+        Assert.IsTrue(model.Selection.AreSelectedRecordsStarred);
 
-        model.HandleRecordClick(rows[7], ctrlPressed: false, shiftPressed: true);
-        model.HandleRecordClick(rows[2], ctrlPressed: false, shiftPressed: true);
-        Assert.HasCount(6, model.VisibleSelectedItems);
-        Assert.AreEqual(6, model.SelectedHistoryCount);
-        Assert.AreEqual(1, model.SelectedStarredHistoryCount);
-        Assert.IsFalse(model.AreSelectedRecordsStarred);
+        model.Selection.HandleRecordClick(rows[7], ctrlPressed: false, shiftPressed: true);
+        model.Selection.HandleRecordClick(rows[2], ctrlPressed: false, shiftPressed: true);
+        Assert.HasCount(6, model.Selection.VisibleSelectedItems);
+        Assert.AreEqual(6, model.Selection.SelectedHistoryCount);
+        Assert.AreEqual(1, model.Selection.SelectedStarredHistoryCount);
+        Assert.IsFalse(model.Selection.AreSelectedRecordsStarred);
         Assert.IsTrue(rows.Skip(2).Take(6).All(row => row.IsSelected));
 
-        model.ToggleRecordSelection(rows[4]);
-        Assert.AreEqual(0, model.SelectedStarredHistoryCount);
-        model.HandleRecordClick(rows[6], ctrlPressed: false, shiftPressed: true);
-        Assert.AreEqual(6, model.SelectedHistoryCount);
-        Assert.AreEqual(1, model.SelectedStarredHistoryCount);
+        model.Selection.ToggleRecordSelection(rows[4]);
+        Assert.AreEqual(0, model.Selection.SelectedStarredHistoryCount);
+        model.Selection.HandleRecordClick(rows[6], ctrlPressed: false, shiftPressed: true);
+        Assert.AreEqual(6, model.Selection.SelectedHistoryCount);
+        Assert.AreEqual(1, model.Selection.SelectedStarredHistoryCount);
         fixture.Logger.VerifyNoOtherCalls();
     }
 
@@ -45,33 +64,33 @@ public class HistoryMultiSelectionTests
         await fixture.AddTagsAsync();
         await fixture.LoadAsync();
         var model = fixture.ViewModel;
-        var outsideFilter = model.HistoryItems[1];
-        model.EnterMultiSelect(outsideFilter);
-        model.SelectedTags = ["Red"];
+        var outsideFilter = model.Browser.HistoryItems[1];
+        model.Selection.EnterMultiSelect(outsideFilter);
+        model.Filters.SelectedTags = ["Red"];
         await fixture.ReloadAsync();
         Assert.IsFalse(outsideFilter.IsSelected);
-        Assert.IsEmpty(model.VisibleSelectedItems);
+        Assert.IsEmpty(model.Selection.VisibleSelectedItems);
 
-        await model.SetCurrentFilterSelectionAsync(true);
-        Assert.AreEqual(51, model.SelectedHistoryCount);
-        Assert.AreEqual(25, model.SelectedStarredHistoryCount);
-        Assert.AreEqual(50, model.SelectedInCurrentFilterCount);
-        Assert.IsTrue(model.IsCurrentFilterFullySelected);
-        Assert.HasCount(20, model.VisibleSelectedItems);
-        await model.NotifyScrollPositionAsync(10, 10, 20);
-        Assert.HasCount(40, model.VisibleSelectedItems);
-        Assert.AreEqual(50, model.SelectedInCurrentFilterCount);
+        await model.Selection.SetCurrentFilterSelectionAsync(true);
+        Assert.AreEqual(51, model.Selection.SelectedHistoryCount);
+        Assert.AreEqual(25, model.Selection.SelectedStarredHistoryCount);
+        Assert.AreEqual(50, model.Selection.SelectedInCurrentFilterCount);
+        Assert.IsTrue(model.Selection.IsCurrentFilterFullySelected);
+        Assert.HasCount(20, model.Selection.VisibleSelectedItems);
+        await model.Browser.NotifyScrollPositionAsync(10, 10, 20);
+        Assert.HasCount(40, model.Selection.VisibleSelectedItems);
+        Assert.AreEqual(50, model.Selection.SelectedInCurrentFilterCount);
 
-        await model.SetCurrentFilterSelectionAsync(false);
-        Assert.AreEqual(1, model.SelectedHistoryCount);
-        Assert.AreEqual(0, model.SelectedStarredHistoryCount);
-        Assert.IsFalse(model.IsCurrentFilterFullySelected);
-        Assert.IsEmpty(model.VisibleSelectedItems);
-        model.SelectedTags = [];
+        await model.Selection.SetCurrentFilterSelectionAsync(false);
+        Assert.AreEqual(1, model.Selection.SelectedHistoryCount);
+        Assert.AreEqual(0, model.Selection.SelectedStarredHistoryCount);
+        Assert.IsFalse(model.Selection.IsCurrentFilterFullySelected);
+        Assert.IsEmpty(model.Selection.VisibleSelectedItems);
+        model.Filters.SelectedTags = [];
         await fixture.ReloadAsync();
-        var replacement = model.VisibleSelectedItems.Single();
+        var replacement = model.Selection.VisibleSelectedItems.Single();
         Assert.AreNotSame(outsideFilter, replacement);
-        Assert.AreSame(model.HistoryItems[1], replacement);
+        Assert.AreSame(model.Browser.HistoryItems[1], replacement);
         Assert.AreEqual(outsideFilter.Key, replacement.Key);
         fixture.Logger.VerifyNoOtherCalls();
     }
@@ -83,15 +102,15 @@ public class HistoryMultiSelectionTests
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.LoadAsync();
         var model = fixture.ViewModel;
-        model.EnterMultiSelect(model.HistoryItems[0]);
+        model.Selection.EnterMultiSelect(model.Browser.HistoryItems[0]);
         await fixture.DatabaseLock.WaitAsync(token);
-        var pending = model.SetCurrentFilterSelectionAsync(true);
+        var pending = model.Selection.SetCurrentFilterSelectionAsync(true);
         try
         {
-            model.ExitMultiSelect();
-            await model.RefreshSelectionSummaryAsync().WaitAsync(TimeSpan.FromSeconds(2), token);
-            Assert.AreEqual(0, model.SelectedInCurrentFilterCount);
-            Assert.IsFalse(model.IsCurrentFilterFullySelected);
+            model.Selection.ExitMultiSelect();
+            await model.Selection.RefreshSelectionSummaryAsync().WaitAsync(TimeSpan.FromSeconds(2), token);
+            Assert.AreEqual(0, model.Selection.SelectedInCurrentFilterCount);
+            Assert.IsFalse(model.Selection.IsCurrentFilterFullySelected);
         }
         finally
         {
@@ -99,9 +118,9 @@ public class HistoryMultiSelectionTests
             await pending.WaitAsync(TimeSpan.FromSeconds(5), token);
         }
 
-        Assert.AreEqual(0, model.SelectedHistoryCount);
-        Assert.IsEmpty(model.VisibleSelectedItems);
-        Assert.IsFalse(model.HistoryItems.Any(row => row.IsSelected));
+        Assert.AreEqual(0, model.Selection.SelectedHistoryCount);
+        Assert.IsEmpty(model.Selection.VisibleSelectedItems);
+        Assert.IsFalse(model.Browser.HistoryItems.Any(row => row.IsSelected));
         fixture.Logger.VerifyNoOtherCalls();
     }
 
@@ -112,17 +131,17 @@ public class HistoryMultiSelectionTests
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.LoadAsync();
         var model = fixture.ViewModel;
-        model.EnterMultiSelect(model.HistoryItems[0]);
-        await model.SetCurrentFilterSelectionAsync(true);
+        model.Selection.EnterMultiSelect(model.Browser.HistoryItems[0]);
+        await model.Selection.SetCurrentFilterSelectionAsync(true);
 
         fixture.SetFilterWithoutReload(HistoryFilterType.Image);
         await fixture.DatabaseLock.WaitAsync(token);
-        var pending = model.RefreshSelectionSummaryAsync();
+        var pending = model.Selection.RefreshSelectionSummaryAsync();
         try
         {
             fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
-            await model.RefreshSelectionSummaryAsync().WaitAsync(TimeSpan.FromSeconds(2), token);
-            Assert.AreEqual(model.HistoryItems.Count, model.SelectedInCurrentFilterCount);
+            await model.Selection.RefreshSelectionSummaryAsync().WaitAsync(TimeSpan.FromSeconds(2), token);
+            Assert.AreEqual(model.Browser.HistoryItems.Count, model.Selection.SelectedInCurrentFilterCount);
         }
         finally
         {
@@ -130,8 +149,8 @@ public class HistoryMultiSelectionTests
             await pending.WaitAsync(TimeSpan.FromSeconds(5), token);
         }
 
-        Assert.AreEqual(20, model.SelectedInCurrentFilterCount);
-        Assert.IsTrue(model.IsCurrentFilterFullySelected);
+        Assert.AreEqual(20, model.Selection.SelectedInCurrentFilterCount);
+        Assert.IsTrue(model.Selection.IsCurrentFilterFullySelected);
         fixture.Logger.VerifyNoOtherCalls();
     }
 
@@ -141,17 +160,17 @@ public class HistoryMultiSelectionTests
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.LoadAsync();
         var model = fixture.ViewModel;
-        var confirmed = model.HistoryItems[0];
-        var later = model.HistoryItems[1];
-        model.EnterMultiSelect(confirmed);
+        var confirmed = model.Browser.HistoryItems[0];
+        var later = model.Browser.HistoryItems[1];
+        model.Selection.EnterMultiSelect(confirmed);
         fixture.ConfirmationDialog.Setup(dialog => dialog.ShowConfirmationAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .Callback(() => model.EnterMultiSelect(later)).ReturnsAsync(true);
-        await model.ConfirmDeleteSelectedCommand.ExecuteAsync(null);
+            .Callback(() => model.Selection.EnterMultiSelect(later)).ReturnsAsync(true);
+        await model.Selection.ConfirmDeleteSelectedCommand.ExecuteAsync(null);
 
         Assert.IsTrue((await fixture.ReadStoredRecordAsync(confirmed)).IsDeleted);
         Assert.IsFalse((await fixture.ReadStoredRecordAsync(later)).IsDeleted);
-        Assert.AreEqual(later.Key, model.GetTagEditSelection().Single());
-        Assert.AreSame(later, model.VisibleSelectedItems.Single());
+        Assert.AreEqual(later.Key, model.Selection.GetTagEditSelection().Single());
+        Assert.AreSame(later, model.Selection.VisibleSelectedItems.Single());
         fixture.Logger.VerifyNoOtherCalls();
     }
 }

@@ -61,6 +61,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="SyncClipboard.Test" />
+    <InternalsVisibleTo Include="SyncClipboard.Test.WinUI3" />
   </ItemGroup>
 
   <Target Name="Print Message" BeforeTargets="Build">
