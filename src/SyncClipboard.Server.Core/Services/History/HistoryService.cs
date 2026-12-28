@@ -108,7 +108,7 @@ public class HistoryService(ServerDbContext dbContext,
                 || !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token))
                 return null;
 
-            await _usage.CheckAsync(existing.UserId, true, 0, token);
+            await _usage.CheckNewRecordAsync(existing.UserId, token);
         }
 
         existing.LastModified = ResolveModificationTime(existing, dto.IsDelete, dto.LastModified.Value.UtcDateTime);
@@ -558,7 +558,7 @@ public class HistoryService(ServerDbContext dbContext,
         {
             throw new ArgumentException("Needs tranfer data.");
         }
-        await _usage.CheckAsync(existing.UserId, true, 0, token);
+        await _usage.CheckNewRecordAsync(existing.UserId, token);
     }
 
     private async Task<HistoryRecordDto> AddNewRecordDto(
@@ -579,7 +579,8 @@ public class HistoryService(ServerDbContext dbContext,
             {
                 throw new ArgumentException("Local data is missing or does not match the profile hash.");
             }
-            await _usage.CheckAsync(userId, !entity.IsDeleted, 0, token);
+            if (!entity.IsDeleted)
+                await _usage.CheckNewRecordAsync(userId, token);
         }
 
         await _dbContext.HistoryRecords.AddAsync(entity, token);
