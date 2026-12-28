@@ -532,7 +532,6 @@
             </Style>
             <Style Selector="ListBox#_Categories ListBoxItem:selected">
                 <Setter Property="Background" Value="{DynamicResource HistoryActiveCategory}" />
-                <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
             </Style>
         </Grid.Styles>
         <Border x:Name="_HeaderBackground"
@@ -590,11 +589,7 @@
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
                         Spacing="3">
-                <Button Classes="HistoryAction"
-                        Width="32"
-                        Height="32"
-                        Command="{Binding Browser.RefreshCommand}"
-                        ToolTip.Tip="{x:Static i18n:Strings.Refresh}">
+                <Button Classes="HistoryAction" Command="{Binding Browser.RefreshCommand}" ToolTip.Tip="{x:Static i18n:Strings.Refresh}">
                     <Grid>
                         <ui:FAFontIcon Glyph="&#xE72C;" FontFamily="{StaticResource SymbolThemeFontFamily}" IsVisible="{Binding !Browser.IsLoading}" />
                         <ui:FAProgressRing Width="16"
@@ -605,11 +600,7 @@
                                            IsVisible="{Binding Browser.IsLoading}" />
                     </Grid>
                 </Button>
-                <Button Classes="HistoryAction"
-                        Width="32"
-                        Height="32"
-                        Command="{Binding ScrollToTopCommand}"
-                        ToolTip.Tip="{x:Static i18n:Strings.ScrollToTop}">
+                <Button Classes="HistoryAction" Command="{Binding ScrollToTopCommand}" ToolTip.Tip="{x:Static i18n:Strings.ScrollToTop}">
                     <ui:FAFontIcon Glyph="&#xE898;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </Button>
                 <Border Width="1"
@@ -637,11 +628,7 @@
                               IsChecked="{Binding ShowPreviewPanel, Mode=TwoWay}">
                     <ui:FAFontIcon Glyph="&#xE145;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </ToggleButton>
-                <Button Classes="HistoryAction"
-                        x:Name="_MenuButton"
-                        Width="28"
-                        Height="28"
-                        VerticalAlignment="Center">
+                <Button Classes="HistoryAction" x:Name="_MenuButton" VerticalAlignment="Center">
                     <ui:FAFontIcon Glyph="&#xE10C;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                     <Button.Flyout>
                         <ui:FAMenuFlyout Opening="HistoryFlyout_Opening">
@@ -667,8 +654,6 @@
                     </Button.Flyout>
                 </Button>
                 <Button Classes="HistoryAction"
-                        Width="28"
-                        Height="28"
                         VerticalAlignment="Center"
                         IsVisible="{OnPlatform Default=False,
                                                Windows=True,

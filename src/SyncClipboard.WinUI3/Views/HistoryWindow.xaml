@@ -492,15 +492,16 @@
                         Orientation="Horizontal"
                         Spacing="3">
                 <StackPanel.Resources>
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundPointerOver" Color="{ThemeResource SubtleFillColorSecondary}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundPressed" Color="{ThemeResource SubtleFillColorTertiary}" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{ThemeResource HistoryActiveCategoryColor}" />
                     <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="{ThemeResource HistoryActiveCategoryColor}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="{ThemeResource HistoryActiveCategoryColor}" />
                     <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="{ThemeResource TextFillColorPrimary}" />
                     <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="{ThemeResource TextFillColorPrimary}" />
+                    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="{ThemeResource TextFillColorSecondary}" />
                 </StackPanel.Resources>
-                <Button Width="32"
-                        Height="32"
-                        Command="{x:Bind _viewModel.Browser.RefreshCommand}"
-                        ToolTipService.ToolTip="{x:Bind i18n:Strings.Refresh}">
+                <Button Command="{x:Bind _viewModel.Browser.RefreshCommand}" ToolTipService.ToolTip="{x:Bind i18n:Strings.Refresh}">
                     <Grid>
                         <FontIcon Glyph="&#xE72C;" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(_viewModel.Browser.IsLoading), Mode=OneWay}" />
                         <ProgressRing x:Name="_LoadingProgressRing"
@@ -510,29 +511,32 @@
                                       Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Browser.IsLoading), Mode=OneWay}" />
                     </Grid>
                 </Button>
-                <Button Width="32"
-                        Height="32"
-                        Command="{x:Bind _viewModel.ScrollToTopCommand}"
-                        ToolTipService.ToolTip="{x:Bind i18n:Strings.ScrollToTop}">
+                <Button Command="{x:Bind _viewModel.ScrollToTopCommand}" ToolTipService.ToolTip="{x:Bind i18n:Strings.ScrollToTop}">
                     <FontIcon Glyph="&#xE898;" />
                 </Button>
                 <Border Width="1"
                         Height="18"
                         Margin="3,0"
                         Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
-                <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.WindowTopmost}" IsChecked="{x:Bind _viewModel.IsTopmost, Mode=TwoWay}">
+                <ToggleButton Width="28"
+                              Height="28"
+                              ToolTipService.ToolTip="{x:Bind i18n:Strings.WindowTopmost}"
+                              IsChecked="{x:Bind _viewModel.IsTopmost, Mode=TwoWay}">
                     <FontIcon Glyph="&#xE840;" />
                 </ToggleButton>
-                <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.OnlyShowStarred}" IsChecked="{x:Bind _viewModel.Filters.OnlyShowStarred, Mode=TwoWay}">
+                <ToggleButton Width="28"
+                              Height="28"
+                              ToolTipService.ToolTip="{x:Bind i18n:Strings.OnlyShowStarred}"
+                              IsChecked="{x:Bind _viewModel.Filters.OnlyShowStarred, Mode=TwoWay}">
                     <FontIcon Glyph="&#xE734;" />
                 </ToggleButton>
-                <ToggleButton ToolTipService.ToolTip="{x:Bind i18n:Strings.PreviewPanel}" IsChecked="{x:Bind _viewModel.ShowPreviewPanel, Mode=TwoWay}">
+                <ToggleButton Width="28"
+                              Height="28"
+                              ToolTipService.ToolTip="{x:Bind i18n:Strings.PreviewPanel}"
+                              IsChecked="{x:Bind _viewModel.ShowPreviewPanel, Mode=TwoWay}">
                     <FontIcon Glyph="&#xE90C;" />
                 </ToggleButton>
-                <Button x:Name="_MenuButton"
-                        Width="28"
-                        Height="28"
-                        VerticalAlignment="Center">
+                <Button x:Name="_MenuButton" VerticalAlignment="Center">
                     <FontIcon Glyph="&#xE10C;" />
                     <Button.Flyout>
                         <MenuFlyout Placement="Bottom" Opening="HistoryFlyout_Opening">
@@ -557,10 +561,7 @@
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
-                <Button Width="28"
-                        Height="28"
-                        VerticalAlignment="Center"
-                        Command="{x:Bind _viewModel.CloseCommand}">
+                <Button VerticalAlignment="Center" Command="{x:Bind _viewModel.CloseCommand}">
                     <FontIcon Glyph="&#xE711;" />
                 </Button>
             </StackPanel>
@@ -592,8 +593,6 @@
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="{ThemeResource HistoryActiveCategoryColor}" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="{ThemeResource HistoryActiveCategoryColor}" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="{ThemeResource HistoryActiveCategoryColor}" />
-                    <StaticResource x:Key="ListViewItemForegroundSelected" ResourceKey="AccentTextFillColorPrimaryBrush" />
-                    <StaticResource x:Key="ListViewItemForegroundSelectedPointerOver" ResourceKey="AccentTextFillColorPrimaryBrush" />
                 </ListView.Resources>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -923,11 +922,15 @@
                             Background="{ThemeResource ControlStrokeColorDefaultBrush}" />
                     <Button Grid.Column="4"
                             CornerRadius="14"
-                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                             ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryMultiSelectExit}"
                             AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectExit}"
                             Command="{x:Bind _viewModel.Selection.ExitMultiSelectCommand}">
-                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        <Border Width="26"
+                                Height="26"
+                                CornerRadius="13"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Border>
                     </Button>
                 </Grid>
             </Border>
