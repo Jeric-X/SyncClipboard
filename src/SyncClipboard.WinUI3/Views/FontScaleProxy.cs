@@ -12,8 +12,8 @@ public class FontScaleProxy : INotifyPropertyChanged
 
     private double _scale = 1.0;
 
-    /// <summary>文字基准 12px * 缩放比例</summary>
-    public double FontSize => 12.0 * _scale;
+    /// <summary>文字基准 13px * 缩放比例</summary>
+    public double FontSize => 13.0 * _scale;
 
     public void SetScale(double scale)
     {

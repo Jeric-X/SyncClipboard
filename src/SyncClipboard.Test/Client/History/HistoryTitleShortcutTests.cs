@@ -46,9 +46,9 @@ public class HistoryTitleShortcutTests
             model.IsMultiSelecting = true;
             model.HandleKeyPress(Key.F2);
             model.IsMultiSelecting = false;
-            Fixture.SetField(model, "selectedFilter", HistoryFilterType.Transferring);
+            fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
             model.HandleKeyPress(Key.F2);
-            Fixture.SetField(model, "selectedFilter", HistoryFilterType.All);
+            fixture.SetFilterWithoutReload(HistoryFilterType.All);
             model.SelectedItem = null;
             model.HandleKeyPress(Key.F2);
             window.VerifyNoOtherCalls();

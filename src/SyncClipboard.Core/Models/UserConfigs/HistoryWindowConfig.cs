@@ -2,11 +2,20 @@ using SyncClipboard.Shared.Attributes;
 
 namespace SyncClipboard.Core.Models.UserConfigs;
 
+public sealed record HistoryCategory(Guid Id, string Name, ProfileTypeFilter Types, string[] Tags, bool MatchAllTags, bool IncludeLinks = false)
+{
+    public bool Matches(HistoryCategory other) => Id == other.Id && Name == other.Name && Types == other.Types
+        && IncludeLinks == other.IncludeLinks && MatchAllTags == other.MatchAllTags && Tags.SequenceEqual(other.Tags);
+}
+
 [ConfigKey(ConfigKey, ConfigStorage.Runtime)]
 public record class HistoryWindowConfig
 {
     public const string ConfigKey = "HistoryWindow";
 
+    public HistoryCategory[] Categories { get; init; } = [];
+    public string[] CategoryOrder { get; init; } = [];
+    public string[] HiddenCategories { get; init; } = [];
     public string[] PinnedTags { get; init; } = [];
 
     public int Width { get; set; } = 850;
@@ -26,7 +35,7 @@ public record class HistoryWindowConfig
     public bool FollowForegroundWindowScreen { get; set; } = false;
     public bool FollowMousePosition { get; set; } = false;
     public bool ShowPreviewPanel { get; set; } = false;
-    public int ListViewWidth { get; set; } = 550;
+    public int ListViewWidth { get; set; } = 352;
     public bool CompactListWhenPreview { get; set; } = true;
     public int PasteDelayAfterWindowHiddenMilliseconds { get; set; } = 200;
 }

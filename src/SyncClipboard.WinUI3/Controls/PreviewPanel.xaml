@@ -11,107 +11,110 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
 
-    <Grid MinWidth="300" Background="Transparent" RowDefinitions="Auto, Auto, Auto, *">
-        <Grid Grid.Row="0"
-              ColumnDefinitions="*,Auto"
-              HorizontalAlignment="Left"
-              Margin="12,4,12,0"
-              Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(SelectedItem.HasTitle), Mode=OneWay, FallbackValue=Collapsed}">
-            <TextBlock Text="{x:Bind SelectedItem.Title, Mode=OneWay}"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis"
-                       ToolTipService.ToolTip="{x:Bind SelectedItem.Title, Mode=OneWay}"
-                       VerticalAlignment="Center" />
-            <Button Grid.Column="1"
-                    Width="28"
-                    Height="28"
-                    MinWidth="0"
-                    MinHeight="0"
-                    Padding="0"
-                    Margin="4,0,0,0"
-                    Background="Transparent"
-                    BorderThickness="0"
-                    Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(ViewModel.IsMultiSelecting), Mode=OneWay}"
-                    ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryEditTitle}"
-                    AutomationProperties.Name="{x:Bind i18n:Strings.HistoryEditTitle}"
-                    Click="EditTitle_Click">
-                <FontIcon Glyph="&#xE70F;" FontSize="14" />
-            </Button>
-        </Grid>
-        <Border Grid.Row="1"
-                Background="Transparent"
-                Padding="12,4"
-                Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Collapsed}">
-            <Grid ColumnDefinitions="Auto, Auto, Auto, Auto, *">
-                <TextBlock Grid.Column="0"
-                           VerticalAlignment="Center"
-                           Text="{x:Bind vc:ConvertMethod.ProfileTypeToString(SelectedItem.Type), Mode=OneWay}"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Margin="0,0,8,0" />
-                <TextBlock Grid.Column="1"
-                           VerticalAlignment="Center"
-                           Text="{x:Bind vc:ConvertMethod.GetRecordSize(SelectedItem), Mode=OneWay}"
-                           FontSize="12"
-                           Opacity="0.6"
-                           Margin="0,0,8,0" />
-                <TextBlock Grid.Column="2"
-                           VerticalAlignment="Center"
-                           Text="{x:Bind SelectedItem.RelativeTime, Mode=OneWay}"
-                           FontSize="12"
-                           Opacity="0.6"
-                           Margin="0,0,8,0"
-                           ToolTipService.ToolTip="{x:Bind SelectedItem.FullDateTime, Mode=OneWay}" />
-                <TextBlock Grid.Column="3"
-                           x:Name="_StatusText"
-                           VerticalAlignment="Center"
-                           Text="{x:Bind i18n:Strings.Synced}"
-                           FontSize="12"
-                           Opacity="0.6"
-                           Loaded="StatusTextLoaded" />
-                <views:RecordControlBar Grid.Column="4"
+    <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="12">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="16,10,10,4" Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Collapsed}">
+                <Path Width="17"
+                      Height="17"
+                      Margin="0,0,8,0"
+                      VerticalAlignment="Center"
+                      Stroke="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                      Stretch="Uniform"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      StrokeThickness="1.45"
+                      Data="{x:Bind vc:ConvertMethod.HistoryRecordToHugeiconsGeometry(SelectedItem.Type, SelectedItem.FilePath), Mode=OneWay}" />
+                <Grid Grid.Column="1"
+                      ColumnDefinitions="*,Auto"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind SelectedItem.PreviewHeading, Mode=OneWay}"
+                               FontWeight="SemiBold"
+                               FontSize="14"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTipService.ToolTip="{x:Bind SelectedItem.Title, Mode=OneWay}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Width="28"
+                            Height="28"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Padding="0"
+                            Margin="4,0,0,0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(ViewModel.IsMultiSelecting), Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind SelectedItem.TitleActionText, Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind SelectedItem.TitleActionText, Mode=OneWay}"
+                            Click="EditTitle_Click">
+                        <FontIcon Glyph="&#xE70F;" FontSize="14" />
+                    </Button>
+                </Grid>
+                <views:RecordControlBar Grid.Column="2"
                                         x:Name="_PreviewControlBar"
                                         HorizontalAlignment="Right"
                                         Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Collapsed}"
                                         Record="{x:Bind SelectedItem, Mode=OneWay}"
                                         ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
             </Grid>
-        </Border>
-        <ScrollViewer Grid.Row="2"
-                      MaxHeight="100"
-                      HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto">
-            <ItemsControl x:Name="_PreviewTags" Margin="12,0">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <toolkit:WrapPanel />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vms:HistoryPreviewTag">
-                        <local:HistoryRecordTagChip Margin="0,0,6,4" RemoveRequested="RemoveTag" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
-        <Grid Grid.Row="3" Margin="0,8,0,0">
-            <TextBlock x:Name="_PreviewPlaceholder"
+            <Grid Grid.Row="1" Margin="8">
+                <TextBlock x:Name="_PreviewPlaceholder"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Opacity="0.5"
+                           Text="{x:Bind i18n:Strings.SelectRecordToPreview}"
+                           Visibility="{x:Bind vc:ConvertMethod.NullToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Visible}" />
+                <ScrollViewer x:Name="_PreviewScrollViewer"
+                              Padding="10,6"
+                              VerticalScrollBarVisibility="Auto"
+                              Visibility="{x:Bind vc:ConvertMethod.TextPreviewVisibility(SelectedItem, SelectedItem.PreviewImage), Mode=OneWay, FallbackValue=Collapsed}">
+                    <local:HyperlinkTextBlock FontSize="15" TextWrapping="Wrap" LinkText="{x:Bind SelectedItem.Text, Mode=OneWay}" />
+                </ScrollViewer>
+                <Image x:Name="_PreviewImage"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
-                       Opacity="0.5"
-                       Text="{x:Bind i18n:Strings.SelectRecordToPreview}"
-                       Visibility="{x:Bind vc:ConvertMethod.NullToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Visible}" />
-            <ScrollViewer Padding="12,0" VerticalScrollBarVisibility="Auto" Visibility="{x:Bind vc:ConvertMethod.TextPreviewVisibility(SelectedItem, SelectedItem.PreviewImage), Mode=OneWay, FallbackValue=Collapsed}">
-                <local:HyperlinkTextBlock x:Name="_PreviewTextBlock" TextWrapping="WrapWholeWords" LinkText="{x:Bind SelectedItem.Text, Mode=OneWay}" />
+                       Stretch="Uniform"
+                       CanDrag="True"
+                       DragStarting="PreviewImage_DragStarting"
+                       DoubleTapped="PreviewImage_DoubleTapped"
+                       Visibility="{x:Bind vc:ConvertMethod.ImagePreviewVisibility(SelectedItem, SelectedItem.PreviewImage, ViewModel.ShowPreviewPanel), Mode=OneWay, FallbackValue=Collapsed}" />
+            </Grid>
+            <ScrollViewer Grid.Row="2"
+                          MaxHeight="80"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="_PreviewTags" Margin="16,0,12,4">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <toolkit:WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vms:HistoryPreviewTag">
+                            <local:HistoryRecordTagChip Margin="0,0,6,4" RemoveRequested="RemoveTag" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </ScrollViewer>
-            <Image x:Name="_PreviewImage"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   Stretch="Uniform"
-                   CanDrag="True"
-                   DragStarting="PreviewImage_DragStarting"
-                   DoubleTapped="PreviewImage_DoubleTapped"
-                   Visibility="{x:Bind vc:ConvertMethod.ImagePreviewVisibility(SelectedItem, SelectedItem.PreviewImage, ViewModel.ShowPreviewPanel), Mode=OneWay, FallbackValue=Collapsed}" />
+            <Grid Grid.Row="3"
+                  Margin="16,4,16,12"
+                  ColumnDefinitions="*,Auto"
+                  Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Collapsed}"
+                  ToolTipService.ToolTip="{x:Bind SelectedItem.FullDateTime, Mode=OneWay}">
+                <TextBlock Text="{x:Bind SelectedItem.PreviewDetails, Mode=OneWay}"
+                           FontSize="12"
+                           Opacity="0.65"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="_StatusText"
+                           Grid.Column="1"
+                           Margin="6,0,0,0"
+                           FontSize="12"
+                           Opacity="0.7"
+                           VerticalAlignment="Center"
+                           Loaded="StatusTextLoaded" />
+            </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </UserControl>

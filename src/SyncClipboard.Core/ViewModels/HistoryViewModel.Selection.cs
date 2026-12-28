@@ -81,7 +81,7 @@ public partial class HistoryViewModel
     private bool isMultiSelecting;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedRecords))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedRecords), nameof(SelectionStatus))]
     [NotifyCanExecuteChangedFor(nameof(ExportSelectedCommand), nameof(ConfirmDeleteSelectedCommand), nameof(ConfirmToggleSelectedStarredCommand))]
     private int selectedHistoryCount;
 
@@ -92,17 +92,26 @@ public partial class HistoryViewModel
     private int selectedStarredHistoryCount;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectionStatus))]
     private int selectedInCurrentFilterCount;
+
+    public string SelectionStatus => SelectedInCurrentFilterCount < SelectedHistoryCount
+        ? string.Format(Strings.HistoryMultiSelectFilteredStatus, SelectedHistoryCount, SelectedInCurrentFilterCount)
+        : string.Format(Strings.HistoryMultiSelectStatus, SelectedHistoryCount);
 
     /// <summary>True, false or null for checked, unchecked and partial current-filter selection.</summary>
     [ObservableProperty]
     private bool? isCurrentFilterFullySelected = false;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectionStarLabel))]
     private bool areSelectedRecordsStarred;
+
+    public string SelectionStarLabel => AreSelectedRecordsStarred ? Strings.HistoryMultiSelectUnstar : Strings.HistoryMultiSelectStar;
 
     private void InitializeSelection()
     {
+        HistoryItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
         VisibleSelectedItems = new ReadOnlyObservableCollection<HistoryRecordVM>(visibleSelectedItems);
         selectionSummaryRefreshTask = new(
             (pending, next) => pending | next,
@@ -423,7 +432,7 @@ public partial class HistoryViewModel
         if (await dialog.ShowConfirmationAsync(
                 Strings.HistoryMultiSelectDelete,
                 string.Format(Strings.HistoryMultiSelectDeleteConfirmMessage, SelectedHistoryCount)))
-            await RunWithOperationTimeoutAsync("delete selected history records", DeleteSelectedAsync);
+            await Operations.RunAsync("delete selected history records", DeleteSelectedAsync);
     }
 
     private async Task DeleteSelectedAsync(CancellationToken token)

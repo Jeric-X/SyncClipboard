@@ -60,10 +60,13 @@ public class HistoryRequestCancellationTests
         SetField(service, "historyManager", manager);
         SetField(service, "historyTransferQueue", queue);
         SetField(service, "trayIcon", Mock.Of<ITrayIcon>());
+        var syncStates = new List<bool>();
+        service.SyncingChanged += () => syncStates.Add(service.IsSyncing);
         var syncTask = typeof(ClientHistoryService).GetMethod("SyncTaskImpl", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var runner = new SingletonTask(token => (Task)syncTask.Invoke(service, [token])!);
         var syncing = runner.Run();
         await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
+        Assert.IsTrue(service.IsSyncing);
 
         if (change == "caller")
             await runner.CancelAndWaitAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
@@ -77,6 +80,7 @@ public class HistoryRequestCancellationTests
             await Assert.ThrowsAsync<OperationCanceledException>(() =>
                 syncing.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token));
         Assert.IsTrue(handler.RequestCancelled);
+        Assert.IsTrue(syncStates is [true, false]);
         if (change == "caller")
             Assert.IsFalse(session.Token.IsCancellationRequested);
     }

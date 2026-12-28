@@ -2,7 +2,6 @@
         xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:m="using:SyncClipboard.Core.Models"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:ui="using:FluentAvalonia.UI.Controls"
         xmlns:views="using:SyncClipboard.Desktop.Views"
@@ -19,8 +18,6 @@
         d:DesignHeight="450"
         d:DesignWidth="800"
         x:DataType="vm:HistoryViewModel"
-        TransparencyLevelHint="AcrylicBlur"
-        Background="Transparent"
         Icon="/Assets/icon.ico"
         WindowStartupLocation="CenterScreen"
         mc:Ignorable="d">
@@ -28,10 +25,14 @@
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="HistoryMultiSelectBarBackground" Color="#66CECECE" />
+                    <SolidColorBrush x:Key="HistoryActiveCategory" Color="#E0E0E0" />
+                    <SolidColorBrush x:Key="HistoryCanvas" Color="#F3F3F3" />
+                    <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="HistoryMultiSelectBarBackground" Color="#66252525" />
+                    <SolidColorBrush x:Key="HistoryActiveCategory" Color="#404040" />
+                    <SolidColorBrush x:Key="HistoryCanvas" Color="#1C1C1C" />
+                    <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <DataTemplate x:Key="HistoryKeycapTemplate" x:DataType="vms:HistoryKeycap">
@@ -64,7 +65,7 @@
                                     IsError="{Binding HasError}"
                                     IsPrimaryButtonEnabled="{Binding CanSave}"
                                     ErrorMessage="{Binding ErrorMessage}" />
-            <x:Double x:Key="TabItemMinHeight">38</x:Double>
+
             <ControlTheme x:Key="LinuxHistoryWindowDecorationsTheme" TargetType="WindowDrawnDecorations" BasedOn="{StaticResource {x:Type WindowDrawnDecorations}}">
                 <Setter Property="DefaultShadowThickness" Value="0" />
                 <Style Selector="^:has-shadow /template/ Border#PART_WindowBorder">
@@ -83,46 +84,245 @@
                     <TextBlock Text="%" VerticalAlignment="Center" />
                 </StackPanel>
             </Flyout>
+            <ItemsPanelTemplate x:Key="RowsPanel">
+                <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+            <ItemsPanelTemplate x:Key="GalleryPanel">
+                <UniformGrid Columns="1" />
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="RowIcon" x:DataType="vms:HistoryRecordVM">
+                <Border Width="30"
+                        Height="30"
+                        CornerRadius="9"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                        VerticalAlignment="Center">
+                    <Path Width="16"
+                          Height="16"
+                          VerticalAlignment="Center"
+                          Stretch="Uniform"
+                          Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                          StrokeLineCap="Round"
+                          StrokeJoin="Round"
+                          StrokeThickness="1.25">
+                        <Path.Data>
+                            <MultiBinding Converter="{x:Static vc:FuncConverter.HistoryRecordToHugeiconsGeometry}">
+                                <Binding Path="Type" />
+                                <Binding Path="FilePath" />
+                            </MultiBinding>
+                        </Path.Data>
+                    </Path>
+                </Border>
+            </DataTemplate>
+            <DataTemplate x:Key="RowImage" x:DataType="vms:HistoryRecordVM">
+                <Grid>
+                    <ContentControl x:Name="RowImagePlaceholder"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Content="{Binding .}"
+                                    ContentTemplate="{StaticResource RowIcon}"
+                                    IsVisible="{Binding #RowThumbnail.Source, Converter={x:Static vc:FuncConverter.NullToVisible}}" />
+                    <Border Classes="ThumbnailFrame"
+                            Classes.Compact="{Binding #_HistoryWindow.ViewModel.IsCompactListMode}"
+                            CornerRadius="7"
+                            ClipToBounds="True"
+                            Margin="0,4"
+                            IsVisible="{Binding PreviewImage, Converter={x:Static vc:FuncConverter.NotNullToVisible}}">
+                        <controls:PreviewImage x:Name="RowThumbnail"
+                                               DecodeBounds="160,96"
+                                               FilePath="{Binding PreviewImage}"
+                                               MaxPixelWidth="320"
+                                               ScaleWithRenderScaling="True"
+                                               Stretch="UniformToFill"
+                                               ClipToBounds="True"
+                                               DoubleTapped="Image_DoubleTapped" />
+                    </Border>
+                </Grid>
+            </DataTemplate>
+            <local:ClipboardViewerTemplateSelector x:Key="clipboardTemplateSelector" Normal="{StaticResource RowIcon}" Image="{StaticResource RowImage}" />
+            <DataTemplate x:Key="RowTemplate" x:DataType="vms:HistoryRecordVM">
+                <Grid MinHeight="38"
+                      ColumnDefinitions="Auto, Auto, *, Auto, Auto"
+                      Background="Transparent"
+                      Opacity="{Binding IsLocalFileReady, Converter={x:Static vc:FuncConverter.LocalFileReadyToOpacity}}"
+                      IsHitTestVisible="True">
+                    <Grid.ContextFlyout>
+                        <ui:FAMenuFlyout Opening="ItemContextFlyout_Opening" />
+                    </Grid.ContextFlyout>
+                    <CheckBox Grid.Column="0"
+                              Margin="0"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}"
+                              IsChecked="{Binding IsSelected, Mode=OneWay}"
+                              Click="RecordSelectionCheckBox_Click" />
+                    <ContentControl Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Content="{Binding .}"
+                                    ContentTemplate="{StaticResource clipboardTemplateSelector}" />
+                    <DockPanel Grid.Column="2">
+                        <controls:HistoryInlineTagsView DockPanel.Dock="Right"
+                                                        Tags="{Binding PreviewTags}"
+                                                        PinnedTags="{Binding #_HistoryWindow.ViewModel.PinnedTags}"
+                                                        ViewModel="{Binding #_HistoryWindow.ViewModel}"
+                                                        IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}" />
+                        <StackPanel Margin="10,4,0,4" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Title}"
+                                       IsVisible="{Binding HasTitle}"
+                                       FontWeight="SemiBold"
+                                       FontSize="{Binding #_HistoryWindow.ViewModel.ListItemFontSize}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock TextTrimming="CharacterEllipsis" FontSize="{Binding #_HistoryWindow.ViewModel.ListItemFontSize}">
+                                <TextBlock.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                        <Binding Path="!HasTitle" />
+                                        <Binding Path="!#_HistoryWindow.ViewModel.IsCompactListMode" />
+                                    </MultiBinding>
+                                </TextBlock.IsVisible>
+                                <TextBlock.Text>
+                                    <MultiBinding Converter="{x:Static vc:FuncConverter.LimitHistoryListText}">
+                                        <Binding Path="Text" />
+                                        <Binding Path="#_HistoryWindow.ViewModel.IsCompactListMode" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                        </StackPanel>
+                    </DockPanel>
+                    <Border Grid.Column="3"
+                            Height="34"
+                            VerticalAlignment="Center"
+                            Padding="6,0,0,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <StackPanel Classes="RowActions" Classes.Selecting="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}">
+                                <views:RecordControlBar Margin="0,0,8,0"
+                                                        IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}"
+                                                        Record="{Binding .}"
+                                                        ViewModel="{Binding #_HistoryWindow.ViewModel}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding RelativeTime}"
+                                       Classes="RowTime"
+                                       Classes.ShowKeycaps="{Binding HasQuickActionKeys}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       Opacity="0.6"
+                                       FontSize="12"
+                                       ToolTip.Tip="{Binding FullDateTime}" />
+                            <ItemsControl ItemsSource="{Binding QuickActionKeys}"
+                                          ItemTemplate="{StaticResource HistoryKeycapTemplate}"
+                                          Margin="0,0,8,0"
+                                          VerticalAlignment="Center"
+                                          IsVisible="{Binding HasQuickActionKeys}"
+                                          AutomationProperties.Name="{Binding QuickActionShortcutName}"
+                                          ToolTip.Tip="{Binding QuickActionShortcutName}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="3" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="4"
+                            Width="2"
+                            Margin="4,5,0,5"
+                            CornerRadius="1"
+                            Background="{Binding SyncState, Converter={x:Static vc:FuncConverter.SyncStateToBrush}}"
+                            ToolTip.Tip="{Binding SyncState, Converter={x:Static vc:FuncConverter.SyncStateToText}}">
+                        <Border.IsVisible>
+                            <MultiBinding Converter="{x:Static vc:FuncConverter.ShowSyncStatusIndicator}">
+                                <Binding Path="#_HistoryWindow.ViewModel.ShowSyncState" />
+                                <Binding Path="#_HistoryWindow.ViewModel.ShowPreviewPanel" />
+                            </MultiBinding>
+                        </Border.IsVisible>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="GalleryTemplate" x:DataType="vms:HistoryRecordVM">
+                <Grid RowDefinitions="*,28"
+                      Height="150"
+                      Margin="3"
+                      Background="Transparent">
+                    <Grid.ContextFlyout>
+                        <ui:FAMenuFlyout Opening="ItemContextFlyout_Opening" />
+                    </Grid.ContextFlyout>
+
+                    <Border CornerRadius="9" Background="{DynamicResource SubtleFillColorSecondaryBrush}" ClipToBounds="True">
+                        <Grid>
+                            <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                           Glyph="&#xE722;"
+                                           FontSize="24"
+                                           Opacity="0.25"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            <controls:PreviewImage LoadInViewportOnly="True"
+                                                   FilePath="{Binding PreviewImage}"
+                                                   DecodeBounds="384,240"
+                                                   MaxPixelWidth="768"
+                                                   ScaleWithRenderScaling="True"
+                                                   Stretch="UniformToFill"
+                                                   DoubleTapped="Image_DoubleTapped" />
+                            <Button Classes="HistoryAction"
+                                    Click="GalleryDownload_Click"
+                                    IsVisible="{Binding ShowDownloadButton}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="{x:Static i18n:Strings.Download}">
+                                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE896;" FontSize="18" />
+                            </Button>
+                            <Border Margin="5"
+                                    Padding="4,0"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                    CornerRadius="6"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}">
+                                <CheckBox Margin="0"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}"
+                                          IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                          Click="RecordSelectionCheckBox_Click" />
+
+                            </Border>
+                        </Grid>
+                    </Border>
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="6,0,2,0">
+                        <TextBlock Text="{Binding GalleryCaption}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   ToolTip.Tip="{Binding FullDateTime}"
+                                   IsVisible="{Binding !HasQuickActionKeys}" />
+                        <ItemsControl ItemsSource="{Binding QuickActionKeys}"
+                                      ItemTemplate="{StaticResource HistoryKeycapTemplate}"
+                                      Margin="0,0,8,0"
+                                      VerticalAlignment="Center"
+                                      IsVisible="{Binding HasQuickActionKeys}"
+                                      AutomationProperties.Name="{Binding QuickActionShortcutName}"
+                                      ToolTip.Tip="{Binding QuickActionShortcutName}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="3" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+
+                        <Button Classes="HistoryAction"
+                                Grid.Column="1"
+                                Click="GalleryStar_Click"
+                                ToolTip.Tip="{x:Static i18n:Strings.HistoryMultiSelectStar}">
+                            <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="{Binding Stared, Converter={x:Static vc:FuncConverter.ToStarIcon}}" />
+                        </Button>
+                    </Grid>
+                </Grid>
+            </DataTemplate>
         </ResourceDictionary>
     </Window.Resources>
-    <Window.DataTemplates>
-        <local:ClipboardViewerTemplateSelector>
-            <DataTemplate x:Key="Normal" DataType="vms:HistoryRecordVM">
-                <TextBlock>
-                    <TextBlock.Text>
-                        <MultiBinding Converter="{x:Static vc:FuncConverter.LimitHistoryListText}">
-                            <Binding Path="Text" />
-                            <Binding Path="#_HistoryWindow.ViewModel.IsCompactListMode" />
-                        </MultiBinding>
-                    </TextBlock.Text>
-                </TextBlock>
-            </DataTemplate>
-            <DataTemplate x:Key="Image" DataType="vms:HistoryRecordVM">
-                <StackPanel Spacing="4" Orientation="Vertical">
-                    <controls:PreviewImage DecodeBounds="5120,200"
-                                           FilePath="{Binding PreviewImage}"
-                                           MaxPixelWidth="5120"
-                                           ScaleWithRenderScaling="True"
-                                           SizeToImage="True"
-                                           Stretch="UniformToFill"
-                                           ClipToBounds="True"
-                                           HorizontalAlignment="Left"
-                                           DoubleTapped="Image_DoubleTapped"
-                                           IsVisible="{Binding #_HistoryWindow.ViewModel.IsCompactListMode, Converter={x:Static vc:FuncConverter.IsFalse}, FallbackValue=False}" />
-                    <TextBlock HorizontalAlignment="Left">
-                        <TextBlock.Text>
-                            <MultiBinding Converter="{x:Static vc:FuncConverter.LimitHistoryListText}">
-                                <Binding Path="Text" />
-                                <Binding Path="#_HistoryWindow.ViewModel.IsCompactListMode" />
-                            </MultiBinding>
-                        </TextBlock.Text>
-                    </TextBlock>
-                </StackPanel>
-            </DataTemplate>
-        </local:ClipboardViewerTemplateSelector>
-    </Window.DataTemplates>
-    <Panel x:Name="_HistoryContent">
-        <Panel.Styles>
+
+    <Grid x:Name="_HistoryContent"
+          RowDefinitions="Auto,Auto,*"
+          ColumnDefinitions="Auto,*"
+          Background="{DynamicResource HistoryCanvas}">
+        <Grid.Styles>
             <Style Selector="ToggleButton.HistoryTagPill:not(:checked):not(:pointerover):not(:pressed):not(:disabled)">
                 <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
             </Style>
@@ -143,6 +343,11 @@
             </Style>
             <Style Selector="CommandBarButton">
                 <Setter Property="Focusable" Value="False" />
+                <Setter Property="Margin" Value="3,0" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style Selector="CommandBarButton[IsInOverflow=False] /template/ TextBlock#PART_Label">
+                <Setter Property="FontSize" Value="13" />
             </Style>
             <Style Selector="CommandBarButton:disabled">
                 <Setter Property="Opacity" Value="0.4" />
@@ -152,52 +357,176 @@
             </Style>
             <Style Selector="ListBoxItem">
                 <Setter Property="Focusable" Value="False" />
+                <Setter Property="Padding" Value="6,0" />
+                <Setter Property="Margin" Value="1,1" />
+                <Setter Property="CornerRadius" Value="9" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             </Style>
-            <Style Selector="TabStripItem">
-                <Setter Property="Focusable" Value="False" />
+            <Style Selector="ListBox#_Categories ListBoxItem">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="9">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalContentAlignment="Stretch"
+                                              VerticalContentAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="Margin" Value="1,2" />
             </Style>
-        </Panel.Styles>
-        <ExperimentalAcrylicBorder IsHitTestVisible="False">
-            <ExperimentalAcrylicBorder.Material>
-                <ExperimentalAcrylicMaterial BackgroundSource="Digger"
-                                             TintColor="{DynamicResource WindowBackgroudColor}"
-                                             TintOpacity="1"
-                                             FallbackColor="{DynamicResource WindowBackgroudColor}"
-                                             MaterialOpacity="0.65" />
-            </ExperimentalAcrylicBorder.Material>
-        </ExperimentalAcrylicBorder>
-        <Grid RowDefinitions="Auto, Auto, Auto, *">
-            <Border Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar" />
-            <TabStrip x:Name="_FilterSelectorBar"
-                      HorizontalAlignment="Center"
-                      ItemsSource="{Binding FilterOptions}"
-                      SelectedItem="{Binding SelectedFilterOption}"
-                      IsTabStop="False"
-                      Focusable="False">
-                <TabStrip.ItemTemplate>
-                    <DataTemplate x:DataType="{x:Type m:LocaleString, x:TypeArguments=vms:HistoryFilterType}">
-                        <TextBlock Text="{Binding ShownString}" FontSize="14" />
-                    </DataTemplate>
-                </TabStrip.ItemTemplate>
-            </TabStrip>
-            <StackPanel x:Name="_ButtonArea"
-                        Margin="0,2,8,0"
-                        HorizontalAlignment="Right"
+            <Style Selector="ListBox#_ListBox ListBoxItem:not(:pointerover):not(:selected) StackPanel.RowActions, StackPanel.RowActions.Selecting">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+            <Style Selector="Border.ThumbnailFrame">
+                <Setter Property="Width" Value="64" />
+                <Setter Property="Height" Value="44" />
+            </Style>
+            <Style Selector="Border.ThumbnailFrame.Compact">
+                <Setter Property="Width" Value="30" />
+                <Setter Property="Height" Value="30" />
+            </Style>
+            <Style Selector="Grid.CompactSidebar TextBlock.CategoryLabel">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+            <Style Selector="ListBox#_ListBox.NarrowList TextBlock.RowTime, TextBlock.RowTime.ShowKeycaps">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+            <Style Selector="ToggleButton.FontIcon:checked /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource HistoryActiveCategory}" />
+                <Setter Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            </Style>
+            <Style Selector="ToggleButton.FontIcon">
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+            <Style Selector="ListBox#_ListBox.gallery ListBoxItem">
+                <Setter Property="Padding" Value="1" />
+                <Setter Property="Margin" Value="1" />
+            </Style>
+            <Style Selector="ListBox#_Categories ListBoxItem:pointerover">
+                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+            </Style>
+            <Style Selector="ListBox#_Categories ListBoxItem:selected">
+                <Setter Property="Background" Value="{DynamicResource HistoryActiveCategory}" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+            </Style>
+        </Grid.Styles>
+        <Border x:Name="_HeaderBackground"
+                Grid.RowSpan="2"
+                Grid.ColumnSpan="2"
+                Background="Transparent" />
+        <Grid Grid.ColumnSpan="2" Height="54" ColumnDefinitions="Auto,*,Auto">
+            <Border x:Name="_DragArea"
+                    Width="144"
+                    Background="Transparent"
+                    WindowDecorationProperties.ElementRole="TitleBar">
+                <TextBlock IsVisible="{OnPlatform Default=True,
+                                                  macOS=False}"
+                           Text="{x:Static i18n:Strings.ClipboardHistory}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="8,0" />
+            </Border>
+            <Grid Grid.Column="1" x:Name="_SearchArea" VerticalAlignment="Center">
+                <TextBox x:Name="_SearchTextBox"
+                         Padding="34,6,8,6"
+                         CornerRadius="10"
+                         Height="34"
+                         VerticalContentAlignment="Center"
+                         Text="{Binding SearchText}"
+                         PlaceholderText="{x:Static i18n:Strings.HistorySearchPlaceholder}">
+                    <TextBox.InnerRightContent>
+                        <Button x:Name="_ClearSearch"
+                                Classes="HistoryAction"
+                                Margin="0,0,4,0"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding SearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                ToolTip.Tip="{x:Static i18n:Strings.HistoryClearSearch}"
+                                AutomationProperties.Name="{x:Static i18n:Strings.HistoryClearSearch}"
+                                Click="ClearSearch_Click">
+                            <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                           Glyph="&#xE711;"
+                                           FontSize="11"
+                                           Opacity="0.65" />
+                        </Button>
+                    </TextBox.InnerRightContent>
+                </TextBox>
+
+                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                               Glyph="&#xE721;"
+                               Margin="11,0,0,0"
+                               FontSize="14"
+                               HorizontalAlignment="Left"
+                               VerticalAlignment="Center"
+                               Opacity="0.6"
+                               IsHitTestVisible="False" />
+            </Grid>
+            <StackPanel Grid.Column="2"
+                        x:Name="_ButtonArea"
+                        Margin="8,0,10,0"
+                        VerticalAlignment="Center"
                         Orientation="Horizontal"
-                        Spacing="4">
-                <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.WindowTopmost}" Classes="FontIcon" IsChecked="{Binding IsTopmost, Mode=TwoWay}">
+                        Spacing="3">
+                <Button Classes="HistoryAction"
+                        Width="32"
+                        Height="32"
+                        Command="{Binding RefreshCommand}"
+                        ToolTip.Tip="{x:Static i18n:Strings.Refresh}">
+                    <Grid>
+                        <ui:FAFontIcon Glyph="&#xE72C;" FontFamily="{StaticResource SymbolThemeFontFamily}" IsVisible="{Binding !IsLoading}" />
+                        <ui:FAProgressRing Width="16"
+                                           Height="16"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           IsActive="{Binding IsLoading}"
+                                           IsVisible="{Binding IsLoading}" />
+                    </Grid>
+                </Button>
+                <Button Classes="HistoryAction"
+                        Width="32"
+                        Height="32"
+                        Command="{Binding ScrollToTopCommand}"
+                        ToolTip.Tip="{x:Static i18n:Strings.ScrollToTop}">
+                    <ui:FAFontIcon Glyph="&#xE898;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                </Button>
+                <Border Width="1"
+                        Height="18"
+                        Margin="3,0"
+                        Background="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.WindowTopmost}"
+                              Classes="FontIcon"
+                              Width="28"
+                              Height="28"
+                              IsChecked="{Binding IsTopmost, Mode=TwoWay}">
                     <ui:FAFontIcon Glyph="&#xE840;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </ToggleButton>
-                <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.OnlyShowStarred}" Classes="FontIcon" IsChecked="{Binding OnlyShowStarred, Mode=TwoWay}">
+                <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.OnlyShowStarred}"
+                              Classes="FontIcon"
+                              Width="28"
+                              Height="28"
+                              IsChecked="{Binding OnlyShowStarred, Mode=TwoWay}">
                     <ui:FAFontIcon Glyph="&#xE734;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </ToggleButton>
-                <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.PreviewPanel}" Classes="FontIcon" IsChecked="{Binding ShowPreviewPanel, Mode=TwoWay}">
+                <ToggleButton ToolTip.Tip="{x:Static i18n:Strings.PreviewPanel}"
+                              Classes="FontIcon"
+                              Width="28"
+                              Height="28"
+                              IsChecked="{Binding ShowPreviewPanel, Mode=TwoWay}">
                     <ui:FAFontIcon Glyph="&#xE145;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </ToggleButton>
                 <Button Classes="HistoryAction"
                         x:Name="_MenuButton"
-                        Width="24"
-                        Height="24"
+                        Width="28"
+                        Height="28"
                         VerticalAlignment="Center">
                     <ui:FAFontIcon Glyph="&#xE10C;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                     <Button.Flyout>
@@ -212,21 +541,20 @@
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagBar}" IsChecked="{Binding ShowTagBar, Mode=TwoWay}" />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagCounts}" IsChecked="{Binding ShowTagCounts, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowStarredFilter}" IsChecked="{Binding ShowStarredFilter, Mode=TwoWay}" />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.SortByLastAccessed}" IsChecked="{Binding SortByLastAccessed, Mode=TwoWay}" />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.CompactListWhenPreview}" IsChecked="{Binding CompactListWhenPreview, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowCaretPosition}" IsChecked="{Binding FollowCaretPosition, Mode=TwoWay}" />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowForegroundWindowScreen}" IsChecked="{Binding FollowForegroundWindowScreen, Mode=TwoWay}" />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowMousePosition}" IsChecked="{Binding FollowMousePosition, Mode=TwoWay}" />
+                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowCaretPosition}" IsChecked="{Binding Placement.FollowCaretPosition, Mode=TwoWay}" />
+                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowForegroundWindowScreen}" IsChecked="{Binding Placement.FollowForegroundWindowScreen, Mode=TwoWay}" />
+                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowMousePosition}" IsChecked="{Binding Placement.FollowMousePosition, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
                             <ui:FAMenuFlyoutItem Text="{x:Static i18n:Strings.FontScale}" Click="FontScaleMenuItem_Click" />
                         </ui:FAMenuFlyout>
                     </Button.Flyout>
                 </Button>
                 <Button Classes="HistoryAction"
-                        Width="24"
-                        Height="24"
+                        Width="28"
+                        Height="28"
                         VerticalAlignment="Center"
                         IsVisible="{OnPlatform Default=False,
                                                Windows=True,
@@ -235,282 +563,328 @@
                     <ui:FAFontIcon Glyph="&#xE711;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
                 </Button>
             </StackPanel>
-            <Grid Grid.Row="1" Margin="20,8,8,0" ColumnDefinitions="*, Auto">
-                <TextBox x:Name="_SearchTextBox"
-                         Grid.Column="0"
-                         VerticalContentAlignment="Center"
-                         Text="{Binding SearchText}"
-                         PlaceholderText="{x:Static i18n:Strings.HistorySearchPlaceholder}" />
-                <StackPanel Grid.Column="1" VerticalAlignment="Top" Orientation="Horizontal">
-                    <Button Classes="HistoryAction"
-                            Width="32"
-                            Height="32"
-                            Command="{Binding RefreshCommand}"
-                            ToolTip.Tip="{x:Static i18n:Strings.Refresh}">
-                        <Grid>
-                            <ui:FAFontIcon Glyph="&#xE72C;" FontFamily="{StaticResource SymbolThemeFontFamily}" IsVisible="{Binding !IsLoading}" />
-                            <ui:FAProgressRing Width="16"
-                                               Height="16"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               IsActive="{Binding IsLoading}"
-                                               IsVisible="{Binding IsLoading}" />
+
+        </Grid>
+        <Grid x:Name="_Sidebar"
+              ZIndex="1"
+              Background="Transparent"
+              Grid.Row="1"
+              Grid.RowSpan="2"
+              Width="144"
+              RowDefinitions="*,38,Auto"
+              Margin="0,0,0,8">
+            <ListBox x:Name="_Categories"
+                     ItemsSource="{Binding Categories.Options}"
+                     SelectedItem="{Binding Categories.SelectedOption, Mode=OneWay}"
+                     SelectionChanged="Category_SelectionChanged"
+                     Margin="7,0"
+                     Background="Transparent"
+                     IsTabStop="False"
+                     Focusable="False">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HistoryCategoryOption">
+                        <Grid ColumnDefinitions="20,*"
+                              Height="36"
+                              ToolTip.Tip="{Binding Name}"
+                              AutomationProperties.Name="{Binding Name}">
+                            <Border CornerRadius="6"
+                                    Width="20"
+                                    Height="20"
+                                    Background="{DynamicResource HistoryActiveCategory}"
+                                    IsVisible="{Binding IsCustom}">
+                                <Viewbox MaxWidth="17"
+                                         MaxHeight="18"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center"
+                                         StretchDirection="DownOnly">
+                                    <TextBlock Text="{Binding Initials}" FontSize="12" FontWeight="SemiBold" />
+                                </Viewbox>
+                            </Border>
+                            <Viewbox Width="16" Height="16" IsVisible="{Binding IconPath, Converter={x:Static vc:FuncConverter.NotNullToVisible}}">
+                                <Path Width="24"
+                                      Height="24"
+                                      Stretch="None"
+                                      Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                                      StrokeLineCap="Round"
+                                      StrokeJoin="Round"
+                                      StrokeThickness="1.5"
+                                      Data="{Binding IconPath}" />
+                            </Viewbox>
+                            <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                           IsVisible="{Binding HasGlyph}"
+                                           Glyph="{Binding Glyph}"
+                                           FontSize="16"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Classes="CategoryLabel"
+                                       Text="{Binding Name}"
+                                       Margin="9,0,0,0"
+                                       FontWeight="Normal"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
                         </Grid>
-                    </Button>
-                    <Button Classes="HistoryAction"
-                            Width="32"
-                            Height="32"
-                            Command="{Binding ScrollToTopCommand}"
-                            ToolTip.Tip="{x:Static i18n:Strings.ScrollToTop}">
-                        <ui:FAFontIcon Glyph="&#xE898;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-                    </Button>
-                </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <Border x:Name="_CategoryMarker"
+                    Margin="9,0"
+                    Height="2"
+                    CornerRadius="1"
+                    VerticalAlignment="Top"
+                    Background="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                    IsHitTestVisible="False"
+                    IsVisible="False" />
+            <Canvas IsHitTestVisible="False">
+                <Border x:Name="_CategoryDragLabel"
+                        x:DataType="vm:HistoryCategoryOption"
+                        Padding="10,0"
+                        MaxWidth="180"
+                        Height="28"
+                        CornerRadius="8"
+                        BoxShadow="0 2 10 0 #24000000"
+                        Background="{DynamicResource HistorySurface}"
+                        IsVisible="False">
+                    <TextBlock Text="{Binding Name}"
+                               FontSize="13"
+                               FontWeight="Medium"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </Border>
+            </Canvas>
+
+            <Button Grid.Row="1"
+                    Margin="9,4,9,0"
+                    Classes="HistoryAction"
+                    HorizontalAlignment="Stretch"
+                    Width="NaN"
+                    Height="34"
+                    Padding="9,0"
+                    HorizontalContentAlignment="Stretch"
+                    Click="Category_Click"
+                    x:Name="_ManageCategories"
+                    ToolTip.Tip="{x:Static i18n:Strings.HistoryCategoryManage}"
+                    AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryManage}">
+                <Grid ColumnDefinitions="20,*">
+                    <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                   Glyph="&#xE713;"
+                                   FontSize="15"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Classes="CategoryLabel"
+                               Text="{x:Static i18n:Strings.HistoryCategoryManage}"
+                               Margin="8,0,0,0"
+                               FontSize="13"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </Grid>
+            </Button>
+            <Grid Grid.Row="2" Margin="9,4,9,0" IsVisible="{Binding Categories.ShowTransfersButton}">
+                <Border CornerRadius="8" Background="{DynamicResource HistoryActiveCategory}" IsVisible="{Binding Categories.IsTransferring}" />
+                <Button Classes="HistoryAction"
+                        HorizontalAlignment="Stretch"
+                        Width="NaN"
+                        Height="34"
+                        Padding="9,0"
+                        HorizontalContentAlignment="Stretch"
+                        Command="{Binding Categories.ShowTransfersCommand}"
+                        x:Name="_Transfers"
+                        ToolTip.Tip="{x:Static i18n:Strings.HistoryFilterTransferring}"
+                        AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterTransferring}">
+                    <Grid ColumnDefinitions="20,*">
+                        <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                       Glyph="{Binding Categories.Transfers.Glyph}"
+                                       FontSize="15"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Classes="CategoryLabel"
+                                   Text="{x:Static i18n:Strings.HistoryFilterTransferring}"
+                                   Margin="8,0,0,0"
+                                   FontSize="13"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Button>
             </Grid>
-            <Grid Grid.Row="2"
-                  Margin="20,12,12,0"
-                  ColumnDefinitions="*,Auto"
-                  IsVisible="{Binding IsTagBarVisible}"
-                  Background="Transparent">
-                <Grid.ContextFlyout>
-                    <ui:FAMenuFlyout Opening="HistoryFlyout_Opening">
-                        <ui:FAMenuFlyoutItem Text="{x:Static i18n:Strings.HistoryTagBarEditPins}" Click="TagBarSettings_Click" />
-                    </ui:FAMenuFlyout>
-                </Grid.ContextFlyout>
-                <ScrollViewer x:Name="_TagFilterScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                    <ScrollViewer.Resources>
-                        <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{DynamicResource ControlStrokeColorDefault}" />
-                        <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="{DynamicResource ControlStrokeColorDefault}" />
-                        <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
-                        <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
-                    </ScrollViewer.Resources>
-                    <ItemsControl x:Name="_TagFilterItems" ItemsSource="{Binding TagOptions}" LayoutUpdated="TagFilterItems_LayoutUpdated">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel LineSpacing="6" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:HistoryTagFilter">
-                                <ToggleButton Classes="HistoryTagPill"
-                                              Content="{Binding Text}"
-                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                              Command="{Binding SelectCommand}"
-                                              CornerRadius="14"
-                                              Padding="10,4"
-                                              Margin="0,0,6,0"
-                                              MinHeight="28"
-                                              MaxWidth="220"
-                                              FontSize="12"
-                                              ToolTip.Tip="{Binding Text}">
-                                    <ToggleButton.ContextFlyout>
-                                        <ui:FAMenuFlyout Opening="TagContextFlyout_Opening" />
-                                    </ToggleButton.ContextFlyout>
-                                </ToggleButton>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-                <StackPanel Grid.Column="1"
-                            Orientation="Horizontal"
-                            Spacing="4"
-                            Margin="8,0,0,0"
-                            VerticalAlignment="Top">
-                    <ToggleButton Classes="FontIcon"
-                                  IsChecked="{Binding MultiTagFilter, Mode=TwoWay}"
-                                  ToolTip.Tip="{x:Static i18n:Strings.HistoryTagsMultiSelect}"
-                                  AutomationProperties.Name="{x:Static i18n:Strings.HistoryTagsMultiSelect}">
-                        <ui:FAFontIcon Glyph="&#xE762;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-                    </ToggleButton>
-                    <Button x:Name="_ExpandTagsButton"
-                            Classes="HistoryAction"
-                            VerticalAlignment="Top"
-                            IsVisible="False"
-                            ToolTip.Tip="{x:Static i18n:Strings.HistoryTagsExpand}"
-                            AutomationProperties.Name="{x:Static i18n:Strings.HistoryTagsExpand}"
-                            Click="ExpandTags_Click">
-                        <ui:FAFontIcon x:Name="_ExpandTagsIcon" Glyph="&#xE70D;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-                    </Button>
-                </StackPanel>
-            </Grid>
-            <Grid x:Name="_MainContentGrid"
-                  Grid.Row="3"
-                  ColumnDefinitions="*, Auto, 0"
-                  RowDefinitions="*, Auto">
+        </Grid>
+        <Grid x:Name="_TagBar"
+              Grid.Row="1"
+              Grid.Column="1"
+              Margin="0,0,12,8"
+              ColumnDefinitions="*,Auto"
+              IsVisible="{Binding HasTagFilters}"
+              Background="Transparent">
+            <Grid.ContextFlyout>
+                <ui:FAMenuFlyout Opening="HistoryFlyout_Opening">
+                    <ui:FAMenuFlyoutItem Text="{x:Static i18n:Strings.HistoryTagBarEditPins}" Click="TagBarSettings_Click" />
+                </ui:FAMenuFlyout>
+            </Grid.ContextFlyout>
+            <ScrollViewer x:Name="_TagFilterScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer.Resources>
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{DynamicResource ControlStrokeColorDefault}" />
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="{DynamicResource ControlStrokeColorDefault}" />
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
+                </ScrollViewer.Resources>
+                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{Binding TagOptions}" LayoutUpdated="TagFilterItems_LayoutUpdated">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel LineSpacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:HistoryTagFilter">
+                            <ToggleButton Classes="HistoryTagPill"
+                                          Content="{Binding Text}"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          Command="{Binding SelectCommand}"
+                                          CornerRadius="8"
+                                          Padding="10,4"
+                                          Margin="0,0,6,0"
+                                          MinHeight="28"
+                                          MaxWidth="220"
+                                          FontSize="12"
+                                          ToolTip.Tip="{Binding Text}">
+                                <ToggleButton.ContextFlyout>
+                                    <ui:FAMenuFlyout Opening="TagContextFlyout_Opening" />
+                                </ToggleButton.ContextFlyout>
+                            </ToggleButton>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="4"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Top">
+                <ToggleButton Classes="FontIcon"
+                              IsChecked="{Binding MultiTagFilter, Mode=TwoWay}"
+                              ToolTip.Tip="{x:Static i18n:Strings.HistoryTagsMultiSelect}"
+                              AutomationProperties.Name="{x:Static i18n:Strings.HistoryTagsMultiSelect}">
+                    <ui:FAFontIcon Glyph="&#xE762;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                </ToggleButton>
+                <Button x:Name="_ExpandTagsButton"
+                        Classes="HistoryAction"
+                        VerticalAlignment="Top"
+                        IsVisible="False"
+                        ToolTip.Tip="{x:Static i18n:Strings.HistoryTagsExpand}"
+                        AutomationProperties.Name="{x:Static i18n:Strings.HistoryTagsExpand}"
+                        Click="ExpandTags_Click">
+                    <ui:FAFontIcon x:Name="_ExpandTagsIcon" Glyph="&#xE70D;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+        <Grid x:Name="_MainContentGrid"
+              Grid.Row="2"
+              Grid.Column="1"
+              Margin="0,0,9,8"
+              ColumnDefinitions="*, Auto, 0"
+              RowDefinitions="*, Auto">
+            <Border CornerRadius="12" ClipToBounds="True" Background="{DynamicResource HistorySurface}">
                 <ListBox x:Name="_ListBox"
                          Grid.Row="0"
                          Grid.Column="0"
+                         ItemsPanel="{StaticResource RowsPanel}"
+                         ItemTemplate="{StaticResource RowTemplate}"
+                         Background="Transparent"
+                         CornerRadius="12"
+                         Padding="4"
                          ItemsSource="{Binding HistoryItems}"
                          SelectionMode="Single"
                          AutoScrollToSelectedItem="False"
                          ContainerPrepared="ListBox_ContainerPrepared"
                          ContainerClearing="ListBox_ContainerClearing"
                          DoubleTapped="ListBox_DoubleTapped"
-                         HorizontalAlignment="Stretch">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel />
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vms:HistoryRecordVM">
-                            <Grid MinHeight="10"
-                                  ColumnDefinitions="Auto, Auto, *, Auto, Auto"
-                                  Background="Transparent"
-                                  Opacity="{Binding IsLocalFileReady, Converter={x:Static vc:FuncConverter.LocalFileReadyToOpacity}}"
-                                  IsHitTestVisible="True">
-                                <Grid.ContextFlyout>
-                                    <ui:FAMenuFlyout Opening="ItemContextFlyout_Opening" />
-                                </Grid.ContextFlyout>
-                                <CheckBox Grid.Column="0"
-                                          Margin="0"
-                                          HorizontalAlignment="Center"
-                                          VerticalAlignment="Center"
-                                          IsVisible="{Binding #_HistoryWindow.ViewModel.IsMultiSelecting}"
-                                          IsChecked="{Binding IsSelected, Mode=OneWay}"
-                                          Click="RecordSelectionCheckBox_Click" />
-                                <Border Grid.Column="1"
-                                        Height="40"
-                                        Margin="0,0,0,0"
-                                        VerticalAlignment="Top">
-                                    <Path Width="14"
-                                          Height="14"
-                                          VerticalAlignment="Center"
-                                          Stretch="Uniform"
-                                          Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
-                                          StrokeLineCap="Round"
-                                          StrokeJoin="Round"
-                                          StrokeThickness="1">
-                                        <Path.Data>
-                                            <MultiBinding Converter="{x:Static vc:FuncConverter.HistoryRecordToHugeiconsGeometry}">
-                                                <Binding Path="Type" />
-                                                <Binding Path="FilePath" />
-                                            </MultiBinding>
-                                        </Path.Data>
-                                    </Path>
-                                </Border>
-                                <DockPanel Grid.Column="2">
-                                    <controls:HistoryInlineTagsView DockPanel.Dock="Right"
-                                                                    Tags="{Binding PreviewTags}"
-                                                                    PinnedTags="{Binding #_HistoryWindow.ViewModel.PinnedTags}"
-                                                                    ViewModel="{Binding #_HistoryWindow.ViewModel}"
-                                                                    IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}" />
-                                    <StackPanel Margin="8,8,0,8" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Title}"
-                                                   IsVisible="{Binding HasTitle}"
-                                                   FontWeight="SemiBold"
-                                                   FontSize="{Binding #_HistoryWindow.ViewModel.ListItemFontSize}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <ContentControl Padding="0"
-                                                        VerticalAlignment="Center"
-                                                        FontSize="{Binding #_HistoryWindow.ViewModel.ListItemFontSize}"
-                                                        Content="{Binding .}">
-                                            <ContentControl.IsVisible>
-                                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
-                                                    <Binding Path="!HasTitle" />
-                                                    <Binding Path="!#_HistoryWindow.ViewModel.IsCompactListMode" />
-                                                </MultiBinding>
-                                            </ContentControl.IsVisible>
-                                        </ContentControl>
-                                    </StackPanel>
-                                </DockPanel>
-                                <Border Grid.Column="3"
-                                        Height="40"
-                                        VerticalAlignment="Top"
-                                        Padding="12,0,0,0">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="{Binding RelativeTime}"
-                                                   IsVisible="{Binding !HasQuickActionKeys}"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,8,0"
-                                                   Opacity="0.6"
-                                                   FontSize="12"
-                                                   ToolTip.Tip="{Binding FullDateTime}" />
-                                        <ItemsControl ItemsSource="{Binding QuickActionKeys}"
-                                                      ItemTemplate="{StaticResource HistoryKeycapTemplate}"
-                                                      Margin="0,0,8,0"
-                                                      VerticalAlignment="Center"
-                                                      IsVisible="{Binding HasQuickActionKeys}"
-                                                      AutomationProperties.Name="{Binding QuickActionShortcutName}"
-                                                      ToolTip.Tip="{Binding QuickActionShortcutName}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Orientation="Horizontal" Spacing="3" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                        </ItemsControl>
-                                        <!--  Control buttons - hidden when preview panel is open  -->
-                                        <views:RecordControlBar IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}" Record="{Binding .}" ViewModel="{Binding #_HistoryWindow.ViewModel}" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Column="4"
-                                        Width="2"
-                                        Margin="4,0,4,0"
-                                        Background="{Binding SyncState, Converter={x:Static vc:FuncConverter.SyncStateToBrush}}"
-                                        ToolTip.Tip="{Binding SyncState, Converter={x:Static vc:FuncConverter.SyncStateToText}}">
-                                    <Border.IsVisible>
-                                        <MultiBinding Converter="{x:Static vc:FuncConverter.ShowSyncStatusIndicator}">
-                                            <Binding Path="#_HistoryWindow.ViewModel.ShowSyncState" />
-                                            <Binding Path="#_HistoryWindow.ViewModel.ShowPreviewPanel" />
-                                        </MultiBinding>
-                                    </Border.IsVisible>
-                                </Border>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <Border x:Name="_PreviewSplitter"
-                        Grid.Row="0"
-                        Grid.Column="1"
-                        Width="1"
-                        Margin="0,12,0,0"
+                         HorizontalAlignment="Stretch" />
+            </Border>
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="10"
+                        Opacity="0.6"
+                        IsHitTestVisible="False"
+                        IsVisible="{Binding #_HistoryWindow.ViewModel.IsEmpty}">
+                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                               Glyph="&#xE8C8;"
+                               FontSize="28"
+                               HorizontalAlignment="Center" />
+                <TextBlock Text="{x:Static i18n:Strings.HistoryEmpty}" TextWrapping="Wrap" HorizontalAlignment="Center" />
+            </StackPanel>
+            <Border x:Name="_PreviewSplitter"
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    Width="10"
+                    Background="Transparent"
+                    IsVisible="{Binding ShowPreviewPanel}"
+                    Cursor="SizeWestEast"
+                    PointerEntered="PreviewSplitter_PointerEntered"
+                    PointerExited="PreviewSplitter_PointerExited"
+                    PointerPressed="PreviewSplitter_PointerPressed"
+                    PointerMoved="PreviewSplitter_PointerMoved"
+                    PointerReleased="PreviewSplitter_PointerReleased">
+                <Border x:Name="_SplitterGrip"
+                        Width="3"
+                        Height="34"
+                        CornerRadius="1.5"
+                        Opacity="0.22"
                         HorizontalAlignment="Center"
-                        VerticalAlignment="Stretch"
-                        Background="LightGray"
-                        IsVisible="{Binding ShowPreviewPanel}"
-                        Cursor="SizeWestEast"
-                        PointerEntered="PreviewSplitter_PointerEntered"
-                        PointerExited="PreviewSplitter_PointerExited"
-                        PointerPressed="PreviewSplitter_PointerPressed"
-                        PointerMoved="PreviewSplitter_PointerMoved"
-                        PointerReleased="PreviewSplitter_PointerReleased" />
-                <controls:PreviewPanel x:Name="_PreviewPanel"
-                                       Grid.Row="0"
-                                       Grid.Column="2"
-                                       IsVisible="{Binding ShowPreviewPanel}"
-                                       ViewModel="{Binding $parent[Window].DataContext, x:DataType=vm:HistoryViewModel}"
-                                       SelectedItem="{Binding PreviewedHistoryItem, Mode=OneWay}" />
-                <Border Grid.Row="1"
-                        Grid.ColumnSpan="3"
-                        MinHeight="48"
-                        Padding="8,4"
-                        Background="{DynamicResource HistoryMultiSelectBarBackground}"
-                        IsVisible="{Binding IsMultiSelecting}">
-                    <controls:HistoryMultiSelectCommandBar MinHeight="40" Background="Transparent" DefaultLabelPosition="Right">
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource TextFillColorPrimaryBrush}" />
+            </Border>
+            <controls:PreviewPanel x:Name="_PreviewPanel"
+                                   Grid.Row="0"
+                                   Grid.Column="2"
+                                   IsVisible="{Binding ShowPreviewPanel}"
+                                   ViewModel="{Binding $parent[Window].DataContext, x:DataType=vm:HistoryViewModel}"
+                                   SelectedItem="{Binding PreviewedHistoryItem, Mode=OneWay}" />
+            <Border Grid.Row="1"
+                    Grid.ColumnSpan="3"
+                    Margin="0,8,0,0"
+                    Padding="8,3"
+                    CornerRadius="12"
+                    Background="{DynamicResource HistorySurface}"
+                    IsVisible="{Binding IsMultiSelecting}">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="40">
+                    <Button Classes="HistoryAction"
+                            Width="NaN"
+                            Height="32"
+                            Padding="6,0"
+                            CornerRadius="8"
+                            Command="{Binding ToggleCurrentFilterSelectionCommand}"
+                            AutomationProperties.Name="{x:Static i18n:Strings.HistoryMultiSelectAll}">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <TextBlock x:Name="_SelectAllIcon"
+                                       Text="&#xE739;"
+                                       FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                       VerticalAlignment="Center"
+                                       FontSize="16" />
+                            <TextBlock Text="{x:Static i18n:Strings.HistoryMultiSelectAll}" VerticalAlignment="Center" FontSize="13" />
+                        </StackPanel>
+                    </Button>
+                    <Border Grid.Column="1"
+                            Width="1"
+                            Height="16"
+                            Margin="6,0,12,0"
+                            Background="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                    <controls:HistoryMultiSelectCommandBar Grid.Column="2"
+                                                           MinHeight="40"
+                                                           Background="Transparent"
+                                                           DefaultLabelPosition="Right">
                         <controls:HistoryMultiSelectCommandBar.Content>
-                            <TextBlock Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                <TextBlock.Text>
-                                    <MultiBinding StringFormat="{x:Static i18n:Strings.HistoryMultiSelectStatus}">
-                                        <Binding Path="SelectedHistoryCount" />
-                                        <Binding Path="SelectedInCurrentFilterCount" />
-                                    </MultiBinding>
-                                </TextBlock.Text>
-                            </TextBlock>
+                            <TextBlock Text="{Binding SelectionStatus}"
+                                       ToolTip.Tip="{Binding SelectionStatus}"
+                                       FontSize="13"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       TextTrimming="CharacterEllipsis" />
                         </controls:HistoryMultiSelectCommandBar.Content>
                         <controls:HistoryMultiSelectCommandBar.PrimaryCommands>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectAll}" Command="{Binding ToggleCurrentFilterSelectionCommand}">
-                                <CommandBarButton.Icon>
-                                    <TextBlock x:Name="_SelectAllIcon"
-                                               Text="&#xE739;"
-                                               FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                               FontSize="16" />
-                                </CommandBarButton.Icon>
-                            </CommandBarButton>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectDelete}" Command="{Binding ConfirmDeleteSelectedCommand}">
-                                <CommandBarButton.Icon>
-                                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
-                                </CommandBarButton.Icon>
-                            </CommandBarButton>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectStar}" Command="{Binding ConfirmToggleSelectedStarredCommand}">
+                            <CommandBarButton Label="{Binding SelectionStarLabel}" Command="{Binding ConfirmToggleSelectedStarredCommand}">
                                 <CommandBarButton.Icon>
                                     <TextBlock x:Name="_ToggleStarIcon"
                                                Text="&#xE734;"
@@ -520,7 +894,7 @@
                             </CommandBarButton>
                             <CommandBarButton Label="{x:Static i18n:Strings.HistoryTagsEdit}" IsEnabled="{Binding HasSelectedRecords}" Click="EditTags_Click">
                                 <CommandBarButton.Icon>
-                                    <TextBlock Text="&#xE70F;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
+                                    <TextBlock Text="&#xE8EC;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
                                 </CommandBarButton.Icon>
                             </CommandBarButton>
                             <CommandBarButton Label="{x:Static i18n:Strings.HistoryExportSelected}" Command="{Binding ExportSelectedCommand}">
@@ -528,25 +902,44 @@
                                     <TextBlock Text="&#xE74E;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
                                 </CommandBarButton.Icon>
                             </CommandBarButton>
-                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectExit}" Command="{Binding ExitMultiSelectCommand}">
+                            <CommandBarButton Label="{x:Static i18n:Strings.HistoryMultiSelectDelete}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" Command="{Binding ConfirmDeleteSelectedCommand}">
                                 <CommandBarButton.Icon>
-                                    <TextBlock Text="&#xE711;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
+                                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" />
                                 </CommandBarButton.Icon>
                             </CommandBarButton>
                         </controls:HistoryMultiSelectCommandBar.PrimaryCommands>
                     </controls:HistoryMultiSelectCommandBar>
-                </Border>
-            </Grid>
-            <ui:FAInfoBar x:Name="_InfoBar"
-                          Grid.Row="3"
-                          Width="400"
-                          Margin="{Binding #_ListBox.Bounds.Height, Converter={x:Static vc:FuncConverter.CalculateInfoBarMargin}}"
-                          HorizontalAlignment="Center"
-                          VerticalAlignment="Bottom"
-                          IsOpen="{Binding ShowInfoBar}"
-                          Message="{Binding InfoBarMessage}"
-                          Severity="Warning"
-                          IsClosable="True" />
+                    <Border Grid.Column="3"
+                            Width="1"
+                            Height="16"
+                            Margin="6,0,8,0"
+                            Background="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                    <Button Grid.Column="4"
+                            Classes="HistoryAction"
+                            CornerRadius="14"
+                            ToolTip.Tip="{x:Static i18n:Strings.HistoryMultiSelectExit}"
+                            AutomationProperties.Name="{x:Static i18n:Strings.HistoryMultiSelectExit}"
+                            Command="{Binding ExitMultiSelectCommand}">
+                        <Border Width="26"
+                                Height="26"
+                                CornerRadius="13"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                            <ui:FAFontIcon Glyph="&#xE711;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="12" />
+                        </Border>
+                    </Button>
+                </Grid>
+            </Border>
         </Grid>
-    </Panel>
+        <ui:FAInfoBar x:Name="_InfoBar"
+                      Grid.Row="2"
+                      Grid.Column="1"
+                      Width="400"
+                      Margin="{Binding #_ListBox.Bounds.Height, Converter={x:Static vc:FuncConverter.CalculateInfoBarMargin}}"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Bottom"
+                      IsOpen="{Binding ShowInfoBar}"
+                      Message="{Binding InfoBarMessage}"
+                      Severity="Warning"
+                      IsClosable="True" />
+    </Grid>
 </Window>

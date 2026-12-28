@@ -954,6 +954,9 @@ Shift + 左键：选中连续范围</value>
   <data name="HistorySearchPlaceholder" xml:space="preserve">
     <value>搜索标题、文字或文件名…</value>
   </data>
+  <data name="HistoryClearSearch" xml:space="preserve">
+    <value>清空搜索</value>
+  </data>
   <data name="ScrollToTop" xml:space="preserve">
     <value>回到顶部</value>
   </data>
@@ -1067,8 +1070,20 @@ Shift + 左键：选中连续范围</value>
   <data name="OnlyShowStarred" xml:space="preserve">
     <value>仅显示收藏</value>
   </data>
-  <data name="ShowStarredFilter" xml:space="preserve">
-    <value>显示独立的收藏分类</value>
+  <data name="HistoryFilterLink" xml:space="preserve">
+    <value>链接</value>
+  </data>
+  <data name="HistoryCategoryManage" xml:space="preserve">
+    <value>管理分类</value>
+  </data>
+  <data name="HistoryCategoryReorder" xml:space="preserve">
+    <value>拖动排序</value>
+  </data>
+  <data name="HistoryCategoryFallback" xml:space="preserve">
+    <value>未勾选任何分类时，显示全部记录。</value>
+  </data>
+  <data name="HistoryCategoryDone" xml:space="preserve">
+    <value>完成</value>
   </data>
   <data name="CancelDownload" xml:space="preserve">
     <value>取消下载</value>
@@ -1234,7 +1249,10 @@ Shift + 左键：选中连续范围</value>
     <value>已同步</value>
   </data>
   <data name="HistoryMultiSelectStatus" xml:space="preserve">
-    <value>已选择 {0} 项，当前页已选择 {1} 项</value>
+    <value>已选 {0} 项</value>
+  </data>
+  <data name="HistoryMultiSelectFilteredStatus" xml:space="preserve">
+    <value>已选 {0} 项 · 当前筛选 {1} 项</value>
   </data>
   <data name="HistoryMultiSelectAll" xml:space="preserve">
     <value>全选</value>
@@ -1927,5 +1945,44 @@ Shift + 左键：选中连续范围</value>
   </data>
   <data name="ServerDismiss" xml:space="preserve">
     <value>关闭提示</value>
+  </data>
+  <data name="HistoryCategoryNew" xml:space="preserve">
+    <value>新建分类</value>
+  </data>
+  <data name="HistoryCategoryEdit" xml:space="preserve">
+    <value>编辑分类</value>
+  </data>
+  <data name="HistoryCategoryDelete" xml:space="preserve">
+    <value>删除分类</value>
+  </data>
+  <data name="HistoryCategoryConfirm" xml:space="preserve">
+    <value>删除“{0}”分类？其中的历史记录会保留。</value>
+  </data>
+  <data name="HistoryCategoryName" xml:space="preserve">
+    <value>分类名称</value>
+  </data>
+  <data name="HistoryCategoryTypes" xml:space="preserve">
+    <value>内容类型</value>
+  </data>
+  <data name="HistoryCategoryAnyTags" xml:space="preserve">
+    <value>匹配任一</value>
+  </data>
+  <data name="HistoryCategoryAllTags" xml:space="preserve">
+    <value>匹配全部</value>
+  </data>
+  <data name="HistoryCategorySave" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="HistoryCategoryInvalid" xml:space="preserve">
+    <value>请输入名称，并至少选择一种类型。</value>
+  </data>
+  <data name="HistoryCategoryDuplicate" xml:space="preserve">
+    <value>该分类名称已被使用。</value>
+  </data>
+  <data name="HistoryEmpty" xml:space="preserve">
+    <value>没有符合条件的记录</value>
+  </data>
+  <data name="HistoryCategoryTags" xml:space="preserve">
+    <value>标签（可选）</value>
   </data>
 </root>

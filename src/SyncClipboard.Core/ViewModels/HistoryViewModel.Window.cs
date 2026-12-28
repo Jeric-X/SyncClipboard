@@ -1,0 +1,211 @@
+using CommunityToolkit.Mvvm.Input;
+using SyncClipboard.Core.Models.UserConfigs;
+
+namespace SyncClipboard.Core.ViewModels;
+
+public partial class HistoryViewModel
+{
+    public int Width
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().Width;
+        set => runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { Width = value });
+    }
+
+    public int Height
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().Height;
+        set => runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { Height = value });
+    }
+
+    public bool IsTopmost
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().IsTopmost;
+        set
+        {
+            if (value == IsTopmost)
+                return;
+
+            window?.SetTopmost(value);
+            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { IsTopmost = value });
+            OnPropertyChanged(nameof(IsTopmost));
+        }
+    }
+
+    public bool ScrollToTopOnReopen
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().ScrollToTopOnReopen;
+        set => runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { ScrollToTopOnReopen = value });
+    }
+
+    public bool CloseWhenLostFocus
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().CloseWhenLostFocus;
+        set => runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { CloseWhenLostFocus = value });
+    }
+
+    public bool ShowSyncState
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().ShowSyncState;
+        set
+        {
+            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { ShowSyncState = value });
+            OnPropertyChanged(nameof(ShowSyncState));
+            OnPropertyChanged(nameof(ShowSyncStateIndicator));
+        }
+    }
+
+    public int FontScalePercent
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().FontScalePercent;
+        set
+        {
+            var clamped = Math.Clamp(value, 25, 400);
+            if (clamped == FontScalePercent)
+                return;
+            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { FontScalePercent = clamped });
+            OnPropertyChanged(nameof(FontScalePercent));
+            OnPropertyChanged(nameof(ListItemFontSize));
+        }
+    }
+
+    public bool ShowPreviewPanel
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().ShowPreviewPanel;
+        set
+        {
+            if (ShowPreviewPanel == value)
+                return;
+
+            OnPropertyChanging(nameof(ShowPreviewPanel));
+            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { ShowPreviewPanel = value });
+            OnPropertyChanged(nameof(ShowPreviewPanel));
+            OnPropertyChanged(nameof(IsCompactListMode));
+            OnPropertyChanged(nameof(ShowImageGallery));
+            OnPropertyChanged(nameof(ShowSyncStateIndicator));
+        }
+    }
+
+    public int ListViewWidth
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().ListViewWidth;
+        set
+        {
+            if (value < 150)
+                value = 150;
+            if (value == ListViewWidth)
+                return;
+            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { ListViewWidth = value });
+            OnPropertyChanged(nameof(ListViewWidth));
+        }
+    }
+
+    public bool CompactListWhenPreview
+    {
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().CompactListWhenPreview;
+        set
+        {
+            if (CompactListWhenPreview == value)
+                return;
+
+            OnPropertyChanging(nameof(CompactListWhenPreview));
+            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { CompactListWhenPreview = value });
+            OnPropertyChanged(nameof(CompactListWhenPreview));
+            OnPropertyChanged(nameof(IsCompactListMode));
+            OnPropertyChanged(nameof(ShowImageGallery));
+        }
+    }
+
+    /// <summary>
+    /// 是否处于紧凑列表模式（CompactListWhenPreview 且 ShowPreviewPanel 都为 true）
+    /// </summary>
+    public bool IsCompactListMode => CompactListWhenPreview && ShowPreviewPanel;
+    public bool ShowImageGallery => Categories.IsImageOnly && !IsCompactListMode;
+
+    /// <summary>
+    /// 是否显示同步状态指示器（ShowSyncState 为 true 且 ShowPreviewPanel 为 false）
+    /// </summary>
+    public bool ShowSyncStateIndicator => ShowSyncState && !ShowPreviewPanel;
+
+    public double ListItemFontSize => FontScalePercent / 100.0 * 13.0;
+
+    [RelayCommand]
+    public void TogglePreviewPanel()
+    {
+        ShowPreviewPanel = !ShowPreviewPanel;
+    }
+
+    [RelayCommand]
+    public void Close()
+    {
+        window?.Hide();
+    }
+
+    public void OnWindowShown()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            _foregroundWindowTrackingService.SetHistoryWindow(window.GetNativeWindowInfo());
+        }
+        if (ScrollToTopOnReopen)
+        {
+            ScrollToTop();
+        }
+    }
+
+    public void OnBeforeShownWindow()
+    {
+        CapturePasteTargetBeforeShowingHistory();
+    }
+
+    private void CapturePasteTargetBeforeShowingHistory()
+    {
+        _foregroundWindowTrackingService.CaptureCurrentForegroundWindow();
+    }
+
+    public void ShowWithAutoPosition()
+    {
+        OnBeforeShownWindow();
+
+        var wasVisible = window.IsVisible;
+        if (wasVisible)
+        {
+            Placement.Reposition(window);
+        }
+        else if (!Placement.Reposition(window) && !_hasShownWindow)
+        {
+            window.CenterOnScreen(Width, Height);
+        }
+
+        window.Show(activate: true);
+        window.FocusSearch();
+        OnWindowShown();
+        _hasShownWindow = true;
+    }
+
+    public void SwitchVisible()
+    {
+        if (window.IsVisible)
+        {
+            window.Hide();
+            return;
+        }
+
+        ShowWithAutoPosition();
+    }
+
+    public void OnGotFocus()
+    {
+        _remainWindowForViewDetail = false;
+    }
+
+    private bool _remainWindowForViewDetail = false;
+
+    public void OnLostFocus()
+    {
+        ResetShortcutState();
+        if (!_remainWindowForFolderPicker && !_remainWindowForViewDetail && !IsTopmost && CloseWhenLostFocus)
+        {
+            window.Hide();
+        }
+    }
+}

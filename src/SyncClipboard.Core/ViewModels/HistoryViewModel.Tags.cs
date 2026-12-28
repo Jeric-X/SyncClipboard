@@ -80,6 +80,7 @@ public partial class HistoryViewModel
                 SelectedTags = [];
             OnPropertyChanged(nameof(ShowTagBar));
             OnPropertyChanged(nameof(IsTagBarVisible));
+            OnPropertyChanged(nameof(HasTagFilters));
         }
     }
 
@@ -114,6 +115,8 @@ public partial class HistoryViewModel
             OnPropertyChanged(nameof(MultiTagFilter));
         }
     }
+
+    public bool HasTagFilters => IsTagBarVisible && TagOptions.Count > 1;
 
     public bool IsTagBarVisible => ShowTagBar && SelectedFilter != HistoryFilterType.Transferring;
 
@@ -229,6 +232,7 @@ public partial class HistoryViewModel
             return false;
         if (!await historyManager.RenameTagAsync(name, newName, allowMerge))
             return false;
+        Categories.RenameTag(name, newName);
         SelectedTags = SelectedTags.Select(tag => tag == name ? newName : tag).Distinct(StringComparer.Ordinal).ToArray();
         // An existing destination pin keeps its position; otherwise the new name inherits the old position.
         var pinned = PinnedTags.Contains(newName, StringComparer.Ordinal)
@@ -294,6 +298,7 @@ public partial class HistoryViewModel
             option.IsSelected = name is null ? selected.Length == 0 : selected.Contains(name, StringComparer.Ordinal);
             index++;
         }
+        OnPropertyChanged(nameof(HasTagFilters));
     }
 
     private HistoryTagFilter GetOrMoveTagOption(string? name, int index, int count)

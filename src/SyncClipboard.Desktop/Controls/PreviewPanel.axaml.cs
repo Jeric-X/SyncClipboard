@@ -79,6 +79,7 @@ public sealed partial class PreviewPanel : UserControl
                 viewModel.PropertyChanged += ViewModel_PropertyChanged;
             }
             UpdatePreviewImageContent();
+            UpdateStatusText();
         }
         else if (e.Property == SelectedItemProperty)
         {
@@ -96,6 +97,7 @@ public sealed partial class PreviewPanel : UserControl
 
             UpdatePreviewImageContent();
             UpdateStatusText();
+            _PreviewScrollViewer.ScrollToHome();
         }
     }
 

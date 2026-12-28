@@ -76,17 +76,6 @@ public static class FuncConverter
             return false;
         });
 
-    public static FuncValueConverter<ProfileType?, string> ProfileTypeToString { get; } =
-        new FuncValueConverter<ProfileType?, string>(type =>
-        {
-            if (type == null)
-                return string.Empty;
-            return Converter.ProfileTypeToLocalizedString(type.Value);
-        });
-
-    public static FuncValueConverter<HistoryRecordVM, string> GetRecordSize { get; } =
-        new FuncValueConverter<HistoryRecordVM, string>(Converter.GetRecordSize);
-
     public static FuncValueConverter<Severity?, FAInfoBarSeverity> ConvertSeverity { get; } =
         new FuncValueConverter<Severity?, FAInfoBarSeverity>(severity => severity switch
         {
@@ -114,6 +103,12 @@ public static class FuncConverter
             var isCompactListMode = valuesList.Count > 1 && valuesList[1] is bool b && b;
             return Converter.LimitHistoryListText(text, isCompactListMode);
         });
+
+    public static Geometry HistoryTextGeometry =>
+        Geometry.Parse(HugeiconsEmbeddedIconProvider.ResolvePathData(ProfileType.Text, null));
+
+    public static Geometry HistoryImageGeometry =>
+        Geometry.Parse(HugeiconsEmbeddedIconProvider.ResolvePathData(ProfileType.Image, null));
 
     public static IMultiValueConverter HistoryRecordToHugeiconsGeometry { get; } =
         new FuncMultiValueConverter<object?, Geometry>(values =>

@@ -13,129 +13,133 @@
              x:Name="_PreviewPanel"
              xmlns:controls="using:SyncClipboard.Desktop.Controls">
 
-    <Grid MinWidth="300"
-          DataContext="{Binding #_PreviewPanel.SelectedItem}"
-          x:DataType="vms:HistoryRecordVM"
-          Background="Transparent"
-          RowDefinitions="Auto, Auto, Auto, *">
-        <Grid Grid.Row="0"
-              ColumnDefinitions="*,Auto"
-              HorizontalAlignment="Left"
-              Margin="12,4,12,0"
-              IsVisible="{Binding HasTitle, FallbackValue=False}">
-            <TextBlock Text="{Binding Title}"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis"
-                       ToolTip.Tip="{Binding Title}"
-                       VerticalAlignment="Center" />
-            <Button Grid.Column="1"
-                    Theme="{StaticResource DateTimeFlyoutButtonStyle}"
-                    Width="28"
-                    Height="28"
-                    Margin="4,0,0,0"
-                    FontSize="14"
-                    IsVisible="{Binding !#_PreviewPanel.ViewModel.IsMultiSelecting}"
-                    ToolTip.Tip="{x:Static i18n:Strings.HistoryEditTitle}"
-                    AutomationProperties.Name="{x:Static i18n:Strings.HistoryEditTitle}"
-                    Click="EditTitle_Click">
-                <ui:FAFontIcon Glyph="&#xE70F;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-            </Button>
-        </Grid>
-        <Border Grid.Row="1"
-                Background="Transparent"
-                Padding="12,4"
-                IsVisible="{Binding #_PreviewPanel.SelectedItem, Converter={x:Static vc:FuncConverter.NotNullToVisible}}">
-            <Grid ColumnDefinitions="Auto, Auto, Auto, Auto, *">
-                <TextBlock Grid.Column="0"
-                           VerticalAlignment="Center"
-                           Text="{Binding Type, Converter={x:Static vc:FuncConverter.ProfileTypeToString}}"
-                           FontSize="12"
-                           Opacity="0.7"
-                           Margin="0,0,8,0" />
-                <TextBlock Grid.Column="1"
-                           VerticalAlignment="Center"
-                           Text="{Binding #_PreviewPanel.SelectedItem, Converter={x:Static vc:FuncConverter.GetRecordSize}}"
-                           FontSize="12"
-                           Opacity="0.6"
-                           Margin="0,0,8,0" />
-                <TextBlock Grid.Column="2"
-                           VerticalAlignment="Center"
-                           Text="{Binding RelativeTime}"
-                           FontSize="12"
-                           Opacity="0.6"
-                           Margin="0,0,8,0"
-                           ToolTip.Tip="{Binding FullDateTime}" />
-                <TextBlock Grid.Column="3"
-                           x:Name="_StatusText"
-                           VerticalAlignment="Center"
-                           Text="{x:Static i18n:Strings.Synced}"
-                           FontSize="12"
-                           Opacity="0.6" />
-                <views:RecordControlBar Grid.Column="4"
+    <Border Background="{DynamicResource HistorySurface}" CornerRadius="12">
+        <Grid RowDefinitions="Auto,*,Auto,Auto" DataContext="{Binding #_PreviewPanel.SelectedItem}" x:DataType="vms:HistoryRecordVM">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="16,10,10,4" IsVisible="{Binding #_PreviewPanel.SelectedItem, Converter={x:Static vc:FuncConverter.NotNullToVisible}}">
+                <Path Width="17"
+                      Height="17"
+                      Margin="0,0,8,0"
+                      VerticalAlignment="Center"
+                      Stroke="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                      Stretch="Uniform"
+                      StrokeLineCap="Round"
+                      StrokeJoin="Round"
+                      StrokeThickness="1.45">
+                    <Path.Data>
+                        <MultiBinding Converter="{x:Static vc:FuncConverter.HistoryRecordToHugeiconsGeometry}">
+                            <Binding Path="Type" />
+                            <Binding Path="FilePath" />
+                        </MultiBinding>
+                    </Path.Data>
+                </Path>
+                <Grid Grid.Column="1"
+                      ColumnDefinitions="*,Auto"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PreviewHeading}"
+                               FontWeight="SemiBold"
+                               FontSize="14"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Title}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Theme="{StaticResource DateTimeFlyoutButtonStyle}"
+                            Width="28"
+                            Height="28"
+                            Margin="4,0,0,0"
+                            FontSize="14"
+                            IsVisible="{Binding !#_PreviewPanel.ViewModel.IsMultiSelecting}"
+                            ToolTip.Tip="{Binding TitleActionText}"
+                            AutomationProperties.Name="{Binding TitleActionText}"
+                            Click="EditTitle_Click">
+                        <ui:FAFontIcon Glyph="&#xE70F;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                    </Button>
+                </Grid>
+                <views:RecordControlBar Grid.Column="2"
                                         x:Name="_PreviewControlBar"
                                         HorizontalAlignment="Right"
                                         Record="{Binding #_PreviewPanel.SelectedItem}"
                                         ViewModel="{Binding #_PreviewPanel.ViewModel}" />
             </Grid>
-        </Border>
-        <ScrollViewer Grid.Row="2"
-                      MaxHeight="100"
-                      HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto">
-            <ItemsControl x:Name="_PreviewTags" Margin="12,0">
-                <ItemsControl.ItemsSource>
-                    <MultiBinding Converter="{x:Static vc:FuncConverter.OrderHistoryTags}">
-                        <Binding Path="PreviewTags" />
-                        <Binding Path="#_PreviewPanel.ViewModel.PinnedTags" />
-                    </MultiBinding>
-                </ItemsControl.ItemsSource>
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vms:HistoryPreviewTag">
-                        <controls:HistoryRecordTagChip Margin="0,0,6,4" RemoveRequested="RemoveTagRequested" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
-        <Grid Grid.Row="3" Margin="0,8,0,0">
-            <TextBlock x:Name="_PreviewPlaceholder"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       Opacity="0.5"
-                       Text="{x:Static i18n:Strings.SelectRecordToPreview}"
-                       IsVisible="{Binding #_PreviewPanel.SelectedItem, Converter={x:Static vc:FuncConverter.NullToVisible}}" />
-            <ScrollViewer x:Name="_PreviewScrollViewer" Padding="12,0" VerticalScrollBarVisibility="Auto">
-                <ScrollViewer.IsVisible>
-                    <MultiBinding Converter="{x:Static vc:FuncConverter.ShowTextPreviewMulti}">
-                        <Binding Path="#_PreviewPanel.SelectedItem" />
-                        <Binding Path="PreviewImage" />
-                    </MultiBinding>
-                </ScrollViewer.IsVisible>
-                <controls:HyperlinkTextBlock x:Name="_PreviewTextBlock" TextWrapping="Wrap" LinkText="{Binding Text, x:DataType=vms:HistoryRecordVM}" />
+            <Grid Grid.Row="1" Margin="8">
+                <TextBlock x:Name="_PreviewPlaceholder"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Opacity="0.5"
+                           Text="{x:Static i18n:Strings.SelectRecordToPreview}"
+                           IsVisible="{Binding #_PreviewPanel.SelectedItem, Converter={x:Static vc:FuncConverter.NullToVisible}}" />
+                <ScrollViewer x:Name="_PreviewScrollViewer" Padding="10,6" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer.IsVisible>
+                        <MultiBinding Converter="{x:Static vc:FuncConverter.ShowTextPreviewMulti}">
+                            <Binding Path="#_PreviewPanel.SelectedItem" />
+                            <Binding Path="PreviewImage" />
+                        </MultiBinding>
+                    </ScrollViewer.IsVisible>
+                    <controls:HyperlinkTextBlock LinkForeground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                 FontSize="15"
+                                                 TextWrapping="Wrap"
+                                                 LinkText="{Binding Text, x:DataType=vms:HistoryRecordVM}" />
+                </ScrollViewer>
+                <controls:PreviewImage x:Name="_PreviewImage"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       MaxWidth="{Binding #_PreviewImage.DecodeBounds.Width}"
+                                       MaxHeight="{Binding #_PreviewImage.DecodeBounds.Height}"
+                                       Stretch="Uniform"
+                                       StretchDirection="DownOnly"
+                                       DoubleTapped="PreviewImage_DoubleTapped"
+                                       PointerPressed="PreviewImage_PointerPressed"
+                                       PointerMoved="PreviewImage_PointerMoved"
+                                       PointerReleased="PreviewImage_PointerReleased">
+                    <controls:PreviewImage.IsVisible>
+                        <MultiBinding Converter="{x:Static vc:FuncConverter.ShowImagePreviewMulti}">
+                            <Binding Path="#_PreviewPanel.SelectedItem" />
+                            <Binding Path="PreviewImage" />
+                            <Binding Path="#_PreviewPanel.ViewModel.ShowPreviewPanel" />
+                        </MultiBinding>
+                    </controls:PreviewImage.IsVisible>
+                </controls:PreviewImage>
+            </Grid>
+            <ScrollViewer Grid.Row="2"
+                          MaxHeight="80"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="_PreviewTags" Margin="16,0,12,4">
+                    <ItemsControl.ItemsSource>
+                        <MultiBinding Converter="{x:Static vc:FuncConverter.OrderHistoryTags}">
+                            <Binding Path="PreviewTags" />
+                            <Binding Path="#_PreviewPanel.ViewModel.PinnedTags" />
+                        </MultiBinding>
+                    </ItemsControl.ItemsSource>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vms:HistoryPreviewTag">
+                            <controls:HistoryRecordTagChip Margin="0,0,6,4" RemoveRequested="RemoveTagRequested" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </ScrollViewer>
-            <controls:PreviewImage x:Name="_PreviewImage"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   MaxWidth="{Binding #_PreviewImage.DecodeBounds.Width}"
-                                   MaxHeight="{Binding #_PreviewImage.DecodeBounds.Height}"
-                                   Stretch="Uniform"
-                                   StretchDirection="DownOnly"
-                                   DoubleTapped="PreviewImage_DoubleTapped"
-                                   PointerPressed="PreviewImage_PointerPressed"
-                                   PointerMoved="PreviewImage_PointerMoved"
-                                   PointerReleased="PreviewImage_PointerReleased">
-                <controls:PreviewImage.IsVisible>
-                    <MultiBinding Converter="{x:Static vc:FuncConverter.ShowImagePreviewMulti}">
-                        <Binding Path="#_PreviewPanel.SelectedItem" />
-                        <Binding Path="PreviewImage" />
-                        <Binding Path="#_PreviewPanel.ViewModel.ShowPreviewPanel" />
-                    </MultiBinding>
-                </controls:PreviewImage.IsVisible>
-            </controls:PreviewImage>
+            <Grid Grid.Row="3"
+                  Margin="16,4,16,12"
+                  ColumnDefinitions="*,Auto"
+                  IsVisible="{Binding #_PreviewPanel.SelectedItem, Converter={x:Static vc:FuncConverter.NotNullToVisible}}"
+                  ToolTip.Tip="{Binding FullDateTime}">
+                <TextBlock Text="{Binding PreviewDetails}"
+                           FontSize="12"
+                           Opacity="0.65"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="_StatusText"
+                           Grid.Column="1"
+                           Margin="6,0,0,0"
+                           FontSize="12"
+                           Opacity="0.7"
+                           VerticalAlignment="Center" />
+            </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </UserControl>

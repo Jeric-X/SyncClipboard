@@ -59,13 +59,6 @@ internal static class ConvertMethod
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    public static string ProfileTypeToString(ProfileType? type)
-    {
-        if (type == null)
-            return string.Empty;
-        return Converter.ProfileTypeToLocalizedString(type.Value);
-    }
-
     public static ProfileType? GetProfileType(HistoryRecordVM? record)
     {
         return record?.Type;
@@ -101,16 +94,15 @@ internal static class ConvertMethod
         return Converter.LimitHistoryListText(input, isCompactListMode);
     }
 
-    public static string GetRecordSize(HistoryRecordVM? record)
-    {
-        return Converter.GetRecordSize(record);
-    }
+    public static Geometry HistoryTextGeometry => HistoryRecordToHugeiconsGeometry(ProfileType.Text, null);
 
-    public static Geometry HistoryRecordToHugeiconsGeometry(ProfileType type, string[]? filePaths)
-    {
-        var pathData = HugeiconsEmbeddedIconProvider.ResolvePathData(type, filePaths);
-        return (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), pathData);
-    }
+    public static Geometry HistoryImageGeometry => HistoryRecordToHugeiconsGeometry(ProfileType.Image, null);
+
+    public static Geometry? CategoryGeometry(string? pathData) =>
+        pathData is null ? null : (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), pathData);
+
+    public static Geometry HistoryRecordToHugeiconsGeometry(ProfileType type, string[]? filePaths) =>
+        CategoryGeometry(HugeiconsEmbeddedIconProvider.ResolvePathData(type, filePaths))!;
 
     public static string ToStarIcon(bool input)
     {

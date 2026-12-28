@@ -7,5 +7,7 @@ public enum HistoryFilterType
     Image,
     File,
     Starred,
-    Transferring
+    Transferring,
+    Custom,
+    Link
 }

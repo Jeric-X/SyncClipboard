@@ -45,7 +45,6 @@ public class HistoryViewModelSelectionTests
             records.Add((HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM)));
         });
         SetField("_loader", runner);
-        SetField("_updateQueueCts", new CancellationTokenSource());
         SetField("allHistoryItems", records);
         var reload = (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(viewModel, null)!;
@@ -55,7 +54,6 @@ public class HistoryViewModelSelectionTests
         await page;
         await reload.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
         Assert.IsEmpty(records);
-        await StopUpdateQueueAsync(viewModel);
     }
 
     [TestMethod]
@@ -71,7 +69,6 @@ public class HistoryViewModelSelectionTests
         var page = runner.Run(_ => releasePage.Task);
         var records = new ObservableList<HistoryRecordVM> { (HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM)) };
         var logger = new Mock<ILogger>();
-        SetField("_updateQueueCts", new CancellationTokenSource());
         SetField("allHistoryItems", records);
         SetField("window", Mock.Of<IHistoryWindow>());
         SetField("_loader", runner);
@@ -113,7 +110,6 @@ public class HistoryViewModelSelectionTests
         await latestReload.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
         Assert.IsEmpty(records);
         logger.VerifyNoOtherCalls();
-        await StopUpdateQueueAsync(viewModel);
     }
 
     [TestMethod]
@@ -134,7 +130,6 @@ public class HistoryViewModelSelectionTests
         SetField("_loader", runner);
         SetField("logger", logger.Object);
         SetField("window", window.Object);
-        SetField("_updateQueueCts", new CancellationTokenSource());
         SetField("allHistoryItems", new ObservableList<HistoryRecordVM>());
         var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var page = failBeforeReloadBody ? runner.Run(async token =>
@@ -158,17 +153,6 @@ public class HistoryViewModelSelectionTests
 
         SetField("window", null);
         await Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
-        await StopUpdateQueueAsync(viewModel);
-    }
-
-    private async Task StopUpdateQueueAsync(HistoryViewModel viewModel)
-    {
-        var cancellation = (CancellationTokenSource)typeof(HistoryViewModel)
-            .GetField("_updateQueueCts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
-        cancellation.Cancel();
-        await ((Task)typeof(HistoryViewModel).GetField("_queueConsumerTask", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(viewModel)!).WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
-        cancellation.Dispose();
     }
 
     private sealed class QueuedSynchronizationContext : SynchronizationContext

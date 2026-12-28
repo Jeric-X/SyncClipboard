@@ -1111,13 +1111,10 @@ public class HistoryUploadCoordinationTests
         var record = await fixture.Manager.GetHistoryRecord(await profile.GetHash(Token), profile.Type, Token);
         Assert.IsNotNull(record);
         var item = new HistoryRecordVM(record);
-        SetObjectField(viewModel, "_threadDispatcher", dispatcher.Object);
-        SetObjectField(viewModel, "_transferQueue", fixture.Queue);
-        SetObjectField(viewModel, "_updateTaskQueue", notifications);
         SetObjectField(viewModel, "allHistoryItems", new ObservableList<HistoryRecordVM> { item });
-        var consume = typeof(HistoryViewModel).GetMethod("ConsumeUpdateTaskQueueAsync",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
-        await ((Task)consume.Invoke(viewModel, [Token])!).WaitAsync(TimeSpan.FromSeconds(5), Token);
+        using var feed = new HistoryTransferFeed(fixture.Queue, dispatcher.Object, viewModel.ApplyTransferAsync, Mock.Of<ILogger>());
+        await foreach (var change in notifications.Reader.ReadAllAsync(Token))
+            await feed.DispatchAsync(change, Token).WaitAsync(TimeSpan.FromSeconds(5), Token);
         Assert.IsTrue(item.IsUploading);
         Assert.IsTrue(item.IsUploadPending);
     }

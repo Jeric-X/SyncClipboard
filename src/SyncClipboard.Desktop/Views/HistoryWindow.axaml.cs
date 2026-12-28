@@ -2,10 +2,10 @@ using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Desktop.Services;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -20,6 +20,7 @@ using Hotkey = SyncClipboard.Core.Models.Keyboard.Hotkey;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
+using SyncClipboard.Desktop.Controls;
 using SyncClipboard.Desktop.Utilities;
 using System;
 using System.Collections.Specialized;
@@ -32,6 +33,8 @@ namespace SyncClipboard.Desktop.Views;
 
 public partial class HistoryWindow : Window, IHistoryWindow
 {
+    private readonly HistoryCategoryDrag _categoryDrag;
+
     public async void ShowTagPicker()
     {
         if (_viewModel.HasModalOperation || _viewModel.IsMultiSelecting || _viewModel.SelectedItem is not { } record)
@@ -145,15 +148,17 @@ public partial class HistoryWindow : Window, IHistoryWindow
     }
 
     private readonly HistoryViewModel _viewModel;
-    private readonly ICaretPositionProvider _caretPositionProvider;
     private readonly ILogger _logger;
     public HistoryViewModel ViewModel => _viewModel;
-    public HistoryWindow()
+    public HistoryWindow() : this(App.Current.Services.GetRequiredService<HistoryViewModel>(), App.Current.Services.GetRequiredService<ILogger>())
     {
-        _viewModel = App.Current.Services.GetRequiredService<HistoryViewModel>();
-        _caretPositionProvider = App.Current.Services.GetRequiredService<ICaretPositionProvider>();
-        _logger = App.Current.Services.GetRequiredService<ILogger>();
-        var configManager = App.Current.Services.GetRequiredService<ConfigManager>();
+        _ = _viewModel.Init(this);
+    }
+
+    internal HistoryWindow(HistoryViewModel model, ILogger logger)
+    {
+        _viewModel = model;
+        _logger = logger;
         DataContext = ViewModel;
 
         this.ExtendClientAreaToDecorationsHint = true;
@@ -161,6 +166,11 @@ public partial class HistoryWindow : Window, IHistoryWindow
             this.WindowDecorations = WindowDecorations.BorderOnly;
 
         InitializeComponent();
+        // Start the native move before the list or scroll viewer can capture the press.
+        _Sidebar.AddHandler(PointerPressedEvent, WindowSpace_PointerPressed, RoutingStrategies.Tunnel);
+        _TagBar.AddHandler(PointerPressedEvent, WindowSpace_PointerPressed, RoutingStrategies.Tunnel);
+        _HeaderBackground.PointerPressed += WindowSpace_PointerPressed;
+        _categoryDrag = new(_Categories, _CategoryMarker, _CategoryDragLabel, MoveCategory);
         _PreviewPanel.TitleEditRequested += async record => await EditTitleAsync(record);
         _TagFilterScroll.AddHandler(PointerWheelChangedEvent, TagFilterScroll_PointerWheelChanged, RoutingStrategies.Tunnel);
         _TagFilterScroll.ScrollChanged += (_, _) => _tagNavigation.SnapToRow(_TagFilterItems, _TagFilterScroll);
@@ -172,7 +182,21 @@ public partial class HistoryWindow : Window, IHistoryWindow
             WindowDecorationsTheme = (ControlTheme)this.FindResource("LinuxHistoryWindowDecorationsTheme")!;
 
         InitializeScrollWatcher();
-        SetWindowMinSize();
+        MinWidth = 512;
+        MinHeight = 300;
+        _MainContentGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
+        _ListBox.SizeChanged += (_, e) =>
+        {
+            _ListBox.Classes.Set("NarrowList", e.NewSize.Width < 240);
+            UpdateGalleryColumns();
+        };
+        _viewModel.Categories.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(HistoryCategoriesViewModel.Options))
+                _categoryDrag.Cancel();
+            if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Categories.SelectedOption is { } selected)
+                _Categories.ScrollIntoView(selected);
+        };
         ((INotifyCollectionChanged)_viewModel.VisibleSelectedItems).CollectionChanged += OnVisibleSelectedItemsCollectionChanged;
         ApplyListBoxSelectionMode();
         UpdateSelectAllIcon();
@@ -193,15 +217,16 @@ public partial class HistoryWindow : Window, IHistoryWindow
         Width = _viewModel.Width;
         this.SizeChanged += (_, _) =>
         {
+            UpdateBrowserLayout();
             _viewModel.Height = (int)Height;
             _viewModel.Width = (int)Width;
         };
 
         this.Topmost = _viewModel.IsTopmost;
-        _ = _viewModel.Init(this);
 
         // 初始化预览面板布局
         UpdateListViewWidthForPreviewPanel();
+        UpdateBrowserMode();
 
         // 监听ViewModel属性变化
         _viewModel.PropertyChanging += (_, e) =>
@@ -214,6 +239,10 @@ public partial class HistoryWindow : Window, IHistoryWindow
             if (e.PropertyName == nameof(HistoryViewModel.ShowPreviewPanel))
             {
                 UpdateListViewWidthForPreviewPanel();
+            }
+            else if (e.PropertyName == nameof(HistoryViewModel.ShowImageGallery))
+            {
+                UpdateBrowserMode();
             }
             else if (e.PropertyName == nameof(HistoryViewModel.IsMultiSelecting))
             {
@@ -230,19 +259,112 @@ public partial class HistoryWindow : Window, IHistoryWindow
         };
     }
 
-    private void SetWindowMinSize()
+    private async void MoveCategory(int from, int to)
     {
-        var infiniteSize = new Size(double.PositiveInfinity, double.PositiveInfinity);
-        _FilterSelectorBar.Measure(infiniteSize);
-        _ButtonArea.Measure(infiniteSize);
-        _SearchTextBox.Measure(infiniteSize);
+        try
+        {
+            var categories = _viewModel.Categories;
+            categories.Options.Move(from, to);
+            _Categories.SetCurrentValue(ListBox.SelectedItemProperty, categories.SelectedOption);
+            categories.SaveOrder();
+        }
+        catch (Exception ex)
+        {
+            using var hold = _viewModel.HoldForModalOperation();
+            await new AvaloniaDialog(this).ShowMessageAsync(Strings.HistoryCategoryEdit, ex.Message);
+        }
+    }
 
-        MinWidth = _FilterSelectorBar.DesiredSize.Width + (_ButtonArea.DesiredSize.Width * 2);
-        MinHeight = _FilterSelectorBar.DesiredSize.Height + _SearchTextBox.DesiredSize.Height;
+    private void Category_SelectionChanged(object? _, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count > 0 && e.AddedItems[0] is HistoryCategoryOption option)
+            _viewModel.Categories.Selected = option;
+    }
+
+    private async void Category_Click(object? sender, RoutedEventArgs _)
+    {
+        if (_viewModel.HasModalOperation)
+            return;
+        using var hold = _viewModel.HoldForModalOperation();
+        var messages = new AvaloniaDialog(this);
+        try
+        {
+            while (true)
+            {
+                var manager = new HistoryCategoryManagerDialog(_viewModel.Categories);
+                await manager.ShowAsync(this);
+                if (manager.DeleteRequested && manager.Target is { } rule)
+                {
+                    if (await messages.ShowConfirmationAsync(Strings.HistoryCategoryDelete, string.Format(Strings.HistoryCategoryConfirm, rule.Name)))
+                        _viewModel.Categories.Delete(rule);
+                }
+                else if (manager.EditRequested)
+                {
+                    var editor = new HistoryCategoryDialog(_viewModel, manager.Target);
+                    await editor.ShowAsync(this);
+                }
+                else
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            await messages.ShowMessageAsync(Strings.HistoryCategoryManage, ex.Message);
+        }
+        finally
+        {
+            _SearchTextBox.Focus();
+        }
+    }
+
+    private void GalleryDownload_Click(object? sender, RoutedEventArgs _)
+    {
+        if (sender is Button { DataContext: HistoryRecordVM record })
+            _viewModel.DownloadRemoteProfileCommand.Execute(record);
+    }
+
+    private void GalleryStar_Click(object? sender, RoutedEventArgs _)
+    {
+        if (sender is Button { DataContext: HistoryRecordVM record })
+            _viewModel.ChangeStarStatusCommand.Execute(record);
+    }
+
+    private void UpdateBrowserLayout()
+    {
+        var narrow = Bounds.Width < 720 || _viewModel.ShowPreviewPanel;
+        _Sidebar.Classes.Set("CompactSidebar", narrow);
+        _Sidebar.Width = narrow ? 58 : 144;
+        _DragArea.Width = narrow ? 88 : 144;
+        var available = _MainContentGrid.Bounds.Width;
+        if (_viewModel.ShowPreviewPanel && available > 0)
+            _ListBox.Width = Math.Clamp(_viewModel.ListViewWidth, 150, Math.Max(150, available - 300));
+    }
+
+    private void UpdateBrowserMode()
+    {
+        var gallery = _viewModel.ShowImageGallery;
+        if (_ListBox.Classes.Contains("gallery") == gallery)
+            return;
+        _ListBox.Classes.Set("gallery", gallery);
+        _ListBox.ItemsPanel = (ITemplate<Panel?>)Resources[gallery ? "GalleryPanel" : "RowsPanel"]!;
+        _ListBox.ItemTemplate = (Avalonia.Controls.Templates.IDataTemplate)Resources[gallery ? "GalleryTemplate" : "RowTemplate"]!;
+        Dispatcher.UIThread.Post(UpdateGalleryColumns, DispatcherPriority.Loaded);
+    }
+
+    private void UpdateGalleryColumns()
+    {
+        if (_ListBox.ItemsPanelRoot is UniformGrid grid)
+            grid.Columns = Math.Max(1, (int)(_ListBox.Bounds.Width / 164));
     }
 
     private void HistoryWindow_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && _categoryDrag.Cancel())
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (_viewModel.HasModalOperation)
             return;
 
@@ -261,6 +383,22 @@ public partial class HistoryWindow : Window, IHistoryWindow
     {
         var key = Utilities.KeyboardMap.ConvertFromAvalonia(e.Key);
         _viewModel.HandleKeyRelease(key, GetModifiers(e.KeyModifiers));
+    }
+
+    private void WindowSpace_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Pointer.Type != PointerType.Mouse
+            || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
+
+        for (var node = e.Source as Visual; node != null && node != sender; node = node.GetVisualParent())
+        {
+            if (node is Button or ListBoxItem or ScrollBar)
+                return;
+        }
+
+        e.Handled = true;
+        BeginMoveDrag(e);
     }
 
     private static Hotkey GetModifiers(KeyModifiers modifiers)
@@ -320,6 +458,12 @@ public partial class HistoryWindow : Window, IHistoryWindow
         _SearchTextBox.SelectAll();
     }
 
+    private void ClearSearch_Click(object? sender, RoutedEventArgs e)
+    {
+        _viewModel.SearchText = string.Empty;
+        _SearchTextBox.Focus();
+    }
+
     public void ScrollToSelectedItem()
     {
         if (_ListBox.SelectedItem != null)
@@ -371,6 +515,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
     }
 
     private ScrollViewer? _scrollViewer = null;
+
     private BindingExpressionBase? _selectedItemBinding;
 
     private void ApplyListBoxSelectionMode()
@@ -863,7 +1008,8 @@ public partial class HistoryWindow : Window, IHistoryWindow
         _dragSource = item;
         _dragPointer = e.Pointer;
         _dragStartEventArgs = e;
-        e.Pointer.Capture(item);
+        // 缩略图需要接收双击，拖拽事件仍会冒泡到列表项。
+        e.Pointer.Capture(e.Source is PreviewImage thumbnail ? thumbnail : item);
     }
 
     private static bool IsInteractiveItemChild(object? source, ListBoxItem container)
@@ -1078,14 +1224,15 @@ public partial class HistoryWindow : Window, IHistoryWindow
             // 预览面板显示时，ListView固定宽度，预览面板填充剩余空间
             _MainContentGrid.ColumnDefinitions[0].Width = new GridLength(0, GridUnitType.Auto);
             _MainContentGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
-            _ListBox.Width = _viewModel.ListViewWidth;
+            UpdateBrowserLayout();
         }
         else
         {
             // 预览面板关闭时，ListView填充整个Grid，预览面板列不占空间
             _MainContentGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
             _MainContentGrid.ColumnDefinitions[2].Width = new GridLength(0, GridUnitType.Auto);
-            _ListBox.Width = double.NaN; // Auto
+            _ListBox.Width = double.NaN;
+            UpdateBrowserLayout();
         }
     }
 
@@ -1105,6 +1252,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
 
     private void ResetPointerInteractionState()
     {
+        _categoryDrag.Cancel();
         _viewModel.CancelMultiSelectLongPress();
         ResetPendingDrag();
         _PreviewPanel.ResetPendingDrag();
@@ -1120,20 +1268,12 @@ public partial class HistoryWindow : Window, IHistoryWindow
         _dragSource = null;
     }
 
-    private void PreviewSplitter_PointerEntered(object sender, PointerEventArgs e)
-    {
-        if (sender is Border border)
-        {
-            border.Background = new SolidColorBrush(Color.Parse("#0078D4")); // 使用蓝色作为强调色
-        }
-    }
+    private void PreviewSplitter_PointerEntered(object sender, PointerEventArgs e) => _SplitterGrip.Opacity = 0.6;
 
     private void PreviewSplitter_PointerExited(object sender, PointerEventArgs e)
     {
-        if (sender is Border border && !_isDraggingSplitter)
-        {
-            border.Background = Brushes.LightGray;
-        }
+        if (!_isDraggingSplitter)
+            _SplitterGrip.Opacity = 0.22;
     }
 
     private void PreviewSplitter_PointerPressed(object sender, PointerPressedEventArgs e)
@@ -1142,7 +1282,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
         {
             _isDraggingSplitter = true;
             _splitterStartX = e.GetPosition(_MainContentGrid).X;
-            _splitterStartWidth = _viewModel.ListViewWidth;
+            _splitterStartWidth = (int)_ListBox.Bounds.Width;
             e.Pointer.Capture(border);
             e.Handled = true;
         }
@@ -1157,8 +1297,7 @@ public partial class HistoryWindow : Window, IHistoryWindow
         var delta = currentX - _splitterStartX;
         var newWidth = _splitterStartWidth + (int)delta;
 
-        // 计算最大宽度：确保预览面板至少300像素，分隔条宽度为1像素
-        var maxWidth = (int)_MainContentGrid.Bounds.Width - 300 - 1;
+        var maxWidth = (int)_MainContentGrid.Bounds.Width - 300;
         if (maxWidth < 150)
             maxWidth = 150;
 
@@ -1172,11 +1311,11 @@ public partial class HistoryWindow : Window, IHistoryWindow
 
     private void PreviewSplitter_PointerReleased(object sender, PointerReleasedEventArgs e)
     {
-        if (sender is Border border)
+        if (sender is Border)
         {
             _isDraggingSplitter = false;
             e.Pointer.Capture(null);
-            border.Background = Brushes.LightGray;
+            _SplitterGrip.Opacity = 0.22;
         }
     }
 }

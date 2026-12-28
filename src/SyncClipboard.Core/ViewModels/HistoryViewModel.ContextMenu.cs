@@ -46,7 +46,7 @@ public partial class HistoryViewModel
                 try
                 {
                     var profile = new TextProfile(record.Hash);
-                    await RunWithOperationTimeoutAsync(
+                    await Operations.RunAsync(
                         "copy history hash",
                         token => localClipboardSetter.Set(profile, token));
                 }

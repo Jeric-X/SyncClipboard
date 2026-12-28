@@ -1,0 +1,148 @@
+﻿<ui:FAContentDialog x:Class="SyncClipboard.Desktop.Views.HistoryCategoryManagerDialog"
+                    xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="using:FluentAvalonia.UI.Controls"
+                    xmlns:vm="using:SyncClipboard.Core.ViewModels"
+                    xmlns:i18n="using:SyncClipboard.Core.I18n"
+                    CloseButtonText="{x:Static i18n:Strings.HistoryCategoryDone}">
+    <ui:FAContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">396</x:Double>
+    </ui:FAContentDialog.Resources>
+    <ui:FAContentDialog.Styles>
+        <Style Selector="ui|FAContentDialog /template/ Border#BackgroundElement">
+            <Setter Property="Width" Value="{Binding $parent[ui:FAContentDialog].Bounds.Width}" />
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+    </ui:FAContentDialog.Styles>
+    <ui:FAContentDialog.Title>
+        <Grid ColumnDefinitions="*,Auto" Width="{Binding #_Card.Bounds.Width}">
+            <TextBlock FontSize="19"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       Text="{x:Static i18n:Strings.HistoryCategoryManage}" />
+            <Button Grid.Column="1"
+                    Click="Action_Click"
+                    Tag="New"
+                    CornerRadius="7"
+                    Padding="10,5"
+                    AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryNew}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                   Glyph="&#xE710;"
+                                   FontSize="13"
+                                   VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryNew}" FontSize="13" />
+                </StackPanel>
+            </Button>
+        </Grid>
+    </ui:FAContentDialog.Title>
+    <StackPanel Spacing="8">
+        <Border x:Name="_Card"
+                CornerRadius="10"
+                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                Padding="4">
+            <Grid>
+                <ListBox x:Name="_Rows"
+                         Background="Transparent"
+                         MaxHeight="284"
+                         BorderThickness="0"
+                         Padding="0"
+                         Focusable="False">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:HistoryCategoryRow">
+                            <Grid ColumnDefinitions="34,*,Auto" Height="36" Margin="0,0,6,0">
+                                <Border Background="Transparent" ToolTip.Tip="{x:Static i18n:Strings.HistoryCategoryReorder}" Cursor="SizeAll">
+                                    <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                                   Glyph="&#xE700;"
+                                                   FontSize="13"
+                                                   Opacity="0.55"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                </Border>
+                                <CheckBox Grid.Column="1"
+                                          HorizontalAlignment="Stretch"
+                                          HorizontalContentAlignment="Stretch"
+                                          MinWidth="0"
+                                          IsChecked="{Binding IsShown, Mode=OneWay}"
+                                          Click="Visibility_Click"
+                                          AutomationProperties.Name="{Binding Option.Name}">
+                                    <TextBlock Text="{Binding Option.Name}"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="NoWrap"
+                                               ToolTip.Tip="{Binding Option.Name}" />
+                                </CheckBox>
+                                <StackPanel Grid.Column="2"
+                                            Orientation="Horizontal"
+                                            Spacing="2"
+                                            IsVisible="{Binding Option.IsCustom}">
+                                    <Button Click="Action_Click"
+                                            Tag="Edit"
+                                            Width="30"
+                                            Height="30"
+                                            Padding="0"
+                                            Theme="{StaticResource DateTimeFlyoutButtonStyle}"
+                                            ToolTip.Tip="{x:Static i18n:Strings.HistoryCategoryEdit}"
+                                            AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryEdit}">
+                                        <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE70F;" FontSize="14" />
+                                    </Button>
+                                    <Button Click="Action_Click"
+                                            Tag="Delete"
+                                            Width="30"
+                                            Height="30"
+                                            Padding="0"
+                                            Theme="{StaticResource DateTimeFlyoutButtonStyle}"
+                                            ToolTip.Tip="{x:Static i18n:Strings.HistoryCategoryDelete}"
+                                            AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryDelete}">
+                                        <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE74D;" FontSize="14" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <Border x:Name="_Marker"
+                        IsVisible="False"
+                        Height="2"
+                        CornerRadius="1"
+                        IsHitTestVisible="False"
+                        VerticalAlignment="Top"
+                        Background="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <Canvas IsHitTestVisible="False">
+                    <Border x:Name="_DragLabel"
+                            x:DataType="vm:HistoryCategoryOption"
+                            IsVisible="False"
+                            MaxWidth="220"
+                            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                            CornerRadius="7"
+                            Height="28"
+                            Padding="10,0"
+                            BoxShadow="0 2 10 0 #24000000">
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </Border>
+                </Canvas>
+            </Grid>
+        </Border>
+        <CheckBox x:Name="_Transfers"
+                  HorizontalAlignment="Stretch"
+                  Margin="40,0,0,0"
+                  Click="Visibility_Click"
+                  Content="{x:Static i18n:Strings.HistoryFilterTransferring}" />
+        <TextBlock x:Name="_Fallback"
+                   Text="{x:Static i18n:Strings.HistoryCategoryFallback}"
+                   FontSize="12"
+                   Opacity="0.7"
+                   TextWrapping="Wrap"
+                   IsVisible="False" />
+        <TextBlock x:Name="_Error"
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   TextWrapping="Wrap"
+                   IsVisible="False" />
+    </StackPanel>
+</ui:FAContentDialog>

@@ -208,7 +208,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
         this.SetTitleBarButtonForegroundColor();
         _TitleBar.Loaded += (_, _) => SetNonClientPointerSource();
-        _FilterSelectorBar.Loaded += (_, _) => DisableSelectorBarScrollBars();
+        _SearchArea.SizeChanged += (_, _) => SetNonClientPointerSource();
 
         this.SizeChanged += HistoryWindow_SizeChanged;
 
@@ -244,9 +244,18 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
                 _viewModel.HandleItemDoubleClick(record);
         };
 
-        // 初始化 SelectorBar 选项
-        InitializeSelectorBar();
-
+        _MainContentGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
+        _ListView.SizeChanged += (_, e) =>
+        {
+            HistoryListModeProxy.Current.IsNarrowList = e.NewSize.Width < 240;
+            UpdateGalleryColumns();
+        };
+        _viewModel.Categories.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Categories.SelectedOption is { } selected)
+                _Categories.ScrollIntoView(selected);
+        };
+        _HistoryWindowGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
         _ListView.LayoutUpdated += (_, _) => _viewModel.RefreshQuickActionHints();
         _ListView.SizeChanged += OnListViewSizeChanged;
 
@@ -267,6 +276,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         UpdateSelectAllIcon();
         UpdateToggleStarIcon();
         UpdateListViewWidthForPreview(); // 初始化时设置ListView宽度
+        UpdateBrowserMode();
         _ = _viewModel.Init(this);
     }
 
@@ -280,17 +290,14 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
             case nameof(HistoryViewModel.ShowPreviewPanel):
                 UpdateListViewWidthForPreview();
                 break;
+            case nameof(HistoryViewModel.ShowImageGallery):
+                UpdateBrowserMode();
+                break;
             case nameof(HistoryViewModel.ListViewWidth):
                 ApplyListViewWidth();
                 break;
             case nameof(HistoryViewModel.IsCompactListMode):
                 ApplyCompactListMode(_viewModel.IsCompactListMode);
-                break;
-            case nameof(HistoryViewModel.FilterOptions):
-                InitializeSelectorBar();
-                break;
-            case nameof(HistoryViewModel.SelectedFilter):
-                UpdateSelectorBarSelection();
                 break;
             case nameof(HistoryViewModel.IsMultiSelecting):
                 ApplyListViewSelectionMode();
@@ -309,7 +316,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
     private void ApplyListViewWidth()
     {
         if (_viewModel.ShowPreviewPanel)
-            _ListView.Width = _viewModel.ListViewWidth;
+            UpdateBrowserLayout();
     }
 
     private void ApplyListViewSelectionMode()
@@ -346,14 +353,15 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
             // 预览面板显示时，ListView固定宽度，预览面板填充剩余空间
             _MainContentGrid.ColumnDefinitions[0].Width = new GridLength(0, GridUnitType.Auto);
             _MainContentGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
-            _ListView.Width = _viewModel.ListViewWidth;
+            UpdateBrowserLayout();
         }
         else
         {
             // 预览面板关闭时，ListView填充整个Grid，预览面板列不占空间
             _MainContentGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
             _MainContentGrid.ColumnDefinitions[2].Width = new GridLength(0, GridUnitType.Auto);
-            _ListView.Width = double.NaN; // Auto
+            _ListView.Width = double.NaN;
+            UpdateBrowserLayout();
         }
     }
 
@@ -396,19 +404,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
                 centerX, centerY);
             _viewModel.Width = width;
             _viewModel.Height = height;
-
-            // 如果预览面板显示，确保预览面板至少300宽度
-            if (_viewModel.ShowPreviewPanel)
-            {
-                var maxWidth = (int)_MainContentGrid.ActualWidth - 300 - 2;
-                if (maxWidth < 150)
-                    maxWidth = 150;
-                if (_viewModel.ListViewWidth > maxWidth)
-                {
-                    _viewModel.ListViewWidth = maxWidth;
-                    _ListView.Width = maxWidth;
-                }
-            }
         }
         SetNonClientPointerSource();
     }
@@ -1136,30 +1131,115 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         }
     }
 
-    private void SelectorBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs _)
+    private HistoryCategoryOption[]? _categoryOrderBeforeDrag;
+
+    private void Categories_DragItemsStarting(object _, DragItemsStartingEventArgs _1)
     {
-        if (sender.SelectedItem?.DataContext is LocaleString<HistoryFilterType> option)
+        _categoryOrderBeforeDrag = [.. _viewModel.Categories.Options];
+    }
+
+    private async void Categories_DragItemsCompleted(ListViewBase _, DragItemsCompletedEventArgs _1)
+    {
+        var before = _categoryOrderBeforeDrag;
+        _categoryOrderBeforeDrag = null;
+        var categories = _viewModel.Categories;
+        _Categories.SelectedItem = categories.SelectedOption;
+        if (before is null || before.SequenceEqual(categories.Options))
+            return;
+        try
         {
-            _viewModel.SelectedFilter = option.Key;
+            categories.SaveOrder();
+        }
+        catch (Exception ex)
+        {
+            using var hold = _viewModel.HoldForModalOperation();
+            await new WinUIDialog(this).ShowMessageAsync(Strings.HistoryCategoryEdit, ex.Message);
         }
     }
 
-    private void InitializeSelectorBar()
+    private void Category_SelectionChanged(object _, SelectionChangedEventArgs e)
     {
-        _FilterSelectorBar.Items.Clear();
+        if (_categoryOrderBeforeDrag is null && e.AddedItems.Count > 0 && e.AddedItems[0] is HistoryCategoryOption option)
+            _viewModel.Categories.Selected = option;
+    }
 
-        foreach (var option in _viewModel.FilterOptions)
+    private async void Category_Click(object sender, RoutedEventArgs _)
+    {
+        if (_viewModel.HasModalOperation)
+            return;
+        using var hold = _viewModel.HoldForModalOperation();
+        var messages = new WinUIDialog(this);
+        try
         {
-            var item = new SelectorBarItem
+            while (true)
             {
-                Text = option.ShownString,
-                DataContext = option,
-                IsTabStop = false,
-            };
-            _FilterSelectorBar.Items.Add(item);
+                var manager = new HistoryCategoryManagerDialog(_viewModel.Categories) { XamlRoot = Content.XamlRoot };
+                await manager.ShowAsync();
+                if (manager.DeleteRequested && manager.Target is { } rule)
+                {
+                    if (await messages.ShowConfirmationAsync(Strings.HistoryCategoryDelete, string.Format(Strings.HistoryCategoryConfirm, rule.Name)))
+                        _viewModel.Categories.Delete(rule);
+                }
+                else if (manager.EditRequested)
+                {
+                    var editor = new HistoryCategoryDialog(_viewModel, manager.Target) { XamlRoot = Content.XamlRoot };
+                    await editor.ShowAsync();
+                }
+                else
+                    break;
+            }
         }
+        catch (Exception ex)
+        {
+            await messages.ShowMessageAsync(Strings.HistoryCategoryManage, ex.Message);
+        }
+        finally
+        {
+            _SearchTextBox.Focus(FocusState.Programmatic);
+        }
+    }
 
-        UpdateSelectorBarSelection();
+    private void GalleryDownload_Click(object sender, RoutedEventArgs _)
+    {
+        if (sender is Button { DataContext: HistoryRecordVM record })
+            _viewModel.DownloadRemoteProfileCommand.Execute(record);
+    }
+
+    private void GalleryStar_Click(object sender, RoutedEventArgs _)
+    {
+        if (sender is Button { DataContext: HistoryRecordVM record })
+            _viewModel.ChangeStarStatusCommand.Execute(record);
+    }
+
+    private void UpdateBrowserLayout()
+    {
+        var narrow = _HistoryWindowGrid.ActualWidth < 720 || _viewModel.ShowPreviewPanel;
+        HistoryListModeProxy.Current.ShowLabels = !narrow;
+        _Sidebar.Width = narrow ? 58 : 144;
+        _DragArea.Width = narrow ? 88 : 144;
+        var available = _MainContentGrid.ActualWidth;
+        if (_viewModel.ShowPreviewPanel && available > 0)
+            _ListView.Width = Math.Clamp(_viewModel.ListViewWidth, 150, Math.Max(150, available - 300));
+    }
+
+    private void UpdateBrowserMode()
+    {
+        var gallery = _viewModel.ShowImageGallery;
+        var panel = (ItemsPanelTemplate)_HistoryWindowGrid.Resources[gallery ? "GalleryPanel" : "RowsPanel"];
+        if (_ListView.ItemsPanel == panel)
+            return;
+        _ListView.ItemsPanel = panel;
+        _ListView.ItemTemplate = (DataTemplate)_HistoryWindowGrid.Resources[gallery ? "GalleryTemplate" : "RowTemplate"];
+        DispatcherQueue.TryEnqueue(UpdateGalleryColumns);
+    }
+
+    private void UpdateGalleryColumns()
+    {
+        if (_ListView.ItemsPanelRoot is ItemsWrapGrid grid)
+        {
+            var available = Math.Max(1, _ListView.ActualWidth - 16);
+            grid.ItemWidth = Math.Floor(available / Math.Max(1, (int)(available / 164)));
+        }
     }
 
     private void InitializeScrollWatcher()
@@ -1220,9 +1300,15 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
     public IReadOnlyList<HistoryRecordVM> GetVisibleHistoryRecords()
     {
         var rows = new List<HistoryRecordVM>();
-        if (_ListView.ItemsPanelRoot is not ItemsStackPanel panel || _scrollViewer is not { } scroll)
+        if (_scrollViewer is not { } scroll)
             return rows;
-        for (var i = Math.Max(0, panel.FirstVisibleIndex); i <= panel.LastVisibleIndex && i < _ListView.Items.Count; i++)
+        var (first, last) = _ListView.ItemsPanelRoot switch
+        {
+            ItemsStackPanel panel => (panel.FirstVisibleIndex, panel.LastVisibleIndex),
+            ItemsWrapGrid grid => (grid.FirstVisibleIndex, grid.LastVisibleIndex),
+            _ => (0, -1)
+        };
+        for (var i = Math.Max(0, first); i <= last && i < _ListView.Items.Count; i++)
         {
             if (_ListView.ContainerFromIndex(i) is not ListViewItem row || row.Content is not HistoryRecordVM record || row.ActualHeight <= 0)
                 continue;
@@ -1278,18 +1364,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         return null;
     }
 
-    private void UpdateSelectorBarSelection()
-    {
-        foreach (var item in _FilterSelectorBar.Items)
-        {
-            if (item.DataContext is LocaleString<HistoryFilterType> option && option.Key == _viewModel.SelectedFilter)
-            {
-                _FilterSelectorBar.SelectedItem = item;
-                return;
-            }
-        }
-    }
-
     private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs _)
     {
         if (sender is TextBox textBox)
@@ -1298,28 +1372,25 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         }
     }
 
-    private void FilterSelectorBar_PointerPressed(object _, PointerRoutedEventArgs e)
+    private void WindowSpace_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        // 事件继续传递会导致搜索框失去焦点
-        e.Handled = true;
-    }
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse || !e.GetCurrentPoint((UIElement)sender).Properties.IsLeftButtonPressed)
+            return;
 
-    /// <summary>
-    /// Workaround for WinUI3 ScrollView layout cycle bug (https://github.com/microsoft/microsoft-ui-xaml/issues/11040).
-    /// 在 150% 等非整除 DPI 下，SelectorBar 内部 ScrollView 的 PART_ScrollBarsSeparator 可见性在
-    /// Arrange 阶段反复切换（DesiredSize 在 34.666668px 和 40px 间振荡），耗尽 8 次布局迭代预算后
-    /// 崩溃并抛出 AG_E_LAYOUT_CYCLE。禁用竖向滚动条可消除分隔符的触发条件，振荡消除。
-    /// </summary>
-    private void DisableSelectorBarScrollBars()
-    {
-        var scrollView = FindDescendant<ScrollView>(_FilterSelectorBar);
-        scrollView?.VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden;
+        for (var node = e.OriginalSource as DependencyObject; node != null && node != sender; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is ButtonBase or ListViewItem or ScrollBar)
+                return;
+        }
+
+        e.Handled = true;
+        this.BeginWindowMove();
     }
 
     private void SetNonClientPointerSource()
     {
         RectInt32[] rectArray = [
-            GetElementRect(_FilterSelectorBar),
+            GetElementRect(_SearchArea),
             GetElementRect(_ButtonArea)
         ];
 
@@ -1462,13 +1533,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
 
     private void SetWindowMinSize()
     {
-        var infiniteSize = new Size(double.PositiveInfinity, double.PositiveInfinity);
-        _FilterSelectorBar.Measure(infiniteSize);
-        _ButtonArea.Measure(infiniteSize);
-        _SearchTextBox.Measure(infiniteSize);
-
-        _windowManger.MinWidth = _FilterSelectorBar.DesiredSize.Width + (_ButtonArea.DesiredSize.Width * 2);
-        _windowManger.MinHeight = _FilterSelectorBar.DesiredSize.Height + _SearchTextBox.DesiredSize.Height + 20;
+        _windowManger.MinWidth = 512;
+        _windowManger.MinHeight = 300;
     }
 
     private static readonly BoolToVisibilityConverter boolToVisibilityConverter = new();
@@ -1528,20 +1594,12 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
     private double _splitterStartX = 0;
     private int _splitterStartWidth = 0;
 
-    private void PreviewSplitter_PointerEntered(object sender, PointerRoutedEventArgs _)
-    {
-        if (sender is Border border)
-        {
-            border.Background = (Brush)Application.Current.Resources["SystemControlForegroundAccentBrush"];
-        }
-    }
+    private void PreviewSplitter_PointerEntered(object _, PointerRoutedEventArgs _1) => _SplitterGrip.Opacity = 0.6;
 
-    private void PreviewSplitter_PointerExited(object sender, PointerRoutedEventArgs _)
+    private void PreviewSplitter_PointerExited(object _, PointerRoutedEventArgs _1)
     {
-        if (sender is Border border && !_isDraggingSplitter)
-        {
-            border.Background = (Brush)Application.Current.Resources["SystemControlForegroundBaseLowBrush"];
-        }
+        if (!_isDraggingSplitter)
+            _SplitterGrip.Opacity = 0.22;
     }
 
     private void PreviewSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -1550,7 +1608,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         {
             _isDraggingSplitter = true;
             _splitterStartX = e.GetCurrentPoint(_MainContentGrid).Position.X;
-            _splitterStartWidth = _viewModel.ListViewWidth;
+            _splitterStartWidth = (int)_ListView.ActualWidth;
             border.CapturePointer(e.Pointer);
             e.Handled = true;
         }
@@ -1565,8 +1623,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         var delta = currentX - _splitterStartX;
         var newWidth = _splitterStartWidth + (int)delta;
 
-        // 计算最大宽度：确保预览面板至少300像素
-        var maxWidth = (int)_MainContentGrid.ActualWidth - 300 - 2;
+        var maxWidth = (int)_MainContentGrid.ActualWidth - 300;
         if (maxWidth < 150)
             maxWidth = 150;
 
@@ -1584,7 +1641,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         {
             _isDraggingSplitter = false;
             border.ReleasePointerCapture(e.Pointer);
-            border.Background = (Brush)Application.Current.Resources["SystemControlForegroundBaseLowBrush"];
+            _SplitterGrip.Opacity = 0.22;
             e.Handled = true;
         }
     }

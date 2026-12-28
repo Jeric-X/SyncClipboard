@@ -42,17 +42,26 @@ public partial class HistoryRecordVM : ObservableObject
     private readonly IThreadDispatcher _threadDispatcher = AppCore.Current.Services.GetRequiredService<IThreadDispatcher>();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
     private string text;
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTitle))]
-    [NotifyPropertyChangedFor(nameof(TitleActionText))]
+    [NotifyPropertyChangedFor(nameof(HasTitle), nameof(GalleryCaption))]
+    [NotifyPropertyChangedFor(nameof(TitleActionText), nameof(PreviewHeading))]
     private string? title;
 
+    public string GalleryCaption => HasTitle ? Title! : RelativeTime;
+    public string PreviewHeading => HasTitle ? Title! : Converter.ProfileTypeToLocalizedString(Type);
+    public string PreviewDetails => $"{Converter.GetPreviewDetails(this)} · {RelativeTime}";
     public bool HasTitle => !string.IsNullOrEmpty(Title);
     public string TitleActionText => HasTitle ? Strings.HistoryEditTitle : Strings.HistoryAddTitle;
 
-    public ProfileType Type { get; set; }
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewHeading), nameof(PreviewDetails))]
+    private ProfileType type;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
     private string[] filePath;
     partial void OnFilePathChanged(string[]? oldValue, string[] newValue) => UpdatePreviewImage();
 
@@ -68,7 +77,9 @@ public partial class HistoryRecordVM : ObservableObject
     public HistoryRecordKey Key => new(Type, Hash);
     [ObservableProperty]
     private bool isSelected;
-    public long Size { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
+    private long size;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RelativeTime))]
     private DateTime timestamp;
@@ -86,6 +97,7 @@ public partial class HistoryRecordVM : ObservableObject
     partial void OnSortByLastAccessedChanged(bool oldValue, bool newValue) => UpdateRelativeTime();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GalleryCaption), nameof(PreviewDetails))]
     private string relativeTime = string.Empty;
 
     [ObservableProperty]

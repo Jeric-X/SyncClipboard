@@ -6,6 +6,7 @@ using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Server.Core.Models;
 using System.Linq.Expressions;
+using System.Text.RegularExpressions;
 
 namespace SyncClipboard.Core.Utilities.History;
 
@@ -771,6 +772,13 @@ public partial class HistoryManager
             query = query.Where(r => Enumerable.Contains(includedTypes, r.Type));
         }
 
+        if (queryPara.LinksOnlyForText)
+        {
+            // SQLite translates the static Regex.IsMatch call to REGEXP before pagination.
+            var pattern = HistoryQueryPara.LinkPattern;
+            query = query.Where(r => r.Type != ProfileType.Text || Regex.IsMatch(r.Text, pattern));
+        }
+
         if (queryPara.Starred.HasValue)
             query = query.Where(record => record.Stared == queryPara.Starred.Value);
 
@@ -778,6 +786,17 @@ public partial class HistoryManager
 
         if (names.Length > 0)
             query = query.Where(record => record.Tags != null && record.Tags.Any(name => names.Contains(name)));
+        // The category and the temporary tag bar narrow the result independently.
+        var categoryTags = queryPara.CategoryTags;
+        if (queryPara.MatchAllCategoryTags)
+        {
+            foreach (var tag in categoryTags)
+                query = query.Where(record => record.Tags != null && record.Tags.Any(name => name == tag));
+        }
+        else if (categoryTags.Length > 0)
+        {
+            query = query.Where(record => record.Tags != null && record.Tags.Any(name => categoryTags.Contains(name)));
+        }
         if (queryPara.OnlyUntagged)
             query = query.Where(record => record.Tags == null || record.Tags.Length == 0);
 

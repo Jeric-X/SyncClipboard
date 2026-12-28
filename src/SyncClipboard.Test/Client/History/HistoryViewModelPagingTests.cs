@@ -4,6 +4,7 @@ using Moq;
 using ObservableCollections;
 using SyncClipboard.Core;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -241,6 +242,8 @@ public class HistoryViewModelPagingTests
         await fixture.ReloadAsync();
         await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
         Assert.AreEqual(67, fixture.ViewModel.SelectedHistoryCount);
+        await fixture.RefreshCountsAsync();
+        Assert.AreEqual(string.Format(Strings.HistoryMultiSelectStatus, 67), fixture.ViewModel.SelectionStatus);
         Assert.IsTrue(fixture.Records.All(record => int.Parse(record.Hash) % 2 == 0 || int.Parse(record.Hash) % 3 == 0));
         Assert.IsTrue(red.IsSelected && blue.IsSelected);
         Assert.IsFalse(all.IsSelected);
@@ -254,6 +257,7 @@ public class HistoryViewModelPagingTests
         await fixture.ReloadAsync();
         await fixture.RefreshCountsAsync();
         Assert.AreEqual(50, fixture.ViewModel.SelectedInCurrentFilterCount);
+        Assert.AreEqual(string.Format(Strings.HistoryMultiSelectFilteredStatus, 67, 50), fixture.ViewModel.SelectionStatus);
         Assert.IsTrue(fixture.Records.All(record => int.Parse(record.Hash) % 2 == 0));
         Assert.IsTrue(red.IsSelected);
         Assert.IsFalse(blue.IsSelected);
@@ -543,12 +547,35 @@ public class HistoryViewModelPagingTests
         var record = new HistoryRecordVM(new HistoryRecord { Title = title, Text = "image.png", Type = ProfileType.Image });
         Assert.AreEqual(title, record.DeepCopy().ToHistoryRecord().Title);
         Assert.AreEqual(!string.IsNullOrEmpty(title), record.HasTitle);
-        Assert.AreEqual(record.HasTitle ? SyncClipboard.Core.I18n.Strings.HistoryEditTitle
-            : SyncClipboard.Core.I18n.Strings.HistoryAddTitle, record.TitleActionText);
+        Assert.AreEqual(record.HasTitle ? Strings.HistoryEditTitle : Strings.HistoryAddTitle, record.TitleActionText);
+        Assert.AreEqual(record.HasTitle ? title : Strings.HistoryFilterImage, record.PreviewHeading);
+        Assert.AreEqual($"PNG · 0 B · {record.RelativeTime}", record.PreviewDetails);
         record.Update(new HistoryRecordVM(new HistoryRecord { Title = "", Text = "image.png", Type = ProfileType.Image }));
         Assert.IsFalse(record.HasTitle);
+        Assert.AreEqual(Strings.HistoryFilterImage, record.PreviewHeading);
         Assert.AreEqual("", record.Title);
         Assert.AreEqual("image.png", record.Text);
+    }
+
+    [TestMethod]
+    public async Task FilePreviewUsesOriginalExtensionBeforeDownloadAndIgnoresTitleAndGroupSuffixes()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        var record = new HistoryRecordVM(new HistoryRecord
+        {
+            Title = "Archive.txt",
+            Text = "bundle.tar.Gz",
+            Type = ProfileType.File,
+            IsLocalFileReady = false,
+            Size = 1024
+        });
+        Assert.AreEqual("Archive.txt", record.PreviewHeading);
+        Assert.AreEqual($"GZ · 1 KB · {record.RelativeTime}", record.PreviewDetails);
+        record.Text = "README";
+        Assert.AreEqual($"{Strings.HistoryFilterFile} · 1 KB · {record.RelativeTime}", record.PreviewDetails);
+        record.Type = ProfileType.Group;
+        record.Text = "one.txt\ntwo.pdf";
+        Assert.AreEqual($"{Strings.HistoryFilterFile} · 1 KB · {record.RelativeTime}", record.PreviewDetails);
     }
 
     public sealed class Fixture : IAsyncDisposable
@@ -596,6 +623,7 @@ public class HistoryViewModelPagingTests
             var queue = (HistoryTransferQueue)RuntimeHelpers.GetUninitializedObject(typeof(HistoryTransferQueue));
             SetField(queue, "_activeTasks", new ConcurrentDictionary<string, TransferTask>());
             typeof(HistoryTransferQueue).GetField(nameof(queue.ActiveTaskAddMutex))!.SetValue(queue, new SemaphoreSlim(1, 1));
+            SetField(ViewModel, "multiSelectLongPressLock", new Lock());
             SetField(ViewModel, "historyManager", Manager);
             SetField(ViewModel, "_serviceProvider", services);
             SetField(ViewModel, "runtimeConfig", RuntimeConfig);
@@ -664,6 +692,13 @@ public class HistoryViewModelPagingTests
         public void InitializeTags() => typeof(HistoryViewModel)
             .GetMethod("InitializeTagRefresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ViewModel, null);
 
+        public async Task SetRecordTextAsync(Func<int, string> text)
+        {
+            foreach (var record in db.HistoryRecords.Local)
+                record.Text = text(int.Parse(record.Hash));
+            await db.SaveChangesAsync();
+        }
+
         public async Task ReplaceTagsAsync(string oldTag, string newTag)
         {
             foreach (var record in db.HistoryRecords.Local)
@@ -705,20 +740,17 @@ public class HistoryViewModelPagingTests
         public void Publish(HistoryRecordVM record) => typeof(HistoryViewModel)
             .GetMethod("RecordUpdated", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ViewModel, [record]);
 
-        public static void SetField(object target, string name, object value) => target.GetType()
+        public void SetFilterWithoutReload(HistoryFilterType kind) =>
+            SetField(ViewModel.Categories, "selected", kind == HistoryFilterType.Transferring
+                ? ViewModel.Categories.Transfers : ViewModel.Categories.Options.Single(item => item.Kind == kind));
+
+        public static void SetField<T>(object target, string name, T value) => target.GetType()
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
 
         public async ValueTask DisposeAsync()
         {
             typeof(AppCore).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, previousApp);
-            var cancellation = (CancellationTokenSource?)typeof(HistoryViewModel)
-                .GetField("_updateQueueCts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ViewModel);
-            cancellation?.Cancel();
-            var consumer = (Task?)typeof(HistoryViewModel)
-                .GetField("_queueConsumerTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ViewModel);
-            if (consumer is not null)
-                await consumer;
-            cancellation?.Dispose();
+            ViewModel.StopTransferUpdates();
             await ViewModel.RefreshTagOptionsAsync();
             await db.DisposeAsync();
             await services.DisposeAsync();

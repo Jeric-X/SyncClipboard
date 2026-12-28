@@ -62,9 +62,9 @@ public class HistoryTagShortcutTests
             model.IsMultiSelecting = true;
             model.HandleKeyPress(Key.T, isCtrlPressed: true);
             model.IsMultiSelecting = false;
-            Fixture.SetField(model, "selectedFilter", HistoryFilterType.Transferring);
+            fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
             model.HandleKeyPress(Key.T, isCtrlPressed: true);
-            Fixture.SetField(model, "selectedFilter", HistoryFilterType.All);
+            fixture.SetFilterWithoutReload(HistoryFilterType.All);
             model.SelectedItem = null;
             model.HandleKeyPress(Key.T, isCtrlPressed: true);
             window.VerifyNoOtherCalls();
@@ -119,9 +119,9 @@ public class HistoryTagShortcutTests
             fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { ShowTagBar = false });
             Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
             fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig());
-            Fixture.SetField(model, "selectedFilter", HistoryFilterType.Transferring);
+            fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
             Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
-            Fixture.SetField(model, "selectedFilter", HistoryFilterType.All);
+            fixture.SetFilterWithoutReload(HistoryFilterType.All);
             using var modal = model.HoldForModalOperation();
             Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
             window.VerifyNoOtherCalls();

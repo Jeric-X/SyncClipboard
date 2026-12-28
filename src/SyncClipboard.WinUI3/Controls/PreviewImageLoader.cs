@@ -23,6 +23,11 @@ public static class PreviewImageLoader
         "FilePath", typeof(string), typeof(PreviewImageLoader), new PropertyMetadata(null, OnOptionsChanged));
     public static readonly DependencyProperty IsThumbnailProperty = DependencyProperty.RegisterAttached(
         "IsThumbnail", typeof(bool), typeof(PreviewImageLoader), new PropertyMetadata(false, OnOptionsChanged));
+    public static readonly DependencyProperty FillTileProperty = DependencyProperty.RegisterAttached(
+        "FillTile", typeof(bool), typeof(PreviewImageLoader), new PropertyMetadata(false, OnOptionsChanged));
+    public static bool GetFillTile(Image image) => (bool)image.GetValue(FillTileProperty);
+    public static void SetFillTile(Image image, bool value) => image.SetValue(FillTileProperty, value);
+
     private static readonly DependencyProperty StateProperty = DependencyProperty.RegisterAttached(
         nameof(State), typeof(State), typeof(PreviewImageLoader), new PropertyMetadata(null));
 
@@ -138,6 +143,8 @@ public static class PreviewImageLoader
 
         private void ApplySize(PreviewImageSize size, bool thumbnail)
         {
+            if (GetFillTile(_image))
+                return;
             if (thumbnail)
             {
                 _image.Width = size.Width;

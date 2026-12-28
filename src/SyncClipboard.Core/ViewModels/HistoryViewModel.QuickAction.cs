@@ -134,8 +134,8 @@ public partial class HistoryViewModel
     {
         try
         {
-            var paste = action == HistoryQuickAction.Paste && TryReleasePasteShortcut(hotkey);
-            var record = await RunWithOperationTimeoutAsync("load history record",
+            var paste = action == HistoryQuickAction.Paste && Clipboard.TryReleasePasteShortcut(hotkey);
+            var record = await Operations.RunAsync("load history record",
                 token => historyManager.GetHistoryRecord(target.Hash, target.Type, token), canceledResult: null);
             if (record is { IsDeleted: false })
                 await HandleCopyButtonAsync(new HistoryRecordVM(record), paste);

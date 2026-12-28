@@ -107,6 +107,7 @@ public sealed partial class PreviewPanel : UserControl
             panel.UpdateTags();
             panel.UpdatePreviewImageContent();
             panel.UpdateStatusText();
+            panel._PreviewScrollViewer.ChangeView(null, 0, null, true);
         }
     }
 

@@ -1,0 +1,677 @@
+using Avalonia;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using FluentAvalonia.Styling;
+using FluentAvalonia.UI.Controls;
+using SkiaSharp;
+using SyncClipboard.Core.Models;
+using SyncClipboard.Core.ViewModels;
+using SyncClipboard.Core.ViewModels.Sub;
+using SyncClipboard.Desktop.Controls;
+using SyncClipboard.Desktop.Views;
+using SyncClipboard.Shared.Profiles;
+using Fixture = SyncClipboard.Test.Client.History.HistoryViewModelPagingTests.Fixture;
+
+namespace SyncClipboard.Test.Desktop.History;
+
+[TestClass]
+[DoNotParallelize]
+public class HistoryBrowserTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Application>()
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions());
+
+    [TestMethod]
+    [DataRow(512)]
+    [DataRow(850)]
+    public async Task RowActionsAppearToTheLeftWithoutMovingTheTime(int width)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        var record = fixture.Records[1];
+        record.Text = new string('A', 240);
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(() =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object) { Width = width };
+            try
+            {
+                window.Show();
+                var list = window.FindControl<ListBox>("_ListBox")!;
+                list.SelectedIndex = 0;
+                window.UpdateLayout();
+                var row = list.ContainerFromItem(record)!;
+                var time = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == record.RelativeTime);
+                var actions = row.GetVisualDescendants().OfType<RecordControlBar>().Single();
+                Assert.IsTrue(time.IsEffectivelyVisible);
+                Assert.IsFalse(actions.IsEffectivelyVisible);
+                var position = time.TranslatePoint(default, list)!.Value;
+
+                list.SelectedItem = record;
+                window.UpdateLayout();
+                Assert.IsTrue(actions.IsEffectivelyVisible);
+                Assert.IsLessThan(position.X, actions.TranslatePoint(new Point(actions.Bounds.Width, 0), list)!.Value.X);
+                Assert.AreEqual(position, time.TranslatePoint(default, list)!.Value);
+                list.SelectedIndex = 0;
+                window.UpdateLayout();
+                Assert.IsFalse(actions.IsEffectivelyVisible);
+                Assert.AreEqual(position, time.TranslatePoint(default, list)!.Value);
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task ClearSearchKeepsCategoryTagsAndTypingFocus()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.AddTagsAsync();
+        fixture.InitializeTags();
+        var model = fixture.ViewModel;
+        await model.RefreshTagOptionsAsync();
+        fixture.SetFilterWithoutReload(HistoryFilterType.Text);
+        model.SelectedTags = ["Red"];
+        await fixture.ReloadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(model, fixture.Logger.Object);
+            try
+            {
+                window.Show();
+                window.FocusSearch();
+                var search = window.FindControl<TextBox>("_SearchTextBox")!;
+                var clear = window.FindControl<Button>("_ClearSearch")!;
+                Assert.IsFalse(clear.IsEffectivelyVisible);
+                window.KeyTextInput("record 12");
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.AreEqual("record 12", model.SearchText);
+                Assert.IsTrue(clear.IsEffectivelyVisible);
+                var point = clear.TranslatePoint(new Rect(clear.Bounds.Size).Center, window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(string.Empty, search.Text);
+                Assert.IsFalse(clear.IsEffectivelyVisible);
+                Assert.AreEqual(HistoryFilterType.Text, model.SelectedFilter);
+                Assert.AreEqual("Red", model.SelectedTags.Single());
+                window.KeyTextInput("next");
+                Assert.AreEqual("next", model.SearchText);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task TransfersStaysAtBottomWhenSwitchingCustomCategoriesAndResizing()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        var model = fixture.ViewModel;
+        await fixture.AddTagsAsync();
+        fixture.InitializeTags();
+        await model.RefreshTagOptionsAsync();
+        var editor = model.CreateCategoryEditor();
+        editor.Name = "Project";
+        model.Categories.Save(editor);
+        await fixture.ReloadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(model, fixture.Logger.Object);
+            var transfers = window.FindControl<Button>("_Transfers")!;
+            try
+            {
+                window.Show();
+                for (var i = 0; i < 16; i++)
+                {
+                    window.Height = i % 4 < 2 ? 622 : 300;
+                    model.ShowPreviewPanel = i % 6 < 3;
+                    model.Categories.Selected = i % 2 == 0 ? model.Categories.Options[0] : model.Categories.Options[^1];
+                    await fixture.ReloadAsync();
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    var center = transfers.TranslatePoint(new Rect(transfers.Bounds.Size).Center, window)!.Value;
+                    Assert.IsTrue(transfers.IsEffectivelyVisible);
+                    Assert.IsTrue(center.Y >= window.Bounds.Height - 40 && center.Y < window.Bounds.Height);
+                    // Hit testing uses the last rendered frame, which can predate the resize.
+                    var rendered = false;
+                    window.RequestAnimationFrame(_ => rendered = true);
+                    for (var frame = 0; frame < 30 && !rendered; frame++)
+                    {
+                        await Task.Delay(10, token);
+                        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                        Dispatcher.UIThread.RunJobs();
+                    }
+                    Assert.IsTrue(rendered);
+                    var hit = window.InputHitTest(center) as Visual;
+                    Assert.AreSame(transfers, hit?.FindAncestorOfType<Button>(includeSelf: true),
+                        $"Step {i} at {center} hit {hit} in {window.Bounds}.");
+                }
+                ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(transfers)!).Invoke();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(HistoryFilterType.Transferring, model.SelectedFilter);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task CategoryDragMovesWithoutSwitchingFilterAndClickStillSelects()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        var model = fixture.ViewModel;
+        var categories = model.Categories;
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(model, fixture.Logger.Object);
+            var list = window.FindControl<ListBox>("_Categories")!;
+            Point Center(int index)
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var row = list.ContainerFromIndex(index)!;
+                return row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value;
+            }
+            void Drag(int from, Point to)
+            {
+                var start = Center(from);
+                window.MouseMove(start);
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(to);
+                window.MouseUp(to, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+            }
+            try
+            {
+                window.Show();
+                var selected = categories.Selected;
+                var image = categories.Options.Single(c => c.Kind == HistoryFilterType.Image);
+                Drag(categories.Options.IndexOf(image), Center(0));
+                Assert.AreEqual(image, categories.Options[0]);
+                Assert.AreEqual(selected, categories.Selected);
+                Assert.AreEqual(selected, list.SelectedItem);
+                Drag(0, new Point(400, 200));
+                Assert.AreEqual(image, categories.Options[0]);
+                Drag(0, Center(3));
+                Assert.AreEqual(image, categories.Options[3]);
+                Drag(3, Center(3));
+                Assert.AreEqual(image, categories.Selected);
+                Drag(3, Center(1));
+                Assert.AreEqual(image, categories.Options[1]);
+                Assert.AreEqual(image, list.SelectedItem);
+                Assert.AreEqual(1, list.SelectedIndex);
+                model.NavigateToPreviousFilter();
+                Assert.AreEqual(categories.Options[0], list.SelectedItem);
+                var transfers = window.FindControl<Button>("_Transfers")!;
+                ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(transfers)!).Invoke();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(HistoryFilterType.Transferring, model.SelectedFilter);
+                Assert.IsNull(list.SelectedItem);
+                model.NavigateToNextFilter();
+                Assert.AreEqual(categories.Options[0], list.SelectedItem);
+                model.NavigateToPreviousFilter();
+                Assert.AreEqual(categories.Options[^1], list.SelectedItem);
+                model.NavigateToNextFilter();
+                Assert.AreEqual(categories.Options[0], list.SelectedItem);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task CategoryDragScrollsAtEdgeAndEscapeCancelsWithoutChangingOrder()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        var model = fixture.ViewModel;
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var listItems = model.Categories.Options;
+            for (var i = 0; i < 16; i++)
+                listItems.Add(new HistoryCategoryOption(HistoryFilterType.Custom, $"Project {i}", ""));
+            var window = new HistoryWindow(model, fixture.Logger.Object) { Height = 330 };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var list = window.FindControl<ListBox>("_Categories")!;
+                var first = list.ContainerFromIndex(0)!;
+                var start = first.TranslatePoint(new Rect(first.Bounds.Size).Center, window)!.Value;
+                var edge = list.TranslatePoint(new Point(15, list.Bounds.Height - 5), window)!.Value;
+                var scroll = list.FindDescendantOfType<ScrollViewer>()!;
+                var before = listItems.ToArray();
+                window.MouseMove(start);
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(edge);
+                for (var i = 0; i < 100 && scroll.Offset.Y <= 0; i++)
+                    await Task.Delay(10, token);
+                Assert.IsGreaterThan(0, scroll.Offset.Y);
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                window.MouseUp(edge, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                CollectionAssert.AreEqual(before, listItems.ToArray());
+                Assert.IsTrue(window.IsVisible);
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task CategoryManagerTogglesDragsAndEditsHiddenRows()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        var model = fixture.ViewModel;
+        var editor = model.CreateCategoryEditor();
+        editor.Name = "Bookmarks";
+        model.Categories.Save(editor);
+        var rule = model.Categories.Selected.Custom!;
+        await fixture.ReloadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var owner = new Window { Width = 720, Height = 600 };
+            var dialog = new HistoryCategoryManagerDialog(model.Categories);
+            var list = dialog.FindControl<ListBox>("_Rows")!;
+            Point Center(Control element) => element.TranslatePoint(new Rect(element.Bounds.Size).Center, owner)!.Value;
+            void Click(Control element)
+            {
+                var point = Center(element);
+                owner.MouseDown(point, MouseButton.Left);
+                owner.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+            }
+            try
+            {
+                owner.Show();
+                var result = dialog.ShowAsync(owner);
+                Dispatcher.UIThread.RunJobs();
+                owner.UpdateLayout();
+                var checks = list.GetVisualDescendants().OfType<CheckBox>().ToArray();
+                Click(checks.Single(check => check.DataContext is HistoryCategoryRow { Option.IsCustom: true }));
+                Assert.IsFalse(model.Categories.Options.Any(option => option.IsCustom));
+                Click(checks.Single(check => check.DataContext is HistoryCategoryRow { Option.Kind: HistoryFilterType.Image }));
+                Assert.IsFalse(model.Categories.Options.Any(option => option.Kind == HistoryFilterType.Image));
+                Click(dialog.FindControl<CheckBox>("_Transfers")!);
+                Assert.IsFalse(model.Categories.ShowTransfersButton);
+                var from = list.ContainerFromIndex(2)!.TranslatePoint(new Point(15, 20), owner)!.Value;
+                var to = Center(list.ContainerFromIndex(0)!);
+                owner.MouseDown(from, MouseButton.Left);
+                owner.MouseMove(to);
+                owner.MouseUp(to, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(HistoryFilterType.Link, model.Categories.Options[0].Kind);
+                var edit = list.GetVisualDescendants().OfType<Button>().Single(button =>
+                    button is { Tag: "Edit", DataContext: HistoryCategoryRow { Option.IsCustom: true } });
+                Click(edit);
+                await result.WaitAsync(TimeSpan.FromSeconds(5), token);
+                Assert.IsTrue(dialog.EditRequested);
+                Assert.AreEqual(rule.Id, dialog.Target?.Id);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                owner.Close();
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task EditingCategorySavesMultipleTagsAndKeepsTheSelectedContentTypes()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        var model = fixture.ViewModel;
+        await fixture.AddTagsAsync();
+        fixture.InitializeTags();
+        await model.RefreshTagOptionsAsync();
+        var editor = model.CreateCategoryEditor();
+        editor.Name = "Project";
+        editor.File = false;
+        editor.Tags.Single(tag => tag.Name == "Red").Selected = true;
+        model.Categories.Save(editor);
+        await fixture.ReloadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var owner = new Window { Width = 360, Height = 430 };
+            try
+            {
+                owner.Show();
+                var dialog = new HistoryCategoryDialog(model, model.Categories.Selected.Custom);
+                var result = dialog.ShowAsync(owner);
+                Dispatcher.UIThread.RunJobs();
+                var blue = dialog.GetVisualDescendants().OfType<ToggleButton>()
+                    .Single(button => button.DataContext is HistoryCategoryEditorViewModel.Choice { Name: "Blue" });
+                ((IToggleProvider)ControlAutomationPeer.CreatePeerForElement(blue)!).Toggle();
+                dialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 1;
+                var save = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "PrimaryButton");
+                ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(save)!).Invoke();
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreEqual(FAContentDialogResult.Primary, await result.WaitAsync(TimeSpan.FromSeconds(5), token));
+                var saved = model.Categories.Selected.Custom!;
+                Assert.AreEqual(ProfileTypeFilter.Text | ProfileTypeFilter.Image, saved.Types);
+                Assert.IsTrue(saved.MatchAllTags);
+                string[] expectedTags = ["Red", "Blue"];
+                CollectionAssert.AreEquivalent(expectedTags, saved.Tags);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                owner.Close();
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task PreviewResetsTextScrollWhenSelectionChanges()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        var longText = string.Join(Environment.NewLine, Enumerable.Repeat("A long note", 60));
+        fixture.Records[0].Text = longText;
+        fixture.Records[1].Text = longText;
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(() =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var panel = new PreviewPanel { ViewModel = fixture.ViewModel, SelectedItem = fixture.Records[0] };
+            var window = new Window { Content = panel, Width = 370, Height = 330 };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var scroll = panel.FindControl<ScrollViewer>("_PreviewScrollViewer")!;
+                scroll.ScrollToEnd();
+                window.UpdateLayout();
+                Assert.IsGreaterThan(0, scroll.Offset.Y);
+                panel.SelectedItem = fixture.Records[1];
+                window.UpdateLayout();
+                Assert.AreEqual(0, scroll.Offset.Y);
+            }
+            finally
+            {
+                window.Content = null;
+                window.Close();
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ThumbnailDoubleTapIsHandledBeforeRowAction(bool compact)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            fixture.ViewModel.CompactListWhenPreview = true;
+            fixture.ViewModel.ShowPreviewPanel = compact;
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.png");
+            try
+            {
+                using (var bitmap = new SKBitmap(40, 30))
+                using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
+                    File.WriteAllBytes(path, data.ToArray());
+                window.Show();
+                var record = new HistoryRecordVM(new HistoryRecord
+                {
+                    Hash = new string('A', 64),
+                    Type = ProfileType.Image,
+                    FilePath = [path]
+                });
+                fixture.Publish(record);
+                fixture.ViewModel.SelectedItem = record;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var row = window.FindControl<ListBox>("_ListBox")!.ContainerFromIndex(0)!;
+                var thumbnail = row.GetVisualDescendants().OfType<PreviewImage>().Single();
+                await Task.WhenAll(window.GetVisualDescendants().OfType<PreviewImage>().Select(image => image.PendingLoad));
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.IsNotNull(thumbnail.Source);
+                File.Delete(path); // Keep the rendered thumbnail without launching a system viewer.
+                bool? handled = null;
+                row.AddHandler(InputElement.DoubleTappedEvent, (_, e) =>
+                {
+                    handled = e.Handled;
+                    e.Handled = true;
+                }, handledEventsToo: true);
+
+                bool? DoubleTapCenter(Control control)
+                {
+                    handled = null;
+                    var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
+                    window.MouseMove(point);
+                    for (var i = 0; i < 2; i++)
+                    {
+                        window.MouseDown(point, MouseButton.Left);
+                        window.MouseUp(point, MouseButton.Left);
+                    }
+                    return handled;
+                }
+
+                Assert.IsTrue(DoubleTapCenter(thumbnail));
+                Assert.IsFalse(DoubleTapCenter(row));
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+                File.Delete(path);
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task ImageCategoryTilesResizeAndSwitchBackToRows()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.AddTagsAsync();
+        fixture.InitializeTags();
+        await fixture.ViewModel.RefreshTagOptionsAsync();
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var model = fixture.ViewModel;
+            var window = new HistoryWindow(model, fixture.Logger.Object);
+            var list = window.FindControl<ListBox>("_ListBox")!;
+            var categories = window.FindControl<ListBox>("_Categories")!;
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.png");
+            try
+            {
+                using (var bitmap = new SKBitmap(40, 30))
+                using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
+                    File.WriteAllBytes(path, data.ToArray());
+
+                window.Show();
+                void Layout()
+                {
+                    window.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                }
+
+                model.SelectedItem = fixture.Records[0];
+                Layout();
+                Assert.IsTrue(list.GetVisualDescendants().OfType<RecordControlBar>().Any(bar => bar.ViewModel == model));
+                var refresh = window.GetVisualDescendants().OfType<Button>().Single(button => button.Command == model.RefreshCommand);
+                var ring = refresh.GetVisualDescendants().OfType<FAProgressRing>().Single();
+                model.IsSyncing = true;
+                categories.SelectedItem = model.Categories.Options.Single(option => option.Kind == HistoryFilterType.Image);
+                await fixture.ReloadAsync();
+                Layout();
+                Assert.IsTrue(ring.IsEffectivelyVisible && ring.IsActive);
+                Assert.IsFalse(model.IsEmpty);
+                model.IsSyncing = false;
+                Layout();
+                Assert.IsFalse(ring.IsVisible || ring.IsActive);
+                Assert.IsTrue(model.IsEmpty);
+                for (var i = 0; i < 24; i++)
+                {
+                    fixture.Publish(new HistoryRecordVM(new HistoryRecord
+                    {
+                        Hash = i.ToString("D64"),
+                        Type = ProfileType.Image,
+                        Title = $"Image {i}",
+                        FilePath = [path]
+                    }));
+                }
+
+                model.SelectedItem = fixture.Records[0];
+                Assert.IsFalse(model.IsEmpty);
+                Layout();
+                var images = list.GetVisualDescendants().OfType<PreviewImage>().ToArray();
+                await Task.WhenAll(images.Select(image => image.PendingLoad));
+                Assert.IsNotNull(images[0].Source);
+                Assert.IsNull(images[^1].Source);
+                var first = (ListBoxItem)list.ContainerFromIndex(0)!;
+                var second = (ListBoxItem)list.ContainerFromIndex(1)!;
+                Assert.AreEqual(first.Bounds.Y, second.Bounds.Y);
+                Assert.IsGreaterThan(first.Bounds.X, second.Bounds.X);
+                var width = first.Bounds.Width;
+                window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+                window.Width = 590;
+                model.CompactListWhenPreview = false;
+                model.ShowPreviewPanel = true;
+                Layout();
+                Assert.IsGreaterThan(0, window.FindControl<PreviewPanel>("_PreviewPanel")!.Bounds.Width);
+                Assert.AreNotEqual(width, first.Bounds.Width);
+                Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
+
+                var selected = model.SelectedItem;
+                model.CompactListWhenPreview = true;
+                Layout();
+                var compactRow = list.ContainerFromIndex(0)!;
+                Assert.IsGreaterThan(compactRow.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
+                var compactImage = compactRow.GetVisualDescendants().OfType<PreviewImage>().Single();
+                await compactImage.PendingLoad;
+                Layout();
+                Assert.IsNotNull(compactImage.Source);
+                Assert.AreEqual(new Size(30, 30), compactImage.Bounds.Size);
+                Assert.AreSame(selected, model.SelectedItem);
+
+                model.CompactListWhenPreview = false;
+                Layout();
+                Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
+                model.CompactListWhenPreview = true;
+                Layout();
+                Assert.IsInstanceOfType<VirtualizingStackPanel>(list.ItemsPanelRoot);
+                model.ShowPreviewPanel = false;
+                Layout();
+                Assert.IsInstanceOfType<UniformGrid>(list.ItemsPanelRoot);
+                Assert.AreSame(selected, model.SelectedItem);
+                model.SelectedFilter = HistoryFilterType.All;
+                await fixture.ReloadAsync();
+                Layout();
+                Assert.IsGreaterThan(list.ContainerFromIndex(0)!.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
+
+                var record = new HistoryRecordVM(new HistoryRecord
+                {
+                    Hash = new string('A', 64),
+                    Type = ProfileType.Image,
+                    FilePath = [path],
+                    IsLocalFileReady = false,
+                    SyncStatus = HistorySyncStatus.Synced
+                });
+                fixture.Publish(record);
+                Layout();
+                var row = list.ContainerFromIndex(0)!;
+                var thumbnail = row.GetVisualDescendants().OfType<PreviewImage>().Single();
+                var placeholder = row.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Name == "RowImagePlaceholder");
+                Assert.IsTrue(placeholder.IsEffectivelyVisible);
+                record.IsLocalFileReady = true;
+                Layout();
+                await thumbnail.PendingLoad;
+                Layout();
+                Assert.IsNotNull(thumbnail.Source);
+                Assert.IsTrue(thumbnail.IsEffectivelyVisible);
+                Assert.IsFalse(placeholder.IsEffectivelyVisible);
+                model.CompactListWhenPreview = true;
+                model.ShowPreviewPanel = true;
+                Layout();
+                Assert.IsTrue(thumbnail.IsEffectivelyVisible);
+                Assert.IsNotNull(thumbnail.Source);
+                Assert.IsFalse(placeholder.IsEffectivelyVisible);
+                Assert.AreEqual(new Size(30, 30), thumbnail.Bounds.Size);
+                model.ShowPreviewPanel = false;
+                Layout();
+                Assert.AreEqual(new Size(64, 44), thumbnail.Bounds.Size);
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+                File.Delete(path);
+            }
+            return true;
+        }, token);
+    }
+}
