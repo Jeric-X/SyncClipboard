@@ -43,14 +43,14 @@ public class HistoryBrowserTests
             var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
             var list = window.FindControl<ListBox>("_ListBox")!;
             var selection = fixture.ViewModel.Selection;
-            void Click(int index, RawInputModifiers modifiers)
+            void Click(int index, RawInputModifiers modifiers, MouseButton button = MouseButton.Left)
             {
                 window.UpdateLayout();
                 var row = list.ContainerFromIndex(index)!;
                 var point = row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value;
                 window.MouseMove(point);
-                window.MouseDown(point, MouseButton.Left, modifiers);
-                window.MouseUp(point, MouseButton.Left, modifiers);
+                window.MouseDown(point, button, modifiers);
+                window.MouseUp(point, button, modifiers);
                 Dispatcher.UIThread.RunJobs();
             }
 
@@ -63,6 +63,9 @@ public class HistoryBrowserTests
                 Assert.IsTrue(selection.IsMultiSelecting);
                 Assert.AreEqual(2, list.SelectedItems!.Count);
                 Click(4, RawInputModifiers.Shift);
+                Assert.AreEqual(4, list.SelectedItems!.Count);
+                Click(1, RawInputModifiers.None, MouseButton.Right);
+                Assert.AreSame(fixture.Records[4], selection.SelectedItem);
                 Assert.AreEqual(4, list.SelectedItems!.Count);
                 var previous = fixture.Records[2];
                 await fixture.ReloadAsync();

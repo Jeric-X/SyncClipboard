@@ -209,35 +209,8 @@ public partial class HistoryViewModel
         ClearQuickActionHints();
     }
 
-    /// <summary>
-    /// Applies the platform-independent effects of clicking a history record.
-    /// Returns whether the view should mark the pointer event as handled.
-    /// </summary>
-    public bool HandleItemClick(
-        HistoryRecordVM record,
-        bool ctrlPressed,
-        bool shiftPressed,
-        bool primaryButtonPressed,
-        bool middleButtonPressed,
-        bool rightButtonPressed)
-    {
-        if (rightButtonPressed)
-            return Selection.IsMultiSelecting;
-
-        if (!primaryButtonPressed && !middleButtonPressed)
-            return false;
-
-        if (primaryButtonPressed)
-            Selection.HandleRecordClick(record, ctrlPressed, shiftPressed);
-        Selection.SelectSingleRecord(record);
-
-        if (middleButtonPressed)
-            ExecuteMouseAction(record, _configManager.GetConfig<HistoryShortcutConfig>().MiddleClickAction);
-
-        return middleButtonPressed
-            || (primaryButtonPressed
-                && (Selection.IsMultiSelecting || ctrlPressed || shiftPressed));
-    }
+    internal void HandleItemMiddleClick(HistoryRecordVM record) =>
+        ExecuteMouseAction(record, _configManager.GetConfig<HistoryShortcutConfig>().MiddleClickAction);
 
     public void HandleSelectionCheckBoxClick(HistoryRecordVM record)
     {

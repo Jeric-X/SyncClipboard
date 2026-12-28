@@ -78,12 +78,29 @@ public abstract class HistoryListInteraction(HistoryViewModel history)
         }
     }
 
-    protected bool PressRow(HistoryRecordVM row, bool primary, bool middle, bool right, bool ctrl, bool shift)
+    protected bool PressRow(HistoryRecordVM row, bool primary, bool right, bool middle, bool ctrl, bool shift)
     {
-        var handled = History.HandleItemClick(row, primary && ctrl, primary && shift, primary, middle, right);
-        if (primary && !handled)
-            Selection.BeginMultiSelectLongPress(row);
-        return handled;
+        CancelPointer();
+        if (right)
+            return Selection.IsMultiSelecting;
+        if (!primary && !middle)
+            return false;
+
+        // Entering multi-select uses the previous preview as the initial selection.
+        if (primary)
+            Selection.HandleRecordClick(row, ctrl, shift);
+        Selection.SelectSingleRecord(row);
+
+        if (middle)
+        {
+            History.HandleItemMiddleClick(row);
+            return true;
+        }
+        if (Selection.IsMultiSelecting)
+            return true;
+
+        Selection.BeginMultiSelectLongPress(row);
+        return false;
     }
 
     public virtual void CancelPointer() => Selection.CancelMultiSelectLongPress();

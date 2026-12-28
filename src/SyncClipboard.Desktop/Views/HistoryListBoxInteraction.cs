@@ -80,9 +80,8 @@ internal sealed class HistoryListBoxInteraction : HistoryListInteraction
         if (!right && IsInteractive(source, item))
             return;
 
-        CancelPointer();
-        e.Handled = PressRow(row, primary, buttons?.IsMiddleButtonPressed == true, right,
-            e.KeyModifiers.HasFlag(KeyModifiers.Control), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        e.Handled = PressRow(row, primary, right, middle: buttons?.IsMiddleButtonPressed == true,
+            ctrl: e.KeyModifiers.HasFlag(KeyModifiers.Control), shift: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         if (!primary || e.Handled)
             return;
 

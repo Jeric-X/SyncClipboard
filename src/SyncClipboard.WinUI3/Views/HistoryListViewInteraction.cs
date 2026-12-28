@@ -117,9 +117,8 @@ internal sealed class HistoryListViewInteraction : HistoryListInteraction
         if (!right && interactive)
             return;
 
-        CancelPointer();
-        e.Handled = PressRow(row, primary, buttons?.IsMiddleButtonPressed == true, right,
-            IsDown(VirtualKey.Control), IsDown(VirtualKey.Shift));
+        e.Handled = PressRow(row, primary, right, middle: buttons?.IsMiddleButtonPressed == true,
+            ctrl: IsDown(VirtualKey.Control), shift: IsDown(VirtualKey.Shift));
         if (!primary)
             return;
 
