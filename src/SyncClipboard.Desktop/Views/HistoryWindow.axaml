@@ -130,7 +130,6 @@
                         <controls:PreviewImage x:Name="RowThumbnail"
                                                DecodeBounds="64,44"
                                                FilePath="{Binding PreviewImage}"
-                                               IsThumbnail="True"
                                                MaxPixelWidth="2560"
                                                ScaleWithRenderScaling="True"
                                                Stretch="UniformToFill"
@@ -254,10 +253,11 @@
                                            Opacity="0.25"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
+                            <!--  The 150 DIP tile reserves 28 for its caption. At 328 DIP the grid adds a second column.  -->
                             <controls:PreviewImage LoadInViewportOnly="True"
                                                    FilePath="{Binding PreviewImage}"
-                                                   DecodeBounds="384,240"
-                                                   MaxPixelWidth="768"
+                                                   DecodeBounds="328,122"
+                                                   MaxPixelWidth="5120"
                                                    ScaleWithRenderScaling="True"
                                                    Stretch="UniformToFill"
                                                    DoubleTapped="Image_DoubleTapped" />

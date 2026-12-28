@@ -32,7 +32,6 @@ public sealed class PreviewImage : AnimatedImage
 
     // Fixed-size grid cells can release their images without changing the scroll extent.
     public bool LoadInViewportOnly { get; set; }
-    public bool IsThumbnail { get; set; }
     private (string Path, PixelSize Dimensions)? _cachedSize;
 
     public static readonly StyledProperty<string?> FilePathProperty =
@@ -114,7 +113,7 @@ public sealed class PreviewImage : AnimatedImage
         base.OnPropertyChanged(change);
         if (change.Property == FilePathProperty || change.Property == IsVisibleProperty ||
             change.Property == DecodeBoundsProperty || change.Property == ScaleWithRenderScalingProperty ||
-            change.Property == SizeToImageProperty || change.Property == MaxPixelWidthProperty)
+            change.Property == SizeToImageProperty || change.Property == MaxPixelWidthProperty || change.Property == StretchProperty)
         {
             UpdateImage();
         }
@@ -173,7 +172,8 @@ public sealed class PreviewImage : AnimatedImage
     private DecodeOptions CreateDecodeOptions()
     {
         var scale = ScaleWithRenderScaling ? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1 : 1;
-        return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions, IsThumbnail: IsThumbnail);
+        return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions,
+            IsThumbnail: Stretch == Stretch.UniformToFill);
     }
 
     private void ResetImage()

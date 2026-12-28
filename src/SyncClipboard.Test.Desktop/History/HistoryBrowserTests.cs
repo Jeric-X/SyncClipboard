@@ -586,10 +586,15 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
-    [DataRow(2432, 140, 128, 88)]
-    [DataRow(140, 2432, 128, 88)]
-    [DataRow(5120, 128, 2560, 64)]
-    public async Task RowThumbnailFillsTheDisplayWithinTheDecodeLimit(int width, int height, int minWidth, int minHeight)
+    [DataRow(false, 2432, 140, 128, 88)]
+    [DataRow(false, 140, 2432, 128, 88)]
+    [DataRow(false, 5120, 128, 2560, 64)]
+    [DataRow(true, 2432, 140, 128, 140)]
+    [DataRow(true, 140, 2432, 140, 244)]
+    [DataRow(true, 4320, 360, 128, 244)]
+    [DataRow(true, 800, 6000, 328, 244)]
+    public async Task ThumbnailFillsTheDisplayWithinTheDecodeLimit(
+        bool gallery, int width, int height, int minWidth, int minHeight)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -608,6 +613,12 @@ public class HistoryBrowserTests
 
                 window.Show();
                 window.SetRenderScaling(2);
+                if (gallery)
+                {
+                    fixture.ViewModel.ShowPreviewPanel = false;
+                    fixture.ViewModel.Filters.SelectedFilter = HistoryFilterType.Image;
+                    await fixture.ReloadAsync();
+                }
                 Dispatcher.UIThread.RunJobs();
                 fixture.Publish(new HistoryRecordVM(new HistoryRecord
                 {
@@ -617,7 +628,9 @@ public class HistoryBrowserTests
                 }));
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
-                var row = window.FindControl<ListBox>("_ListBox")!.ContainerFromIndex(0)!;
+                var list = window.FindControl<ListBox>("_ListBox")!;
+                Assert.AreEqual(gallery, list.ItemsPanelRoot is UniformGrid);
+                var row = list.ContainerFromIndex(0)!;
                 var thumbnail = row.GetVisualDescendants().OfType<PreviewImage>().Single();
                 await thumbnail.PendingLoad;
                 Assert.IsNotNull(thumbnail.Source);
@@ -625,7 +638,8 @@ public class HistoryBrowserTests
                 TestContext.WriteLine($"Decoded {width}x{height} to {pixels.Width}x{pixels.Height} at 2x.");
                 Assert.IsGreaterThanOrEqualTo(minWidth, pixels.Width);
                 Assert.IsGreaterThanOrEqualTo(minHeight, pixels.Height);
-                Assert.IsLessThanOrEqualTo(2560, Math.Max(pixels.Width, pixels.Height));
+                Assert.IsLessThanOrEqualTo(gallery ? 5120 : 2560, Math.Max(pixels.Width, pixels.Height));
+                Assert.IsLessThanOrEqualTo(6 * 1024 * 1024, pixels.Width * pixels.Height * 4);
                 return true;
             }
             finally
