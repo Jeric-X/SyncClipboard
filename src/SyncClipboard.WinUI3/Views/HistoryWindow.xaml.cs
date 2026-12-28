@@ -25,9 +25,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
-using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
@@ -82,7 +80,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     private bool _tagsExpanded;
     private readonly HistoryTagNavigation _tagNavigation = new();
 
-    private void TagFilterItems_LayoutUpdated(object? _, object __)
+    private void UpdateTagBarLayout()
     {
         if (_TagFilterItems.ItemsPanelRoot is null)
             return;
@@ -102,7 +100,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         if (_ExpandTagsButton.Visibility != Visibility.Visible)
             return;
         SetTagsExpanded(!_tagsExpanded);
-        TagFilterItems_LayoutUpdated(this, EventArgs.Empty);
+        UpdateTagBarLayout();
     }
 
     private void SetTagsExpanded(bool expanded)
@@ -152,21 +150,20 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _LoadingProgressRing.IsActive = false;
 
         _PreviewPanel.TitleEditRequested += async record => await EditTitleAsync(record);
-        _Sidebar.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(WindowSpace_PointerPressed), true);
-        _TagBar.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(WindowSpace_PointerPressed), true);
         _TagFilterItems.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(TagFilterScroll_PointerWheelChanged), true);
         _TagFilterScroll.ViewChanged += (_, e) =>
         {
-            if (!e.IsIntermediate)
-                _tagNavigation.SnapToRow(_TagFilterItems, _TagFilterScroll);
+            if (e.IsIntermediate)
+                return;
+            _tagNavigation.SnapToRow(_TagFilterItems, _TagFilterScroll);
+            UpdateDragRegions();
         };
 
         ExtendsContentIntoTitleBar = true;
-        SetTitleBar(_TitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
         this.SetTitleBarButtonForegroundColor();
-        _TitleBar.Loaded += (_, _) => SetNonClientPointerSource();
-        _SearchArea.SizeChanged += (_, _) => SetNonClientPointerSource();
+        _HistoryWindowGrid.LayoutUpdated += OnHistoryLayoutUpdated;
+        _windowManger.WindowMessageReceived += OnTagBarMessage;
 
         this.SizeChanged += HistoryWindow_SizeChanged;
 
@@ -179,7 +176,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             if (args.WindowActivationState == WindowActivationState.Deactivated)
             {
                 _isActive = false;
-                EndWindowDrag();
                 _listInteraction.CancelPointer();
                 _viewModel.OnLostFocus();
             }
@@ -316,7 +312,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             _viewModel.Width = width;
             _viewModel.Height = height;
         }
-        SetNonClientPointerSource();
     }
 
     private void OnHistoryWindowClosed(object sender, WindowEventArgs args)
@@ -339,7 +334,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         }
 
         _disposed = true;
-        EndWindowDrag();
+        _HistoryWindowGrid.LayoutUpdated -= OnHistoryLayoutUpdated;
+        _windowManger.WindowMessageReceived -= OnTagBarMessage;
         _viewModel.Selection.PropertyChanged -= SelectionChanged;
         _listInteraction.Detach();
         Destroy();
@@ -385,7 +381,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             return;
         }
 
-        EndWindowDrag();
         _listInteraction.CancelPointer();
         AppWindow.Hide();
     }
@@ -547,7 +542,17 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
         dialog.XamlRoot = Content.XamlRoot;
-        return await dialog.ShowAsync();
+        _showingDialog = true;
+        try
+        {
+            UpdateDragRegions();
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _showingDialog = false;
+            UpdateDragRegions();
+        }
     }
 
     public Task EditRecordShortcutAsync(HistoryRecordVM record) => Dialogs.EditRecordShortcutAsync(record, async editor =>
@@ -790,112 +795,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         {
             _viewModel.Filters.SearchText = textBox.Text;
         }
-    }
-
-    private (Pointer Pointer, System.Drawing.Point Start, PointInt32 Origin, bool Moving)? _windowDrag;
-
-    private void WindowSpace_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (_windowDrag is not null || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
-            return;
-
-        var point = e.GetCurrentPoint(_HistoryWindowGrid);
-        if (!point.Properties.IsLeftButtonPressed)
-            return;
-
-        for (var node = e.OriginalSource as DependencyObject;
-            node != null && !ReferenceEquals(node, sender);
-            node = VisualTreeHelper.GetParent(node))
-        {
-            if (node is ButtonBase or ListViewItem or ScrollBar)
-                return;
-        }
-
-        // The cursor may already have moved by the time the queued press is dispatched.
-        var scale = _HistoryWindowGrid.XamlRoot.RasterizationScale;
-        var cursor = new System.Drawing.Point((int)Math.Round(point.Position.X * scale), (int)Math.Round(point.Position.Y * scale));
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        if (!User32Interop.ClientToScreen(hwnd, ref cursor) || !_HistoryWindowGrid.CapturePointer(e.Pointer))
-            return;
-
-        _windowDrag = (e.Pointer, cursor, AppWindow.Position, false);
-        e.Handled = true;
-    }
-
-    private void WindowSpace_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (_windowDrag is not { } drag || drag.Pointer.PointerId != e.Pointer.PointerId)
-            return;
-
-        if (!e.GetCurrentPoint(_HistoryWindowGrid).Properties.IsLeftButtonPressed || !User32Interop.GetCursorPos(out var cursor))
-        {
-            EndWindowDrag();
-            return;
-        }
-
-        // Keep capture for the entire gesture. Client coordinates change as the window moves.
-        e.Handled = true;
-        var dx = cursor.X - drag.Start.X;
-        var dy = cursor.Y - drag.Start.Y;
-        if (!drag.Moving)
-        {
-            var threshold = 4 * _HistoryWindowGrid.XamlRoot.RasterizationScale;
-            if (Math.Abs(dx) < threshold && Math.Abs(dy) < threshold)
-                return;
-            drag.Moving = true;
-            _windowDrag = drag;
-        }
-
-        var target = new PointInt32(drag.Origin.X + dx, drag.Origin.Y + dy);
-        if (target != AppWindow.Position)
-            AppWindow.Move(target);
-    }
-
-    private void WindowSpace_EndPress(object sender, PointerRoutedEventArgs e)
-    {
-        if (_windowDrag?.Pointer.PointerId == e.Pointer.PointerId)
-            EndWindowDrag();
-    }
-
-    private void EndWindowDrag()
-    {
-        if (_windowDrag is not { } drag)
-            return;
-
-        _windowDrag = null;
-        _HistoryWindowGrid.ReleasePointerCapture(drag.Pointer);
-    }
-
-    private void SetNonClientPointerSource()
-    {
-        RectInt32[] rectArray = [
-            GetElementRect(_SearchArea),
-            GetElementRect(_ButtonArea)
-        ];
-
-        InputNonClientPointerSource nonClientInputSrc = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-        nonClientInputSrc.SetRegionRects(NonClientRegionKind.Passthrough, rectArray);
-    }
-
-    private RectInt32 GetElementRect(FrameworkElement element)
-    {
-        var scale = WindowExtention.GetScaleFactorForPoint(
-            this.AppWindow.Position.X + (this.AppWindow.Size.Width / 2),
-            this.AppWindow.Position.Y + (this.AppWindow.Size.Height / 2));
-        var transform = element.TransformToVisual(null);
-        var bounds = transform.TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
-        RectInt32 rect = GetRect(bounds, scale);
-        return rect;
-    }
-
-    private RectInt32 GetRect(Rect bounds, double scale)
-    {
-        return new RectInt32(
-            _X: (int)Math.Round(bounds.X * scale),
-            _Y: (int)Math.Round(bounds.Y * scale),
-            _Width: (int)Math.Round(bounds.Width * scale),
-            _Height: (int)Math.Round(bounds.Height * scale)
-        );
     }
 
     public void SetTopmost(bool topmost)

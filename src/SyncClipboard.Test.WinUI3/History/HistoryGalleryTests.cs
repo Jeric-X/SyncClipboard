@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -122,6 +123,84 @@ public class HistoryGalleryTests
             Assert.IsInstanceOfType<SolidColorBrush>(brush);
             Assert.AreEqual(1d, brush.Opacity);
             Assert.AreEqual(Windows.UI.Color.FromArgb(255, shade, shade, shade), ((SolidColorBrush)brush).Color);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task WindowDragRegionsLeaveHistoryControlsInteractive()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunDragRegionsAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    private static async Task RunDragRegionsAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var model = fixture.ViewModel;
+        model.Filters.TagOptions.Add(new HistoryTagFilter(null, 1, false, _ => { }));
+        model.Filters.TagOptions.Add(new HistoryTagFilter("Sample", 1, false, _ => { }));
+        var root = await ShowHistoryAsync(model);
+        var window = (HistoryWindow)AppCore.Current.Services.GetRequiredService<IHistoryWindow>();
+        var source = InputNonClientPointerSource.GetForWindowId(window.AppWindow.Id);
+        var categories = (ListView)root.FindName("_Categories");
+        var tags = (ItemsControl)root.FindName("_TagFilterItems");
+        var scroll = (ScrollViewer)root.FindName("_TagFilterScroll");
+        foreach (var compact in new[] { false, true })
+        {
+            model.ShowPreviewPanel = compact;
+            root.UpdateLayout();
+            Assert.IsTrue(Draggable(categories, categories.ActualHeight - 8), "Below the last category");
+            Assert.IsTrue(Draggable((Grid)root.FindName("_TagBar")), "After the last tag");
+            Assert.IsFalse(Draggable((ListViewItem)categories.ContainerFromIndex(0)));
+            foreach (var name in new[] { "_SearchTextBox", "_ButtonArea", "_Transfers", "_ManageCategories", "_TagActions", "_ListView" })
+                Assert.IsFalse(Draggable((FrameworkElement)root.FindName(name)), name);
+            Assert.AreEqual(2, CheckVisibleTags());
+        }
+
+        for (var i = 0; i < 40; i++)
+            model.Filters.TagOptions.Add(new HistoryTagFilter($"Long sample tag {i}", 1, false, _ => { }));
+        root.UpdateLayout();
+        window.ToggleTagBarExpanded();
+        root.UpdateLayout();
+        Assert.IsGreaterThan(0d, scroll.ScrollableHeight);
+        Assert.IsGreaterThan(2, CheckVisibleTags());
+        scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (scroll.VerticalOffset == 0)
+            await Task.Delay(10, timeout.Token);
+        root.UpdateLayout();
+        Assert.IsGreaterThan(0, CheckVisibleTags());
+
+        model.Filters.ShowTagBar = false;
+        root.UpdateLayout();
+        Assert.IsFalse(Draggable((ListView)root.FindName("_ListView"), 8), "List after hiding the tag bar");
+
+        int CheckVisibleTags()
+        {
+            var count = 0;
+            foreach (var tag in Descendants<HistoryFilterButton>(tags))
+            {
+                var y = tag.TransformToVisual(scroll).TransformPoint(default).Y + tag.ActualHeight / 2;
+                if (y < 0 || y >= scroll.ActualHeight)
+                    continue;
+                Assert.IsFalse(Draggable(tag), tag.Content.ToString());
+                count++;
+            }
+            return count;
+        }
+
+        bool Draggable(FrameworkElement element, double? y = null)
+        {
+            var center = new Windows.Foundation.Point(element.ActualWidth / 2, y ?? element.ActualHeight / 2);
+            var point = element.TransformToVisual(root).TransformPoint(center);
+            var xPixel = point.X * root.XamlRoot.RasterizationScale;
+            var yPixel = point.Y * root.XamlRoot.RasterizationScale;
+            bool Contains(RectInt32 r) => xPixel >= r.X && xPixel < r.X + r.Width && yPixel >= r.Y && yPixel < r.Y + r.Height;
+            return source.GetRegionRects(NonClientRegionKind.Caption).Any(Contains)
+                && !source.GetRegionRects(NonClientRegionKind.Passthrough).Any(Contains);
         }
     }
 

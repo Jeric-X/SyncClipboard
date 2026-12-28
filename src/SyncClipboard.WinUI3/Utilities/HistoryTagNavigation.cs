@@ -9,6 +9,8 @@ namespace SyncClipboard.WinUI3.Utilities;
 internal sealed class HistoryTagNavigation
 {
     private readonly HistoryTagLayout layout = new();
+    private readonly List<FrameworkElement> visibleItems = [];
+    internal IReadOnlyList<FrameworkElement> VisibleItems => visibleItems;
 
     internal (bool CanExpand, double MaxHeight) KeepSelectionVisible(ItemsControl items, ScrollViewer scroll, bool expanded = false)
     {
@@ -35,10 +37,15 @@ internal sealed class HistoryTagNavigation
 
     private HistoryTagLayout ReadLayout(ItemsControl items, ScrollViewer scroll)
     {
-        layout.Begin(scroll.VerticalOffset, scroll.ViewportWidth, scroll.ViewportHeight, scroll.ScrollableHeight);
+        var top = scroll.VerticalOffset;
+        var bottom = top + scroll.ViewportHeight;
+        visibleItems.Clear();
+        layout.Begin(top, scroll.ViewportWidth, scroll.ViewportHeight, scroll.ScrollableHeight);
         foreach (var child in GetCandidates(items))
         {
             var bounds = LayoutInformation.GetLayoutSlot(child);
+            if (bounds.Bottom > top && bounds.Top < bottom)
+                visibleItems.Add(child);
             layout.Add((HistoryTagFilter)child.DataContext, bounds.X, bounds.Y, bounds.Width, bounds.Bottom);
         }
         return layout;

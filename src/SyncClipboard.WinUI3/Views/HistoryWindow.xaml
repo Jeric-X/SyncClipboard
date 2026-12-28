@@ -19,10 +19,6 @@
           Background="{ThemeResource HistoryCanvas}"
           PreviewKeyDown="Grid_KeyDown"
           PreviewKeyUp="Grid_KeyUp"
-          PointerMoved="WindowSpace_PointerMoved"
-          PointerReleased="WindowSpace_EndPress"
-          PointerCanceled="WindowSpace_EndPress"
-          PointerCaptureLost="WindowSpace_EndPress"
           KeyboardAcceleratorPlacementMode="Hidden"
           RowDefinitions="Auto,Auto,*"
           ColumnDefinitions="Auto,*">
@@ -746,7 +742,7 @@
                 <ScrollViewer.Resources>
                     <ResourceDictionary Source="ms-appx:///Views/HistoryFilterButtons.xaml" />
                 </ScrollViewer.Resources>
-                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{x:Bind _viewModel.Filters.TagOptions, Mode=OneWay}" LayoutUpdated="TagFilterItems_LayoutUpdated">
+                <ItemsControl x:Name="_TagFilterItems" ItemsSource="{x:Bind _viewModel.Filters.TagOptions, Mode=OneWay}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <toolkit:WrapPanel VerticalSpacing="6" />
@@ -775,7 +771,8 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-            <StackPanel Grid.Column="1"
+            <StackPanel x:Name="_TagActions"
+                        Grid.Column="1"
                         Orientation="Horizontal"
                         Spacing="4"
                         Margin="8,0,0,0"
