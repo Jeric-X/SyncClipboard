@@ -754,23 +754,23 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:HistoryTagFilter">
-                            <ToggleButton Content="{x:Bind Text, Mode=OneWay}"
-                                          Style="{StaticResource HistoryFilterButtonStyle}"
-                                          IsTabStop="False"
-                                          AllowFocusOnInteraction="False"
-                                          IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
-                                          Command="{x:Bind SelectCommand}"
-                                          Background="{ThemeResource HistoryTagFill}"
-                                          Padding="10,4"
-                                          Margin="0,0,6,0"
-                                          MinHeight="28"
-                                          MaxWidth="220"
-                                          FontSize="12"
-                                          ToolTipService.ToolTip="{x:Bind Text, Mode=OneWay}">
-                                <ToggleButton.ContextFlyout>
+                            <controls:HistoryFilterButton Content="{x:Bind Text, Mode=OneWay}"
+                                                          Style="{StaticResource HistoryFilterButtonStyle}"
+                                                          IsTabStop="False"
+                                                          AllowFocusOnInteraction="False"
+                                                          IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                                                          Command="{x:Bind SelectCommand}"
+                                                          Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                          Padding="10,4"
+                                                          Margin="0,0,6,0"
+                                                          MinHeight="28"
+                                                          MaxWidth="220"
+                                                          FontSize="12"
+                                                          ToolTipService.ToolTip="{x:Bind Text, Mode=OneWay}">
+                                <controls:HistoryFilterButton.ContextFlyout>
                                     <MenuFlyout Opening="TagContextFlyout_Opening" />
-                                </ToggleButton.ContextFlyout>
-                            </ToggleButton>
+                                </controls:HistoryFilterButton.ContextFlyout>
+                            </controls:HistoryFilterButton>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

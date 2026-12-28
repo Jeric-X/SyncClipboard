@@ -28,8 +28,6 @@
                     <SolidColorBrush x:Key="HistoryActiveCategory" Color="#E0E0E0" />
                     <SolidColorBrush x:Key="HistoryCanvas" Color="#F3F3F3" />
                     <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
-                    <!--  Precompose the black tint over HistoryCanvas so the transition to a white hover fill never dips darker.  -->
-                    <SolidColorBrush x:Key="HistoryTagFill" Color="#EAEAEA" />
                     <SolidColorBrush x:Key="GalleryButtonFill" Color="#EEFDFDFD" />
                     <SolidColorBrush x:Key="GalleryButtonHover" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="GalleryButtonPressed" Color="#E4E7EA" />
@@ -39,7 +37,6 @@
                     <SolidColorBrush x:Key="HistoryActiveCategory" Color="#404040" />
                     <SolidColorBrush x:Key="HistoryCanvas" Color="#1C1C1C" />
                     <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
-                    <SolidColorBrush x:Key="HistoryTagFill" Color="{DynamicResource SubtleFillColorSecondary}" />
                     <SolidColorBrush x:Key="GalleryButtonFill" Color="#EE252628" />
                     <SolidColorBrush x:Key="GalleryButtonHover" Color="#3E4145" />
                     <SolidColorBrush x:Key="GalleryButtonPressed" Color="#191A1B" />
@@ -849,7 +846,7 @@
                 <ScrollViewer.Styles>
                     <StyleInclude Source="/Views/HistoryFilterButtons.axaml" />
                     <Style Selector="ToggleButton.HistoryFilter:not(:checked):not(:pointerover):not(:pressed):not(:disabled)">
-                        <Setter Property="Background" Value="{DynamicResource HistoryTagFill}" />
+                        <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
                     </Style>
                 </ScrollViewer.Styles>
                 <ItemsControl x:Name="_TagFilterItems" ItemsSource="{Binding Filters.TagOptions}" LayoutUpdated="TagFilterItems_LayoutUpdated">
