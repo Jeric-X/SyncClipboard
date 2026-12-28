@@ -50,6 +50,26 @@ public class HistoryGalleryTests
 
     [TestMethod]
     [TestCategory("PlatformWindows")]
+    public async Task GearOpensSettingsInPlaceAndSelectingACategoryRestoresTheList()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunSettingsAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task ScaleMenuResizesTitleBarAndRowsWithoutChangingListMode()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunScaleAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
     public async Task HistoryUsesSolidCanvasAndSurfacesInBothThemes()
     {
         if (!OperatingSystem.IsWindows())
@@ -72,6 +92,16 @@ public class HistoryGalleryTests
 
     [TestMethod]
     [TestCategory("PlatformWindows")]
+    public async Task FileRowsKeepTheExtensionWithoutRewritingTheTitle()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunFileRowAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
     public async Task SelectedRowOnlyShowsControlsWhileHovered()
     {
         if (!OperatingSystem.IsWindows())
@@ -80,7 +110,7 @@ public class HistoryGalleryTests
         await UITestProcess.RunAsync(RunRowAsync, TestContext.CancellationTokenSource.Token);
     }
 
-    private static async Task<FrameworkElement> ShowHistoryAsync(HistoryViewModel model)
+    private static async Task<Grid> ShowHistoryAsync(HistoryViewModel model)
     {
         // Attach before constructing the window to keep the browser on in-memory rows.
         model.Attach(Mock.Of<IHistoryWindow>());
@@ -91,7 +121,7 @@ public class HistoryGalleryTests
         window.AppWindow.Move(new PointInt32(-32000, -32000));
         // Window-level x:Bind subscriptions start on Activated, even when testing offscreen.
         window.Activate();
-        var root = (FrameworkElement)window.Content;
+        var root = (Grid)((FrameworkElement)window.Content).FindName("_HistoryWindowGrid");
         var list = (ListView)root.FindName("_ListView");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (!list.IsLoaded || model.Browser.IsReloading)
@@ -103,7 +133,7 @@ public class HistoryGalleryTests
     {
         using var fixture = new HistoryControlsFixture();
         fixture.ViewModel.ShowPreviewPanel = true;
-        var root = (Grid)await ShowHistoryAsync(fixture.ViewModel);
+        var root = await ShowHistoryAsync(fixture.ViewModel);
         var list = (ListView)root.FindName("_ListView");
         var preview = (PreviewPanel)root.FindName("_PreviewPanel");
         foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
@@ -151,6 +181,7 @@ public class HistoryGalleryTests
         foreach (var compact in new[] { false, true })
         {
             model.ShowPreviewPanel = compact;
+            model.UiScalePercent = compact ? 80 : 100;
             root.UpdateLayout();
             Assert.IsTrue(Draggable(categories, categories.ActualHeight - 8), "Below the last category");
             Assert.IsTrue(Draggable((Grid)root.FindName("_TagBar")), "After the last tag");
@@ -195,7 +226,7 @@ public class HistoryGalleryTests
         bool Draggable(FrameworkElement element, double? y = null)
         {
             var center = new Windows.Foundation.Point(element.ActualWidth / 2, y ?? element.ActualHeight / 2);
-            var point = element.TransformToVisual(root).TransformPoint(center);
+            var point = element.TransformToVisual(root.XamlRoot.Content).TransformPoint(center);
             var xPixel = point.X * root.XamlRoot.RasterizationScale;
             var yPixel = point.Y * root.XamlRoot.RasterizationScale;
             bool Contains(RectInt32 r) => xPixel >= r.X && xPixel < r.X + r.Width && yPixel >= r.Y && yPixel < r.Y + r.Height;
@@ -232,6 +263,39 @@ public class HistoryGalleryTests
         }
     }
 
+    private static async Task RunSettingsAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var root = await ShowHistoryAsync(fixture.ViewModel);
+        var gear = (Button)root.FindName("_ManageCategories");
+        var categories = (ListView)root.FindName("_Categories");
+        var content = (FrameworkElement)root.FindName("_MainContentGrid");
+        var settings = (FrameworkElement)root.FindName("_HistorySettings");
+        Assert.IsTrue(IsVisible(content));
+        Assert.IsFalse(IsVisible(settings));
+
+        new ButtonAutomationPeer(gear).Invoke();
+        await Task.Yield();
+        root.UpdateLayout();
+        Assert.IsTrue(IsVisible(categories));
+        Assert.IsTrue(IsVisible(gear));
+        Assert.AreEqual(-1, categories.SelectedIndex);
+        Assert.IsFalse(IsVisible(content));
+        Assert.IsTrue(IsVisible(settings));
+
+        var tabs = (SelectorBar)root.FindName("_SettingsTabs");
+        tabs.SelectedItem = (SelectorBarItem)root.FindName("_ShortcutTab");
+        root.UpdateLayout();
+        var shortcuts = (HistoryShortcutSettingsView)root.FindName("_ShortcutsView");
+        Assert.IsTrue(IsVisible(shortcuts));
+        Assert.AreEqual(Enum.GetValues<HistoryShortcutAction>().Length, ((ItemsControl)shortcuts.FindName("_Rows")).Items.Count);
+
+        categories.SelectedIndex = 0;
+        root.UpdateLayout();
+        Assert.IsTrue(IsVisible(content));
+        Assert.IsFalse(IsVisible(settings));
+    }
+
     private static async Task<HistoryListViewItem> AddSelectedItemAsync(FrameworkElement root, HistoryRecordVM record)
     {
         var list = (ListView)root.FindName("_ListView");
@@ -246,6 +310,52 @@ public class HistoryGalleryTests
         return (HistoryListViewItem)list.ContainerFromIndex(0);
     }
 
+    private static RadioMenuFlyoutItem[] MenuOptions(FrameworkElement root, string title)
+    {
+        var flyout = (MenuFlyout)((Button)root.FindName("_MenuButton")).Flyout;
+        var menu = flyout.Items.OfType<MenuFlyoutSubItem>().Single(item => item.Text == title);
+        return menu.Items.OfType<RadioMenuFlyoutItem>().ToArray();
+    }
+
+    private static async Task RunScaleAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var model = fixture.ViewModel;
+        model.Width = 1100;
+        model.Height = 660;
+        var root = await ShowHistoryAsync(model);
+        var titleBar = (FrameworkElement)root.FindName("_TitleBar");
+        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        {
+            Type = ProfileType.Text, Hash = new string('D', 64), Text = "Sample", Timestamp = DateTime.UtcNow
+        }));
+        var scales = MenuOptions(root, Strings.HistoryUiScale);
+        var modes = MenuOptions(root, Strings.HistoryListMode);
+        var mode = modes.Single(item => item.IsChecked);
+        Assert.AreEqual(11, scales.Length);
+        Assert.AreEqual("100%", scales.Single(item => item.IsChecked).Text);
+
+        // Measure in window coordinates so the ancestor's scale is included.
+        double DisplayHeight(FrameworkElement element) => element.TransformToVisual(root.XamlRoot.Content)
+            .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight)).Height;
+
+        var titleHeight = DisplayHeight(titleBar);
+        var rowHeight = DisplayHeight(row);
+        Assert.IsGreaterThan(0, titleHeight);
+        Assert.IsGreaterThan(0, rowHeight);
+        foreach (var percent in new[] { 50, 200, 100 })
+        {
+            var option = scales.Single(item => item.Text == $"{percent}%");
+            new MenuFlyoutItemAutomationPeer(option).Invoke();
+            await Task.Yield();
+            root.UpdateLayout();
+            Assert.AreSame(option, scales.Single(item => item.IsChecked));
+            Assert.AreSame(mode, modes.Single(item => item.IsChecked));
+            Assert.AreEqual(titleHeight * percent / 100, DisplayHeight(titleBar), 1);
+            Assert.AreEqual(rowHeight * percent / 100, DisplayHeight(row), 1);
+        }
+    }
+
     private static async Task RunListModeAsync()
     {
         using var fixture = new HistoryControlsFixture();
@@ -255,9 +365,7 @@ public class HistoryGalleryTests
         {
             Type = ProfileType.Text, Hash = new string('C', 64), Text = "First\r\nSecond", Timestamp = DateTime.UtcNow
         }));
-        var flyout = (MenuFlyout)((Button)root.FindName("_MenuButton")).Flyout;
-        var menu = flyout.Items.OfType<MenuFlyoutSubItem>().Single(item => item.Text == Strings.HistoryListMode);
-        var options = menu.Items.OfType<RadioMenuFlyoutItem>().ToArray();
+        var options = MenuOptions(root, Strings.HistoryListMode);
         var summary = Descendants<TextBlock>(row).Single(label => label.Text.Contains("First"));
         Assert.AreEqual(Strings.HistoryListSingleLineWhenPreview, options.Single(item => item.IsChecked).Text);
         foreach (var (mode, text) in model.ListModeOptions)
@@ -277,20 +385,46 @@ public class HistoryGalleryTests
         }
     }
 
+    private static async Task RunFileRowAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        fixture.ViewModel.ListMode = HistoryListMode.MultiLine;
+        var root = await ShowHistoryAsync(fixture.ViewModel);
+        var name = "project-" + new string('w', 240) + "-2025.pdf";
+        var record = new HistoryRecordVM(new HistoryRecord
+        {
+            Type = ProfileType.File, Hash = new string('F', 64), Text = name, Title = "title-" + name, Timestamp = DateTime.UtcNow
+        });
+        var row = await AddSelectedItemAsync(root, record);
+        var labels = Descendants<TextBlock>(row).Select(label => label.Text).ToArray();
+        var file = labels.Single(text => text.StartsWith("project-", StringComparison.Ordinal));
+        Assert.Contains("...", file);
+        Assert.EndsWith(".pdf", file);
+        Assert.Contains(record.Title!, labels);
+        Assert.AreEqual(name, record.Text);
+    }
+
     private static async Task RunRowAsync()
     {
         using var fixture = new HistoryControlsFixture();
         var root = await ShowHistoryAsync(fixture.ViewModel);
+        var text = new string('A', 240);
         var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
         {
-            Type = ProfileType.Text, Hash = new string('B', 64), Text = "Sample", Timestamp = DateTime.UtcNow
+            Type = ProfileType.Text, Hash = new string('B', 64), Text = text, Timestamp = DateTime.UtcNow
         }));
         var actions = Descendants<RecordControlBar>(row).Single();
+        var summary = Descendants<TextBlock>(row).Single(label => label.Text == text);
+        var contentWidth = summary.ActualWidth;
+        var rowHeight = row.ActualHeight;
         Assert.IsTrue(row.IsSelected);
         Assert.IsFalse(IsVisible(actions));
         row.ShowActions(true);
         root.UpdateLayout();
         Assert.IsTrue(IsVisible(actions));
+        Assert.AreEqual(contentWidth, summary.ActualWidth);
+        Assert.AreEqual(rowHeight, row.ActualHeight);
+        Assert.IsLessThan(contentWidth, actions.TransformToVisual(summary).TransformPoint(default).X);
         row.ShowActions(false);
         Assert.IsTrue(row.IsSelected);
         Assert.IsFalse(IsVisible(actions));
@@ -308,6 +442,7 @@ public class HistoryGalleryTests
             Type = ProfileType.Image,
             Hash = new string('A', 64),
             Title = "Image",
+            Text = "clip.png",
             Size = 1024,
             Timestamp = DateTime.UtcNow
         });
@@ -341,11 +476,16 @@ public class HistoryGalleryTests
         tile.ShowActions(false);
         Assert.IsFalse(IsVisible(star));
         var labels = Descendants<TextBlock>(tile).ToArray();
+        var name = labels.Single(label => label.Text == "Image");
         var size = labels.Single(label => label.Text == "1 KB");
         var time = labels.Single(label => label.Text == record.RelativeTime);
+        Assert.IsTrue(name.TransformToVisual(size).TransformPoint(default).Y < 0);
         Assert.IsTrue(size.TransformToVisual(tile).TransformPoint(default).X
             < time.TransformToVisual(tile).TransformPoint(default).X);
+        record.Title = "";
         record.Size = 2048;
+        root.UpdateLayout();
+        Assert.AreEqual("clip.png", name.Text);
         Assert.AreEqual("2 KB", size.Text);
         var upload = Descendants<Button>(tile).Single(button => button.Command == model.Transfers.UploadLocalHistoryCommand);
         Assert.AreSame(record, upload.CommandParameter);

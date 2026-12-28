@@ -1073,6 +1073,9 @@ Shift + 左键：选中连续范围</value>
   <data name="HistoryFilterLink" xml:space="preserve">
     <value>链接</value>
   </data>
+  <data name="HistoryCategories" xml:space="preserve">
+    <value>分类</value>
+  </data>
   <data name="HistoryCategoryManage" xml:space="preserve">
     <value>管理分类</value>
   </data>
@@ -1106,8 +1109,8 @@ Shift + 左键：选中连续范围</value>
   <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
     <value>预览时单行</value>
   </data>
-  <data name="FontScale" xml:space="preserve">
-    <value>字体缩放</value>
+  <data name="HistoryUiScale" xml:space="preserve">
+    <value>界面缩放</value>
   </data>
   <data name="SortByLastAccessed" xml:space="preserve">
     <value>按最后复制时间排序</value>

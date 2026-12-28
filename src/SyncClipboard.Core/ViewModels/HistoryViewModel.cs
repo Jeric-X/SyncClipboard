@@ -83,6 +83,9 @@ public sealed partial class HistoryViewModel : ObservableObject
         Clipboard.Attach(window, ScrollToTop);
     }
 
+    public HistoryShortcutSettingsViewModel CreateShortcutSettings(IMainWindowDialog messages) =>
+        new(_configManager, messages);
+
     public HistoryDialogs CreateDialogs(IMainWindowDialog messages, Action restoreFocus) =>
         new(this, historyManager, messages, restoreFocus);
 

@@ -4,7 +4,6 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:ui="using:FluentAvalonia.UI.Controls"
-             xmlns:local="using:SyncClipboard.Desktop.Views"
              xmlns:vm="using:SyncClipboard.Core.ViewModels"
              xmlns:i18n="using:SyncClipboard.Core.I18n"
              d:DesignWidth="800"
@@ -14,25 +13,6 @@
     <Design.DataContext>
         <vm:HistorySettingViewModel />
     </Design.DataContext>
-    <UserControl.Resources>
-        <local:HotkeyEditDialog x:Key="HotkeyEditor"
-                                Hotkey="{Binding EditingShortcut, Mode=TwoWay}"
-                                IsError="{Binding ShortcutHasError, Mode=OneWay}"
-                                IsPrimaryButtonEnabled="{Binding CanSaveShortcut, Mode=OneWay}"
-                                SaveCommand="{Binding SaveShortcutCommand, Mode=OneWay}"
-                                ErrorMessage="{Binding ShortcutErrorMessage, Mode=OneWay}" />
-    </UserControl.Resources>
-    <UserControl.Styles>
-        <Style Selector="Button.HistoryShortcutAction">
-            <Setter Property="Theme" Value="{StaticResource DateTimeFlyoutButtonStyle}" />
-            <Setter Property="Height" Value="32" />
-            <Setter Property="Width" Value="32" />
-            <Setter Property="FontSize" Value="18" />
-        </Style>
-        <Style Selector="Button.HistoryShortcutAction:disabled">
-            <Setter Property="Opacity" Value="0.4" />
-        </Style>
-    </UserControl.Styles>
     <StackPanel Spacing="10">
         <ui:FASettingsExpander Header="{x:Static i18n:Strings.ClipboardHistory}" Description="{x:Static i18n:Strings.HistoryPanelHotkeyDescription}" IsExpanded="True">
             <ui:FASettingsExpander.IconSource>
@@ -110,34 +90,6 @@
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
             </ui:FASettingsExpander.Items>
-        </ui:FASettingsExpander>
-        <ui:FASettingsExpander Header="{x:Static i18n:Strings.HistoryShortcutSettings}" IsExpanded="False" ItemsSource="{Binding ShortcutSettings}">
-            <ui:FASettingsExpander.IconSource>
-                <ui:FAFontIconSource Glyph="&#xE765;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-            </ui:FASettingsExpander.IconSource>
-            <ui:FASettingsExpander.Footer>
-                <Button Content="{x:Static i18n:Strings.ResetAllHistoryKeyboardShortcuts}" Command="{Binding ResetHistoryShortcutsCommand}" />
-            </ui:FASettingsExpander.Footer>
-            <ui:FASettingsExpander.ItemTemplate>
-                <DataTemplate x:DataType="vm:HistoryShortcutSetting">
-                    <ui:FASettingsExpanderItem Content="{Binding Name}">
-                        <ui:FASettingsExpanderItem.Footer>
-                            <StackPanel Orientation="Horizontal">
-                                <local:HotkeyViewer Margin="5,0,10,0" Hotkey="{Binding Hotkey}" />
-                                <Button Classes="HistoryShortcutAction" ToolTip.Tip="{x:Static i18n:Strings.Edit}" Click="EditShortcutClick">
-                                    <ui:FAFontIcon Glyph="&#xE70F;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-                                </Button>
-                                <Button Classes="HistoryShortcutAction"
-                                        ToolTip.Tip="{x:Static i18n:Strings.ResetToDefault}"
-                                        Click="ResetShortcutClick"
-                                        IsEnabled="{Binding IsModified}">
-                                    <ui:FAFontIcon Glyph="&#xE7A7;" FontFamily="{StaticResource SymbolThemeFontFamily}" />
-                                </Button>
-                            </StackPanel>
-                        </ui:FASettingsExpanderItem.Footer>
-                    </ui:FASettingsExpanderItem>
-                </DataTemplate>
-            </ui:FASettingsExpander.ItemTemplate>
         </ui:FASettingsExpander>
         <ui:FASettingsExpander Header="{x:Static i18n:Strings.HistoryWindowMouseOperations}" IsExpanded="True">
             <ui:FASettingsExpander.IconSource>

@@ -68,8 +68,14 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SelectedOption))]
     private HistoryCategoryOption selected;
 
-    public bool IsTransferring => Selected.Kind == HistoryFilterType.Transferring;
-    public HistoryCategoryOption? SelectedOption => IsTransferring ? null : Selected;
+    // Settings is a sidebar destination, not a history filter. Keep the last query alive behind it.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsOpen), nameof(SelectedOption), nameof(IsTransferring))]
+    private HistoryCategoryManagerViewModel? categorySettings;
+
+    public bool IsSettingsOpen => CategorySettings is not null;
+    public bool IsTransferring => !IsSettingsOpen && Selected.Kind == HistoryFilterType.Transferring;
+    public HistoryCategoryOption? SelectedOption => IsSettingsOpen || IsTransferring ? null : Selected;
     public bool IsImageOnly => !Selected.IncludeLinks && Selected.Types == ProfileTypeFilter.Image;
 
     private HistoryCategoryOption DefaultOption =>
@@ -83,16 +89,27 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         changed();
     }
 
+    [RelayCommand]
+    private void ShowSettings() => CategorySettings ??= new(this);
+
+    internal void CloseSettings() => CategorySettings = null;
+
+    public void Select(HistoryCategoryOption option)
+    {
+        Selected = option;
+        CloseSettings();
+    }
+
     public void SelectBuiltIn(HistoryFilterType kind) =>
-        Selected = kind == HistoryFilterType.Transferring ? Transfers : builtIns.First(option => option.Kind == kind);
+        Select(kind == HistoryFilterType.Transferring ? Transfers : builtIns.First(option => option.Kind == kind));
 
     [RelayCommand]
-    private void ShowTransfers() => Selected = Transfers;
+    private void ShowTransfers() => Select(Transfers);
 
     internal void Navigate(int delta)
     {
         var index = IsTransferring ? (delta > 0 ? -1 : 0) : Options.IndexOf(Selected);
-        Selected = Options[(index + delta + Options.Count) % Options.Count];
+        Select(Options[(index + delta + Options.Count) % Options.Count]);
     }
 
     private List<HistoryCategoryOption> OrderedOptions(HistoryWindowConfig settings)
@@ -140,7 +157,7 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
 
     private HistoryCategoryOption ResolveSelection(ObservableCollection<HistoryCategoryOption> previous, bool preferNeighbor)
     {
-        if (IsTransferring)
+        if (Selected.Kind == HistoryFilterType.Transferring)
             return Transfers;
 
         var visible = Options.ToDictionary(item => item.OrderKey);
@@ -167,6 +184,7 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         if (settings.CategoryOrder.SequenceEqual(order))
             return;
         Persist(settings with { CategoryOrder = order });
+        CategorySettings?.Reload();
     }
 
     internal void SaveLayout(IReadOnlyList<HistoryCategoryRow> rows)
@@ -249,5 +267,6 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         };
         Persist(settings);
         Refresh(settings);
+        CategorySettings?.Reload();
     }
 }

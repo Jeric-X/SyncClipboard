@@ -1073,6 +1073,9 @@ This operation cannot be undone.</value>
   <data name="HistoryFilterLink" xml:space="preserve">
     <value>Links</value>
   </data>
+  <data name="HistoryCategories" xml:space="preserve">
+    <value>Categories</value>
+  </data>
   <data name="HistoryCategoryManage" xml:space="preserve">
     <value>Manage categories</value>
   </data>
@@ -1106,8 +1109,8 @@ This operation cannot be undone.</value>
   <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
     <value>Single line when preview is open</value>
   </data>
-  <data name="FontScale" xml:space="preserve">
-    <value>Font Scale</value>
+  <data name="HistoryUiScale" xml:space="preserve">
+    <value>Interface scale</value>
   </data>
   <data name="SortByLastAccessed" xml:space="preserve">
     <value>Sort by Last Accessed</value>

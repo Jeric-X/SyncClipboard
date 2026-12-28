@@ -1,19 +1,11 @@
-﻿<ui:FAContentDialog x:Class="SyncClipboard.Desktop.Views.HistoryCategoryManagerDialog"
-                    xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:ui="using:FluentAvalonia.UI.Controls"
-                    xmlns:vm="using:SyncClipboard.Core.ViewModels"
-                    xmlns:i18n="using:SyncClipboard.Core.I18n"
-                    x:DataType="vm:HistoryCategoryManagerViewModel"
-                    CloseButtonText="{x:Static i18n:Strings.HistoryCategoryDone}">
-    <ui:FAContentDialog.Resources>
-        <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
-        <x:Double x:Key="ContentDialogMaxWidth">396</x:Double>
-    </ui:FAContentDialog.Resources>
-    <ui:FAContentDialog.Styles>
-        <Style Selector="ui|FAContentDialog /template/ Border#BackgroundElement">
-            <Setter Property="Width" Value="{Binding $parent[ui:FAContentDialog].Bounds.Width}" />
-        </Style>
+﻿<UserControl x:Class="SyncClipboard.Desktop.Views.HistoryCategorySettingsView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             xmlns:vm="using:SyncClipboard.Core.ViewModels"
+             xmlns:i18n="using:SyncClipboard.Core.I18n"
+             x:DataType="vm:HistoryCategoryManagerViewModel">
+    <UserControl.Styles>
         <Style Selector="ListBoxItem">
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="Padding" Value="0" />
@@ -21,31 +13,14 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Focusable" Value="False" />
         </Style>
-    </ui:FAContentDialog.Styles>
-    <ui:FAContentDialog.Title>
-        <Grid ColumnDefinitions="*,Auto" Width="{Binding #_Card.Bounds.Width}">
-            <TextBlock FontSize="19"
-                       FontWeight="SemiBold"
-                       VerticalAlignment="Center"
-                       Text="{x:Static i18n:Strings.HistoryCategoryManage}" />
-            <Button Grid.Column="1"
-                    Click="Action_Click"
-                    CommandParameter="{x:Static vm:HistoryCategoryRequest.Create}"
-                    CornerRadius="7"
-                    Padding="10,5"
-                    AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryNew}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                   Glyph="&#xE710;"
-                                   FontSize="13"
-                                   VerticalAlignment="Center" />
-                    <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryNew}" FontSize="13" />
-                </StackPanel>
-            </Button>
-        </Grid>
-    </ui:FAContentDialog.Title>
-    <StackPanel Spacing="8">
-        <Border x:Name="_Card"
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16">
+        <TextBlock FontSize="15"
+                   FontWeight="SemiBold"
+                   Margin="0,0,0,8"
+                   Text="{x:Static i18n:Strings.HistoryCategoryManage}" />
+        <Border Grid.Row="1"
+                VerticalAlignment="Top"
                 CornerRadius="10"
                 Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                 Padding="4">
@@ -53,7 +28,8 @@
                 <ListBox x:Name="_Rows"
                          ItemsSource="{Binding Rows}"
                          Background="Transparent"
-                         MaxHeight="284"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
                          BorderThickness="0"
                          Padding="0"
                          Focusable="False">
@@ -131,14 +107,18 @@
                 </Canvas>
             </Grid>
         </Border>
-        <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryFallback}"
+        <TextBlock Grid.Row="2"
+                   Margin="0,8,0,0"
+                   Text="{x:Static i18n:Strings.HistoryCategoryFallback}"
                    FontSize="12"
                    Opacity="0.7"
                    TextWrapping="Wrap"
                    IsVisible="{Binding ShowFallback}" />
-        <TextBlock Text="{Binding Error}"
+        <TextBlock Grid.Row="3"
+                   Margin="0,8,0,0"
+                   Text="{Binding Error}"
                    TextWrapping="Wrap"
                    Foreground="{DynamicResource SystemFillColorCriticalBrush}"
                    IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-    </StackPanel>
-</ui:FAContentDialog>
+    </Grid>
+</UserControl>

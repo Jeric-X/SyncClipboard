@@ -61,13 +61,12 @@ public partial class HistoryViewModel
 
         if (key == Key.Esc)
         {
-            ClearQuickActionHints();
-            if (Selection.IsMultiSelecting)
-                Selection.ExitMultiSelect();
-            else
-                window?.Hide();
+            HandleEscape();
             return true;
         }
+
+        if (Filters.Categories.IsSettingsOpen)
+            return false;
 
         pressedModifiers?.IntersectWith(modifiers.Keys);
         var isModifier = key is Key.Ctrl or Key.Shift or Key.Alt or Key.Meta;
@@ -84,6 +83,24 @@ public partial class HistoryViewModel
         }
 
         return DispatchHistoryHotkey(new Hotkey([.. modifiers.Keys, key]), modifiers, isModifier);
+    }
+
+    private void HandleEscape()
+    {
+        ClearQuickActionHints();
+        if (Filters.Categories.IsSettingsOpen)
+        {
+            Filters.Categories.CloseSettings();
+            window?.FocusSearch();
+        }
+        else if (Selection.IsMultiSelecting)
+        {
+            Selection.ExitMultiSelect();
+        }
+        else
+        {
+            window?.Hide();
+        }
     }
 
     private bool DispatchHistoryHotkey(Hotkey hotkey, Hotkey modifiers, bool isModifier)

@@ -18,7 +18,8 @@ public class HistoryShortcutSettingTests
     private ConfigurationTestServices configurationServices = null!;
     private ServiceProvider services = null!;
     private RemoteClipboardServerFactory factory = null!;
-    private HistorySettingViewModel viewModel = null!;
+    private HistorySettingViewModel mainSettings = null!;
+    private HistoryShortcutSettingsViewModel viewModel = null!;
     private Mock<IMainWindowDialog> dialog = null!;
 
     [TestInitialize]
@@ -34,18 +35,62 @@ public class HistoryShortcutSettingTests
             .AddSingleton<AccountManager>()
             .BuildServiceProvider();
         factory = new RemoteClipboardServerFactory(services);
-        // Clearing history is outside these settings tests, so no history database is required.
         dialog = new Mock<IMainWindowDialog>();
-        viewModel = new HistorySettingViewModel(config, null!, dialog.Object, factory, Mock.Of<IHistoryExportDialog>(), Mock.Of<IHistoryImportDialog>());
+        viewModel = new HistoryShortcutSettingsViewModel(config, dialog.Object);
+        // Clearing history is outside these settings tests, so no history database is required.
+        mainSettings = new HistorySettingViewModel(config, null!, Mock.Of<IMainWindowDialog>(), factory,
+            Mock.Of<IHistoryExportDialog>(), Mock.Of<IHistoryImportDialog>());
     }
 
     [TestCleanup]
     public void Cleanup()
     {
+        viewModel.Dispose();
         factory.Dispose();
         services.Dispose();
         configurationServices.Dispose();
         Directory.Delete(directory, true);
+    }
+
+    [TestMethod]
+    public async Task ClosingHistoryWindowStopsUpdatesAndCancelsPendingReset()
+    {
+        config.SetConfig(new HistoryShortcutConfig { Shortcuts = { [HistoryShortcutAction.Search] = new Hotkey(Key.F3) } });
+        var oldRow = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.Search);
+        var confirmation = new TaskCompletionSource<bool>();
+        dialog.Setup(owner => owner.ShowConfirmationAsync(Strings.ResetAllHistoryKeyboardShortcuts,
+            Strings.ResetAllHistoryKeyboardShortcutsConfirmMessage)).Returns(confirmation.Task);
+
+        var reset = viewModel.ResetHistoryShortcutsCommand.ExecuteAsync(null);
+        viewModel.Dispose();
+        viewModel = new HistoryShortcutSettingsViewModel(config, Mock.Of<IMainWindowDialog>());
+        var newRow = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.Search);
+        Assert.AreEqual(new Hotkey(Key.F3), newRow.Hotkey);
+        viewModel.BeginEditShortcut(newRow);
+        viewModel.EditingShortcut = new Hotkey(Key.F4);
+        viewModel.SaveShortcutCommand.Execute(null);
+        confirmation.SetResult(true);
+        await reset;
+
+        Assert.AreEqual(new Hotkey(Key.F3), oldRow.Hotkey);
+        Assert.AreEqual(new Hotkey(Key.F4), newRow.Hotkey);
+        Assert.AreEqual(HistoryShortcutAction.Search, config.GetConfig<HistoryShortcutConfig>().Match(new Hotkey(Key.F4)));
+    }
+
+    [TestMethod]
+    public async Task EditingPrefixRefreshesMainSettingsHintAndPreservesQuickAction()
+    {
+        mainSettings.QuickAction = mainSettings.QuickActions.Single(action => action.Key == HistoryQuickAction.Copy);
+        var originalHint = mainSettings.QuickActionDescription;
+        var prefix = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.QuickActionPrefix);
+        viewModel.BeginEditShortcut(prefix);
+        viewModel.EditingShortcut = Hotkey.Nothing;
+        viewModel.SaveShortcutCommand.Execute(null);
+
+        Assert.AreEqual(Strings.HistoryQuickActionWithoutPrefixDescription, mainSettings.QuickActionDescription);
+        await viewModel.ResetShortcutCommand.ExecuteAsync(prefix);
+        Assert.AreEqual(originalHint, mainSettings.QuickActionDescription);
+        Assert.AreEqual(HistoryQuickAction.Copy, config.GetConfig<HistoryShortcutConfig>().QuickAction);
     }
 
     [TestMethod]
@@ -190,9 +235,9 @@ public class HistoryShortcutSettingTests
         viewModel.BeginEditShortcut(setting);
         viewModel.EditingShortcut = new Hotkey(Key.F3);
         viewModel.SaveShortcutCommand.Execute(null);
-        var mouseAction = viewModel.MouseActions.Single(option => option.Key == HistoryMouseAction.ExecuteRecommendedAction);
-        viewModel.DoubleClickAction = mouseAction;
-        viewModel.MiddleClickAction = mouseAction;
+        var mouseAction = mainSettings.MouseActions.Single(option => option.Key == HistoryMouseAction.ExecuteRecommendedAction);
+        mainSettings.DoubleClickAction = mouseAction;
+        mainSettings.MiddleClickAction = mouseAction;
 
         var saved = config.GetConfig<HistoryShortcutConfig>();
         Assert.AreEqual(HistoryShortcutAction.ExecuteRecommendedAction, saved.Match(new Hotkey(Key.F3)));
@@ -204,8 +249,8 @@ public class HistoryShortcutSettingTests
             Strings.ResetAllHistoryKeyboardShortcutsConfirmMessage)).ReturnsAsync(true);
         await viewModel.ResetHistoryShortcutsCommand.ExecuteAsync(null);
         Assert.AreEqual(Hotkey.Nothing, setting.Hotkey);
-        Assert.AreEqual(HistoryMouseAction.ExecuteRecommendedAction, viewModel.DoubleClickAction.Key);
-        Assert.AreEqual(HistoryMouseAction.ExecuteRecommendedAction, viewModel.MiddleClickAction.Key);
+        Assert.AreEqual(HistoryMouseAction.ExecuteRecommendedAction, mainSettings.DoubleClickAction.Key);
+        Assert.AreEqual(HistoryMouseAction.ExecuteRecommendedAction, mainSettings.MiddleClickAction.Key);
     }
 
     [TestMethod]
@@ -213,9 +258,9 @@ public class HistoryShortcutSettingTests
     {
         CollectionAssert.AreEqual(
             new[] { HistoryMouseAction.Copy, HistoryMouseAction.CopyAndPaste, HistoryMouseAction.ExecuteRecommendedAction },
-            viewModel.MouseActions.Select(option => option.Key).ToArray());
-        viewModel.DoubleClickAction = viewModel.MouseActions.Single(option => option.Key == HistoryMouseAction.CopyAndPaste);
-        viewModel.MiddleClickAction = viewModel.MouseActions.Single(option => option.Key == HistoryMouseAction.Copy);
+            mainSettings.MouseActions.Select(option => option.Key).ToArray());
+        mainSettings.DoubleClickAction = mainSettings.MouseActions.Single(option => option.Key == HistoryMouseAction.CopyAndPaste);
+        mainSettings.MiddleClickAction = mainSettings.MouseActions.Single(option => option.Key == HistoryMouseAction.Copy);
         var saved = config.GetConfig<HistoryShortcutConfig>();
         Assert.AreEqual(HistoryMouseAction.CopyAndPaste, saved.DoubleClickAction);
         Assert.AreEqual(HistoryMouseAction.Copy, saved.MiddleClickAction);
@@ -230,8 +275,8 @@ public class HistoryShortcutSettingTests
             Strings.ResetAllHistoryKeyboardShortcutsConfirmMessage)).ReturnsAsync(true);
         await viewModel.ResetHistoryShortcutsCommand.ExecuteAsync(null);
         Assert.AreEqual(new Hotkey(Key.Alt, Key.Enter), setting.Hotkey);
-        Assert.AreEqual(HistoryMouseAction.CopyAndPaste, viewModel.DoubleClickAction.Key);
-        Assert.AreEqual(HistoryMouseAction.Copy, viewModel.MiddleClickAction.Key);
+        Assert.AreEqual(HistoryMouseAction.CopyAndPaste, mainSettings.DoubleClickAction.Key);
+        Assert.AreEqual(HistoryMouseAction.Copy, mainSettings.MiddleClickAction.Key);
         Assert.IsEmpty(config.GetConfig<HistoryShortcutConfig>().Shortcuts);
         Assert.IsTrue(viewModel.ShortcutSettings.All(row => !row.IsModified));
     }
@@ -318,7 +363,7 @@ public class HistoryShortcutSettingTests
         Assert.AreEqual(Hotkey.Nothing, setting.Hotkey);
         Assert.IsFalse(setting.IsModified);
         Assert.AreEqual(Hotkey.Nothing, config.GetConfig<HistoryShortcutConfig>().GetShortcut(HistoryShortcutAction.Copy));
-        Assert.AreEqual(HistoryMouseAction.ExecuteRecommendedAction, viewModel.DoubleClickAction.Key);
+        Assert.AreEqual(HistoryMouseAction.ExecuteRecommendedAction, mainSettings.DoubleClickAction.Key);
         dialog.VerifyNoOtherCalls();
     }
 }

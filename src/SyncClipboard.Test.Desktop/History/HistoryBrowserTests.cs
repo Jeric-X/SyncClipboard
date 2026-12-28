@@ -97,7 +97,7 @@ public class HistoryBrowserTests
     [TestMethod]
     [DataRow(512)]
     [DataRow(850)]
-    public async Task RowActionsOnlyAppearOnHoverWithoutMovingTheTime(int width)
+    public async Task RowActionsOverlayContentOnHoverWithoutChangingLayout(int width)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -117,10 +117,13 @@ public class HistoryBrowserTests
                 window.UpdateLayout();
                 var row = list.ContainerFromItem(record)!;
                 var time = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == record.RelativeTime);
+                var summary = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == record.Text);
                 var actions = row.GetVisualDescendants().OfType<RecordControlBar>().Single();
                 Assert.IsTrue(time.IsEffectivelyVisible);
                 Assert.IsFalse(actions.IsEffectivelyVisible);
                 var position = time.TranslatePoint(default, list)!.Value;
+                var contentSize = summary.Bounds.Size;
+                var rowHeight = row.Bounds.Height;
 
                 list.SelectedItem = record;
                 window.UpdateLayout();
@@ -128,6 +131,9 @@ public class HistoryBrowserTests
                 window.MouseMove(row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value);
                 window.UpdateLayout();
                 Assert.IsTrue(actions.IsEffectivelyVisible);
+                Assert.AreEqual(contentSize, summary.Bounds.Size);
+                Assert.AreEqual(rowHeight, row.Bounds.Height);
+                Assert.IsLessThan(contentSize.Width, actions.TranslatePoint(default, summary)!.Value.X);
                 Assert.IsLessThan(position.X, actions.TranslatePoint(new Point(actions.Bounds.Width, 0), list)!.Value.X);
                 Assert.AreEqual(position, time.TranslatePoint(default, list)!.Value);
                 window.MouseMove(default);
@@ -446,7 +452,7 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
-    public async Task CategoryManagerTogglesDragsAndEditsHiddenRows()
+    public async Task SettingsManageCategoryOrderAndVisibilityWhileSidebarStaysInteractive()
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -454,16 +460,18 @@ public class HistoryBrowserTests
         var editor = model.Filters.CreateCategoryEditor();
         editor.Name = "Bookmarks";
         Assert.IsTrue(editor.TrySave(), editor.Error);
-        var rule = model.Filters.Categories.Selected.Custom!;
         await fixture.ReloadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
-            var owner = new Window { Width = 720, Height = 600 };
-            var manager = new HistoryCategoryManagerViewModel(model.Filters.Categories);
-            var dialog = new HistoryCategoryManagerDialog(manager);
-            var list = dialog.FindControl<ListBox>("_Rows")!;
+            var owner = new HistoryWindow(model, fixture.Logger.Object) { Width = 850, Height = 600 };
+            var gear = owner.FindControl<Button>("_ManageCategories")!;
+            var categories = owner.FindControl<ListBox>("_Categories")!;
+            var settings = owner.FindControl<Border>("_HistorySettings")!;
+            var content = owner.FindControl<Grid>("_MainContentGrid")!;
+            var section = owner.FindControl<HistoryCategorySettingsView>("_CategorySettingsView")!;
+            var list = section.FindControl<ListBox>("_Rows")!;
             Point Center(Control element) => element.TranslatePoint(new Rect(element.Bounds.Size).Center, owner)!.Value;
             void Click(Control element)
             {
@@ -475,9 +483,14 @@ public class HistoryBrowserTests
             try
             {
                 owner.Show();
-                var result = dialog.ShowAsync(owner);
                 Dispatcher.UIThread.RunJobs();
+                Click(gear);
                 owner.UpdateLayout();
+                Assert.IsTrue(settings.IsEffectivelyVisible);
+                Assert.IsFalse(content.IsEffectivelyVisible);
+                Assert.IsTrue(categories.IsEffectivelyVisible);
+                Assert.AreEqual(-1, categories.SelectedIndex);
+                Assert.IsFalse(model.HasModalOperation);
                 var checks = list.GetVisualDescendants().OfType<CheckBox>().ToArray();
                 Click(checks.Single(check => check.DataContext is HistoryCategoryRow { Option.IsCustom: true }));
                 Assert.IsFalse(model.Filters.Categories.Options.Any(option => option.IsCustom));
@@ -490,16 +503,87 @@ public class HistoryBrowserTests
                 owner.MouseUp(to, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(HistoryFilterType.Link, model.Filters.Categories.Options[0].Kind);
-                var edit = list.GetVisualDescendants().OfType<Button>().Single(button =>
-                    button.CommandParameter is HistoryCategoryRequest.Edit { Rule: not null });
-                Click(edit);
-                await result.WaitAsync(TimeSpan.FromSeconds(5), token);
-                Assert.AreEqual(rule.Id, (manager.Next as HistoryCategoryRequest.Edit)?.Rule?.Id);
+                var tabs = owner.FindControl<TabControl>("_SettingsTabs")!;
+                Click(tabs.ContainerFromIndex(1)!);
+                owner.UpdateLayout();
+                Assert.IsTrue(owner.FindControl<HistoryShortcutSettingsView>("_ShortcutsView")!.IsEffectivelyVisible);
+                Click(categories.ContainerFromIndex(0)!);
+                Assert.IsTrue(content.IsEffectivelyVisible);
+                Assert.IsFalse(settings.IsEffectivelyVisible);
+                Assert.AreEqual(HistoryFilterType.Link, model.Filters.SelectedFilter);
+                Click(gear);
+                Assert.AreEqual(0, tabs.SelectedIndex);
+                Assert.IsTrue(model.HandleKeyPress(Core.Models.Keyboard.Key.Esc, Core.Models.Keyboard.Hotkey.Nothing));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(settings.IsEffectivelyVisible);
+                Assert.AreEqual(HistoryFilterType.Link, model.Filters.SelectedFilter);
                 await fixture.ReloadAsync();
             }
             finally
             {
                 owner.Close();
+                owner.Content = null;
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task SettingsRecordAndResetAHistoryShortcutWithoutLeavingThePage()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var owner = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
+
+            void Click(Button button)
+            {
+                owner.UpdateLayout();
+                var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, owner)!.Value;
+                owner.MouseMove(point);
+                owner.MouseDown(point, MouseButton.Left);
+                owner.MouseUp(point, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            try
+            {
+                owner.Show();
+                Dispatcher.UIThread.RunJobs();
+                Click(owner.FindControl<Button>("_ManageCategories")!);
+                owner.FindControl<TabControl>("_SettingsTabs")!.SelectedIndex = 1;
+                Dispatcher.UIThread.RunJobs();
+                var section = owner.FindControl<HistoryShortcutSettingsView>("_ShortcutsView")!;
+                var rows = section.FindControl<ItemsControl>("_Rows")!;
+                Assert.AreEqual(Enum.GetValues<HistoryShortcutAction>().Length, rows.ItemCount);
+                Button SearchAction(string name) => rows.GetVisualDescendants().OfType<Button>().Single(button =>
+                    button.DataContext is HistoryShortcutSetting { Action: HistoryShortcutAction.Search }
+                    && AutomationProperties.GetName(button) == name);
+
+                Click(SearchAction(Strings.Edit));
+                var dialog = (HotkeyEditDialog)owner.Resources["HistoryShortcutEditor"]!;
+                Assert.IsTrue(fixture.ViewModel.HasModalOperation);
+                owner.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+                owner.KeyRelease(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+                Click(dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, Strings.Confirm)));
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                while (fixture.ViewModel.HasModalOperation)
+                    await Task.Delay(10, timeout.Token);
+
+                var shortcut = new Core.Models.Keyboard.Hotkey(Core.Models.Keyboard.Key.F4);
+                Assert.AreEqual(HistoryShortcutAction.Search, fixture.Config.GetConfig<HistoryShortcutConfig>().Match(shortcut));
+                Click(SearchAction(Strings.ResetToDefault));
+                Assert.IsNull(fixture.Config.GetConfig<HistoryShortcutConfig>().Match(shortcut));
+                Assert.IsTrue(section.IsEffectivelyVisible);
+            }
+            finally
+            {
+                owner.Close();
+                owner.Content = null;
             }
         }, token);
     }
@@ -828,7 +912,12 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
-    public async Task GalleryKeepsOnlyNearbyTilesAndRebindsImagesAcrossScrollJumps()
+    [DataRow(50)]
+    [DataRow(80)]
+    [DataRow(100)]
+    [DataRow(125)]
+    [DataRow(200)]
+    public async Task GalleryKeepsOnlyNearbyTilesAndRebindsImagesAcrossScrollJumps(int scale)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -837,13 +926,14 @@ public class HistoryBrowserTests
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
-            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object) { Width = 950, Height = 620 };
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object) { Width = 1100, Height = 660 };
             var list = window.FindControl<ListBox>("_ListBox")!;
             var directory = Directory.CreateTempSubdirectory("history-gallery-");
             var landscape = Path.Combine(directory.FullName, "landscape.png");
             var portrait = Path.Combine(directory.FullName, "portrait.png");
             try
             {
+                fixture.ViewModel.UiScalePercent = scale;
                 WritePng(landscape, 40, 30);
                 WritePng(portrait, 30, 40);
                 window.Show();
@@ -858,23 +948,38 @@ public class HistoryBrowserTests
                         Hash = i.ToString("D64"),
                         Type = ProfileType.Image,
                         Timestamp = now.AddSeconds(-i),
+                        Size = 1024,
                         FilePath = [i < count / 2 ? landscape : portrait]
                     }));
                 }
+
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var scroll = list.FindDescendantOfType<ScrollViewer>()!;
+                var firstRow = list.ContainerFromIndex(0)!.Bounds.Y;
+                var columns = list.GetRealizedContainers().Count(tile => tile.Bounds.Y == firstRow);
+                var rowHeight = list.ContainerFromIndex(columns)!.Bounds.Y - firstRow;
+                var screen = scroll.Viewport.Height;
+                // The viewport and a screen on either side may straddle an extra row.
+                var maxTiles = ((int)Math.Ceiling(3 * screen / rowHeight) + 1) * columns;
 
                 async Task CheckTileAsync(int index)
                 {
                     window.UpdateLayout();
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
-                    // Allow overscan and recycled containers, but not a control tree for every record.
                     var images = list.GetVisualDescendants().OfType<PreviewImage>().ToArray();
-                    Assert.IsLessThanOrEqualTo(64, images.Length);
+                    Assert.IsLessThanOrEqualTo(maxTiles, images.Length);
                     await Task.WhenAll(images.Select(image => image.PendingLoad));
                     var record = fixture.Records[index];
                     var tile = ThumbnailAt(list, index);
                     Assert.AreSame(record, tile.DataContext);
                     Assert.IsTrue(HistoryWindow.GetVisibleHistoryRecords(list).Any(item => ReferenceEquals(item, record)));
+                    var labels = list.ContainerFromIndex(index)!.GetVisualDescendants().OfType<TextBlock>().ToArray();
+                    var name = labels.Single(label => label.Text == Path.GetFileName(record.PreviewImage));
+                    var size = labels.Single(label => label.Text == "1 KB");
+                    Assert.IsTrue(name.TranslatePoint(default, size)!.Value.Y < 0);
                     foreach (var image in images)
                     {
                         var item = (HistoryRecordVM)image.DataContext!;
@@ -886,11 +991,6 @@ public class HistoryBrowserTests
                 }
 
                 await CheckTileAsync(0);
-                var scroll = list.FindDescendantOfType<ScrollViewer>()!;
-                var firstRow = list.ContainerFromIndex(0)!.Bounds.Y;
-                var columns = list.GetRealizedContainers().Count(tile => tile.Bounds.Y == firstRow);
-                var rowHeight = list.ContainerFromIndex(columns)!.Bounds.Y - firstRow;
-                var screen = scroll.Viewport.Height;
                 // Include the partially visible bottom row and a full screen beyond it.
                 var nextScreenEnd = (int)Math.Ceiling(2 * screen / rowHeight) * columns - 1;
                 Assert.AreEqual(nextScreenEnd + 1, ((IHistoryWindow)window).GetPrefetchItemCount(0, screen));

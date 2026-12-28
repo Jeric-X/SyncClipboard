@@ -23,6 +23,10 @@ public static class PreviewImageLoader
         "FilePath", typeof(string), typeof(PreviewImageLoader), new PropertyMetadata(null, OnOptionsChanged));
     public static readonly DependencyProperty IsThumbnailProperty = DependencyProperty.RegisterAttached(
         "IsThumbnail", typeof(bool), typeof(PreviewImageLoader), new PropertyMetadata(false, OnOptionsChanged));
+    public static readonly DependencyProperty UiScaleProperty = DependencyProperty.RegisterAttached(
+        "UiScale", typeof(double), typeof(PreviewImageLoader), new PropertyMetadata(1d, OnOptionsChanged));
+    public static double GetUiScale(Image image) => (double)image.GetValue(UiScaleProperty);
+    public static void SetUiScale(Image image, double value) => image.SetValue(UiScaleProperty, value);
     public static readonly DependencyProperty FillTileProperty = DependencyProperty.RegisterAttached(
         "FillTile", typeof(bool), typeof(PreviewImageLoader), new PropertyMetadata(false, OnOptionsChanged));
     public static bool GetFillTile(Image image) => (bool)image.GetValue(FillTileProperty);
@@ -120,7 +124,7 @@ public static class PreviewImageLoader
                 return;
 
             var thumbnail = GetIsThumbnail(_image);
-            var scale = _image.XamlRoot?.RasterizationScale ?? 1;
+            var scale = Math.Max(1, (_image.XamlRoot?.RasterizationScale ?? 1) * GetUiScale(_image));
             if (_cachedSize is { } cached)
             {
                 try

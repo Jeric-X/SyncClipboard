@@ -568,10 +568,12 @@ public class HistoryViewModelPagingTests
         Assert.AreEqual(!string.IsNullOrEmpty(title), record.HasTitle);
         Assert.AreEqual(record.HasTitle ? Strings.HistoryEditTitle : Strings.HistoryAddTitle, record.TitleActionText);
         Assert.AreEqual(record.HasTitle ? title : Strings.HistoryFilterImage, record.PreviewHeading);
+        Assert.AreEqual(record.HasTitle ? title : "image.png", record.GalleryName);
         Assert.AreEqual($"PNG · 0 B · {record.RelativeTime}", record.PreviewDetails);
         record.Update(new HistoryRecordVM(new HistoryRecord { Title = "", Text = "image.png", Type = ProfileType.Image }));
         Assert.IsFalse(record.HasTitle);
         Assert.AreEqual(Strings.HistoryFilterImage, record.PreviewHeading);
+        Assert.AreEqual("image.png", record.GalleryName);
         Assert.AreEqual("", record.Title);
         Assert.AreEqual("image.png", record.Text);
     }

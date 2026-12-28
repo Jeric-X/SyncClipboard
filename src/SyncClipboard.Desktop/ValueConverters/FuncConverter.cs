@@ -93,15 +93,11 @@ public static class FuncConverter
     public static IMultiValueConverter LimitHistoryListText { get; } =
         new FuncMultiValueConverter<object?, string>(values =>
         {
-            var valuesList = new List<object?>();
-            foreach (var v in values)
-            {
-                valuesList.Add(v);
-            }
-
-            var text = valuesList.Count > 0 ? valuesList[0] as string : null;
-            var isCompactListMode = valuesList.Count > 1 && valuesList[1] is bool b && b;
-            return Converter.LimitHistoryListText(text, isCompactListMode);
+            var inputs = new List<object?>(values);
+            return Converter.LimitHistoryListText(
+                inputs.Count > 0 ? inputs[0] as string : null,
+                inputs.Count > 1 && inputs[1] is true,
+                inputs.Count > 2 && inputs[2] is true);
         });
 
     public static Geometry HistoryTextGeometry =>

@@ -1,0 +1,69 @@
+﻿<UserControl x:Class="SyncClipboard.Desktop.Views.HistoryShortcutSettingsView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             xmlns:local="using:SyncClipboard.Desktop.Views"
+             xmlns:vm="using:SyncClipboard.Core.ViewModels"
+             xmlns:i18n="using:SyncClipboard.Core.I18n"
+             x:DataType="vm:HistoryShortcutSettingsViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.HistoryShortcutAction">
+            <Setter Property="Theme" Value="{StaticResource DateTimeFlyoutButtonStyle}" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Button.HistoryShortcutAction:disabled">
+            <Setter Property="Opacity" Value="0.4" />
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,*" Margin="16">
+        <TextBlock FontSize="15"
+                   FontWeight="SemiBold"
+                   Margin="0,0,0,8"
+                   Text="{x:Static i18n:Strings.HistoryShortcutSettings}" />
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="10">
+                <Border CornerRadius="10" Background="{DynamicResource SubtleFillColorSecondaryBrush}" Padding="4">
+                    <ItemsControl x:Name="_Rows" ItemsSource="{Binding ShortcutSettings}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:HistoryShortcutSetting">
+                                <Grid ColumnDefinitions="*,*,Auto" MinHeight="38" Margin="10,0,6,0">
+                                    <TextBlock Text="{Binding Name}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Name}" />
+                                    <Viewbox Grid.Column="1"
+                                             Height="26"
+                                             HorizontalAlignment="Right"
+                                             Margin="4,0,8,0">
+                                        <local:HotkeyViewer Hotkey="{Binding Hotkey}" />
+                                    </Viewbox>
+                                    <StackPanel Grid.Column="2"
+                                                Orientation="Horizontal"
+                                                Spacing="2"
+                                                VerticalAlignment="Center">
+                                        <Button Classes="HistoryShortcutAction"
+                                                Click="EditShortcutClick"
+                                                ToolTip.Tip="{x:Static i18n:Strings.Edit}"
+                                                AutomationProperties.Name="{x:Static i18n:Strings.Edit}">
+                                            <ui:FAFontIcon Glyph="&#xE70F;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" />
+                                        </Button>
+                                        <Button Classes="HistoryShortcutAction"
+                                                Click="ResetShortcutClick"
+                                                IsEnabled="{Binding IsModified}"
+                                                ToolTip.Tip="{x:Static i18n:Strings.ResetToDefault}"
+                                                AutomationProperties.Name="{x:Static i18n:Strings.ResetToDefault}">
+                                            <ui:FAFontIcon Glyph="&#xE7A7;" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <Button Content="{x:Static i18n:Strings.ResetAllHistoryKeyboardShortcuts}" HorizontalAlignment="Right" Click="ResetAllClick" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

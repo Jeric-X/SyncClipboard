@@ -89,10 +89,8 @@ internal static class ConvertMethod
     public static Visibility HistorySummaryVisibility(bool hasTitle, bool compact) =>
         BoolToVisibility(!hasTitle || !compact);
 
-    public static string LimitHistoryListText(string? input, bool isCompactListMode)
-    {
-        return Converter.LimitHistoryListText(input, isCompactListMode);
-    }
+    public static string LimitHistoryListText(string? input, bool isCompactListMode, bool isFileName) =>
+        Converter.LimitHistoryListText(input, isCompactListMode, isFileName);
 
     public static Geometry? CategoryGeometry(string? pathData) =>
         pathData is null ? null : (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), pathData);

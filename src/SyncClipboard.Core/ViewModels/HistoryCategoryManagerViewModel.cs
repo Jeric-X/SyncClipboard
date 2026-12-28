@@ -6,9 +6,8 @@ namespace SyncClipboard.Core.ViewModels;
 
 public abstract record HistoryCategoryRequest
 {
-    public sealed record Edit(HistoryCategory? Rule) : HistoryCategoryRequest;
+    public sealed record Edit(HistoryCategory Rule) : HistoryCategoryRequest;
     public sealed record Delete(HistoryCategory Rule) : HistoryCategoryRequest;
-    public static HistoryCategoryRequest Create { get; } = new Edit(null);
 }
 
 public sealed class HistoryCategoryRow(HistoryCategoryOption option, bool shown)
@@ -21,7 +20,6 @@ public sealed class HistoryCategoryRow(HistoryCategoryOption option, bool shown)
 
 public sealed partial class HistoryCategoryManagerViewModel(HistoryCategoriesViewModel categories) : ObservableObject
 {
-    public HistoryCategoryRequest? Next { get; set; }
     public bool ShowFallback => !Rows.Any(row => row.IsShown);
 
     [ObservableProperty]
@@ -29,6 +27,13 @@ public sealed partial class HistoryCategoryManagerViewModel(HistoryCategoriesVie
 
     [ObservableProperty]
     private string error = string.Empty;
+
+    internal void Reload()
+    {
+        Rows = categories.CreateRows();
+        Error = string.Empty;
+        OnPropertyChanged(nameof(ShowFallback));
+    }
 
     public void SaveLayout()
     {

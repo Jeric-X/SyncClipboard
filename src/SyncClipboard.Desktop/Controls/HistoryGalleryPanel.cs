@@ -11,14 +11,15 @@ namespace SyncClipboard.Desktop.Controls;
 /// <summary>Fixed-height image tiles, with one ListBox container per realized history record.</summary>
 public sealed class HistoryGalleryPanel : VirtualizingPanel
 {
-    public const double TileHeight = 150;
-    public const double CaptionHeight = 28;
+    private const double ThumbnailHeight = 122;
+    public const double CaptionHeight = 46;
+    public const double TileHeight = ThumbnailHeight + CaptionHeight;
     // Each side has the tile margin (3) and ListBoxItem margin (4).
     private const double RowHeight = TileHeight + 2 * (3 + 4);
     private const double MinimumColumnWidth = 164;
 
     // The widest single column is just below the point where a second column fits.
-    public static Size ThumbnailBounds { get; } = new(2 * MinimumColumnWidth, TileHeight - CaptionHeight);
+    public static Size ThumbnailBounds { get; } = new(2 * MinimumColumnWidth, ThumbnailHeight);
 
     private readonly record struct Tile(Control Container, object? RecycleKey, int Index);
     private readonly Dictionary<object, Tile> _tiles = new(ReferenceEqualityComparer.Instance);

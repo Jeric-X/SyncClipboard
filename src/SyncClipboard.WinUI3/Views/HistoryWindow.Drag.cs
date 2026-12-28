@@ -22,12 +22,14 @@ public sealed partial class HistoryWindow
     private RectInt32[] _lastInteractiveRects = [];
     private bool _showingDialog;
 
+    private bool TagBarVisible => !_viewModel.Filters.Categories.IsSettingsOpen && _TagBar.Visibility == Visibility.Visible;
+
     private void OnHistoryLayoutUpdated(object? sender, object args)
     {
         if (_disposed || !_HistoryWindowGrid.IsLoaded)
             return;
 
-        if (_TagBar.Visibility == Visibility.Visible)
+        if (TagBarVisible)
             UpdateTagBarLayout();
         UpdateDragRegions();
     }
@@ -41,43 +43,16 @@ public sealed partial class HistoryWindow
         var scale = _HistoryWindowGrid.XamlRoot.RasterizationScale;
         _captionRects.Clear();
         _interactiveRects.Clear();
-        Add(_captionRects, Bounds(_TitleBar));
-        Add(_interactiveRects, Bounds(_SearchArea));
-        Add(_interactiveRects, Bounds(_ButtonArea));
+        AddRegion(_captionRects, ClientBounds(_TitleBar), scale);
+        if (_SearchArea.Visibility == Visibility.Visible)
+            AddRegion(_interactiveRects, ClientBounds(_SearchArea), scale);
+        AddRegion(_interactiveRects, ClientBounds(_ButtonArea), scale);
 
         if (!_showingDialog)
         {
-            Add(_captionRects, Bounds(_Sidebar));
-            Add(_interactiveRects, Bounds(_Transfers));
-            Add(_interactiveRects, Bounds(_ManageCategories));
-
-            // A short list leaves draggable space below its last item. A virtualized list fills its viewport.
-            var count = _Categories.Items.Count;
-            if (count > 0)
-            {
-                var list = Bounds(_Categories);
-                if (_categoryOrderBeforeDrag is null && _Categories.ContainerFromIndex(count - 1) is ListViewItem { ActualHeight: > 0 } last)
-                    list.Height = Math.Clamp(Bounds(last).Bottom - list.Top, 0, list.Height);
-                Add(_interactiveRects, list);
-            }
-
-            if (_TagBar.Visibility == Visibility.Visible)
-            {
-                Add(_captionRects, Bounds(_TagBar));
-                Add(_interactiveRects, Bounds(_TagActions));
-                var viewport = Bounds(_TagFilterScroll);
-                foreach (var item in _tagNavigation.VisibleItems)
-                {
-                    var bounds = VisualTreeHelper.GetChildrenCount(item) > 0 &&
-                        VisualTreeHelper.GetChild(item, 0) is FrameworkElement button ? Bounds(button) : Bounds(item);
-                    bounds.Intersect(viewport);
-                    Add(_interactiveRects, bounds);
-                }
-                if (_TagFilterScroll.ScrollableHeight > 0 && VisualTreeHelper.GetChildrenCount(_TagFilterScroll) > 0 &&
-                    VisualTreeHelper.GetChild(_TagFilterScroll, 0) is FrameworkElement template &&
-                    template.FindName("VerticalScrollBar") is ScrollBar scrollbar)
-                    Add(_interactiveRects, Bounds(scrollbar));
-            }
+            CollectSidebarRegions(scale);
+            if (TagBarVisible)
+                CollectTagRegions(scale);
         }
 
         if (_captionRects.SequenceEqual(_lastCaptionRects) && _interactiveRects.SequenceEqual(_lastInteractiveRects))
@@ -88,22 +63,57 @@ public sealed partial class HistoryWindow
         _lastInteractiveRects = [.. _interactiveRects];
         source.SetRegionRects(NonClientRegionKind.Caption, _lastCaptionRects);
         source.SetRegionRects(NonClientRegionKind.Passthrough, _lastInteractiveRects);
+    }
 
-        void Add(List<RectInt32> regions, Rect bounds)
+    private void CollectSidebarRegions(double scale)
+    {
+        AddRegion(_captionRects, ClientBounds(_Sidebar), scale);
+        AddRegion(_interactiveRects, ClientBounds(_Transfers), scale);
+        AddRegion(_interactiveRects, ClientBounds(_ManageCategories), scale);
+
+        // A short list leaves draggable space below its last item. A virtualized list fills its viewport.
+        var count = _Categories.Items.Count;
+        if (count > 0)
         {
-            if (bounds.Width <= 0 || bounds.Height <= 0)
-                return;
-            var left = (int)Math.Round(bounds.Left * scale);
-            var top = (int)Math.Round(bounds.Top * scale);
-            var right = (int)Math.Round(bounds.Right * scale);
-            var bottom = (int)Math.Round(bounds.Bottom * scale);
-            if (right > left && bottom > top)
-                regions.Add(new RectInt32(left, top, right - left, bottom - top));
+            var list = ClientBounds(_Categories);
+            if (_categoryOrderBeforeDrag is null && _Categories.ContainerFromIndex(count - 1) is ListViewItem { ActualHeight: > 0 } last)
+                list.Height = Math.Clamp(ClientBounds(last).Bottom - list.Top, 0, list.Height);
+            AddRegion(_interactiveRects, list, scale);
         }
     }
 
-    private Rect Bounds(FrameworkElement element) =>
-        element.TransformToVisual(_HistoryWindowGrid).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+    private void CollectTagRegions(double scale)
+    {
+        AddRegion(_captionRects, ClientBounds(_TagBar), scale);
+        AddRegion(_interactiveRects, ClientBounds(_TagActions), scale);
+        var viewport = ClientBounds(_TagFilterScroll);
+        foreach (var item in _tagNavigation.VisibleItems)
+        {
+            var bounds = VisualTreeHelper.GetChildrenCount(item) > 0 &&
+                VisualTreeHelper.GetChild(item, 0) is FrameworkElement button ? ClientBounds(button) : ClientBounds(item);
+            bounds.Intersect(viewport);
+            AddRegion(_interactiveRects, bounds, scale);
+        }
+        if (_TagFilterScroll.ScrollableHeight > 0 && VisualTreeHelper.GetChildrenCount(_TagFilterScroll) > 0 &&
+            VisualTreeHelper.GetChild(_TagFilterScroll, 0) is FrameworkElement template &&
+            template.FindName("VerticalScrollBar") is ScrollBar scrollbar)
+            AddRegion(_interactiveRects, ClientBounds(scrollbar), scale);
+    }
+
+    private static void AddRegion(List<RectInt32> regions, Rect bounds, double scale)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+            return;
+        var left = (int)Math.Round(bounds.Left * scale);
+        var top = (int)Math.Round(bounds.Top * scale);
+        var right = (int)Math.Round(bounds.Right * scale);
+        var bottom = (int)Math.Round(bounds.Bottom * scale);
+        if (right > left && bottom > top)
+            regions.Add(new RectInt32(left, top, right - left, bottom - top));
+    }
+
+    private Rect ClientBounds(FrameworkElement element) =>
+        element.TransformToVisual(_ScaleHost).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
 
     // A caption doesn't route XAML wheel or context-menu events to the tag bar.
     private void OnTagBarMessage(object? sender, WindowMessageEventArgs e)
@@ -111,32 +121,17 @@ public sealed partial class HistoryWindow
         var message = (WindowMessage)e.Message.MessageId;
         if (message is not (WindowMessage.WM_NCRBUTTONUP or WindowMessage.WM_CONTEXTMENU or WindowMessage.WM_MOUSEWHEEL))
             return;
-        if (_showingDialog || !_TagBar.IsLoaded || _TagBar.Visibility != Visibility.Visible)
+        if (_showingDialog || !_TagBar.IsLoaded || !TagBarVisible)
             return;
         if (message == WindowMessage.WM_CONTEXTMENU && e.Message.LParam == -1)
             return;
 
-        var origin = new System.Drawing.Point();
-        if (!User32Interop.ClientToScreen(WinRT.Interop.WindowNative.GetWindowHandle(this), ref origin))
+        if (TagBarBackgroundPosition((int)e.Message.LParam) is not { } position)
             return;
-
-        var screen = (int)e.Message.LParam;
-        var x = (short)screen - origin.X;
-        var y = (short)(screen >> 16) - origin.Y;
-        var scale = _HistoryWindowGrid.XamlRoot.RasterizationScale;
-        var position = new Point(x / scale, y / scale);
-        var bar = Bounds(_TagBar);
-        if (!bar.Contains(position))
-            return;
-        foreach (var r in _lastInteractiveRects)
-        {
-            if (x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height)
-                return;
-        }
 
         if (message == WindowMessage.WM_MOUSEWHEEL)
         {
-            if (Bounds(_TagFilterScroll).Contains(position))
+            if (ClientBounds(_TagFilterScroll).Contains(position))
             {
                 _tagNavigation.ScrollByWheel(_TagFilterItems, _TagFilterScroll, (short)(e.Message.WParam >> 16) / 120d);
                 e.Handled = true;
@@ -145,7 +140,27 @@ public sealed partial class HistoryWindow
         }
 
         e.Handled = true;
-        var local = new Point(position.X - bar.X, position.Y - bar.Y);
+        var local = _ScaleHost.TransformToVisual(_TagBar).TransformPoint(position);
         _TagBar.ContextFlyout.ShowAt(_TagBar, new FlyoutShowOptions { Position = local });
+    }
+
+    private Point? TagBarBackgroundPosition(int screen)
+    {
+        var origin = new System.Drawing.Point();
+        if (!User32Interop.ClientToScreen(WinRT.Interop.WindowNative.GetWindowHandle(this), ref origin))
+            return null;
+
+        var x = (short)screen - origin.X;
+        var y = (short)(screen >> 16) - origin.Y;
+        var scale = _HistoryWindowGrid.XamlRoot.RasterizationScale;
+        var position = new Point(x / scale, y / scale);
+        if (!ClientBounds(_TagBar).Contains(position))
+            return null;
+        foreach (var r in _lastInteractiveRects)
+        {
+            if (x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height)
+                return null;
+        }
+        return position;
     }
 }

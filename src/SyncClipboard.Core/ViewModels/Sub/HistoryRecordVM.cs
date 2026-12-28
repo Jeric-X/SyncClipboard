@@ -38,13 +38,16 @@ public partial class HistoryRecordVM : ObservableObject
     private readonly IThreadDispatcher _threadDispatcher = AppCore.Current.Services.GetRequiredService<IThreadDispatcher>();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails), nameof(GalleryName))]
     private string text;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTitle), nameof(TitleActionText), nameof(PreviewHeading))]
+    [NotifyPropertyChangedFor(nameof(HasTitle), nameof(TitleActionText), nameof(PreviewHeading), nameof(GalleryName))]
     private string? title;
 
+    public bool IsFileName => Type is ProfileType.File or ProfileType.Image or ProfileType.Group;
+    internal string? OriginalFileName => Path.GetFileName(string.IsNullOrEmpty(Text) ? FilePath.FirstOrDefault() : Text);
+    public string GalleryName => !HasTitle && OriginalFileName is { Length: > 0 } name ? name : PreviewHeading;
     public string GallerySize => Size < 0 ? string.Empty : Converter.FormatFileSize(Size);
     public string PreviewHeading => HasTitle ? Title! : Converter.ProfileTypeToLocalizedString(Type);
     public string PreviewDetails => $"{Converter.GetPreviewDetails(this)} · {RelativeTime}";
@@ -52,11 +55,11 @@ public partial class HistoryRecordVM : ObservableObject
     public string TitleActionText => HasTitle ? Strings.HistoryEditTitle : Strings.HistoryAddTitle;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewHeading), nameof(PreviewDetails))]
+    [NotifyPropertyChangedFor(nameof(IsFileName), nameof(PreviewHeading), nameof(PreviewDetails), nameof(GalleryName))]
     private ProfileType type;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails), nameof(GalleryName))]
     private string[] filePath;
     partial void OnFilePathChanged(string[]? oldValue, string[] newValue) => UpdatePreviewImage();
 

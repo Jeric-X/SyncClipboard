@@ -40,6 +40,7 @@ namespace SyncClipboard.WinUI3.Views;
 public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView, IDisposable
 {
     private HistoryContextMenu Menu => new(_viewModel.Selection, _viewModel.Actions, this);
+    private HistoryShortcutSettingsViewModel? _shortcuts;
     private HistoryDialogs? _dialogs;
     private HistoryDialogs Dialogs => _dialogs ??=
         _viewModel.CreateDialogs(new WinUIDialog(this), () => _SearchTextBox.Focus(FocusState.Programmatic));
@@ -116,7 +117,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     private readonly HistoryListViewInteraction _listInteraction;
     public HistoryViewModel ViewModel => _viewModel;
     private bool _windowLoaded = false;
-    private readonly WindowManager _windowManger;
+    private readonly WindowManager _windowManager;
     private ScrollViewer? _scrollViewer = null;
     private readonly ICaretPositionProvider _caretPositionProvider;
     private readonly ILogger _logger;
@@ -126,29 +127,26 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     public HistoryWindow(ConfigManager configManager, HistoryViewModel viewModel, ICaretPositionProvider caretPositionProvider, ILogger logger)
     {
         _viewModel = viewModel;
-        _windowManger = WindowManager.Get(this);
+        _windowManager = WindowManager.Get(this);
         _caretPositionProvider = caretPositionProvider;
         _logger = logger;
         this.ResizeDip(_viewModel.Width, _viewModel.Height);
 
         InitializeComponent();
-        foreach (var (mode, text) in _viewModel.ListModeOptions)
-        {
-            var item = new RadioMenuFlyoutItem
-            {
-                Text = text,
-                Tag = mode,
-                GroupName = nameof(HistoryListMode),
-                IsChecked = _viewModel.ListMode == mode
-            };
-            item.Click += (_, _) => _viewModel.ListMode = mode;
-            _ListModeMenu.Items.Add(item);
-        }
+        AddChoices(_ListModeMenu, _viewModel.ListModeOptions, _viewModel.ListMode, value => _viewModel.ListMode = value);
+        AddChoices(_UiScaleMenu, HistoryViewModel.UiScaleOptions, _viewModel.UiScalePercent, value => _viewModel.UiScalePercent = value);
+        ApplyUiScale();
 
         _listInteraction = new(_ListView, _viewModel, logger, ListViewItem_ContextRequested);
         // 首次激活窗口时 x:Bind 才会初始化，避免隐藏期间加载动画一直运行。
         _LoadingProgressRing.IsActive = false;
 
+        _CategorySettingsView.ActionRequested += HandleCategoryAction;
+        _SettingsTabs.SelectionChanged += (_, _) =>
+        {
+            if (_SettingsTabs.SelectedItem == _ShortcutTab)
+                LoadShortcuts();
+        };
         _PreviewPanel.TitleEditRequested += async record => await EditTitleAsync(record);
         _TagFilterItems.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(TagFilterScroll_PointerWheelChanged), true);
         _TagFilterScroll.ViewChanged += (_, e) =>
@@ -163,7 +161,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
         this.SetTitleBarButtonForegroundColor();
         _HistoryWindowGrid.LayoutUpdated += OnHistoryLayoutUpdated;
-        _windowManger.WindowMessageReceived += OnTagBarMessage;
+        _windowManager.WindowMessageReceived += OnTagBarMessage;
 
         this.SizeChanged += HistoryWindow_SizeChanged;
 
@@ -189,16 +187,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
         _PreviewSplitter.PointerCaptureLost += (_, e) => FinishSplitterDrag(e.Pointer.PointerId);
         _MainContentGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
-        _ListView.SizeChanged += (_, e) =>
-        {
-            HistoryListModeProxy.Current.IsNarrowList = e.NewSize.Width < 240;
-            UpdateGalleryColumns();
-        };
-        _viewModel.Filters.Categories.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Filters.Categories.SelectedOption is { } selected)
-                _Categories.ScrollIntoView(selected);
-        };
+        _viewModel.Filters.Categories.PropertyChanged += OnCategoriesChanged;
         _HistoryWindowGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
         _ListView.LayoutUpdated += (_, _) => _viewModel.RefreshQuickActionHints();
         _ListView.SizeChanged += OnListViewSizeChanged;
@@ -207,13 +196,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
         this.SetTopmost(_viewModel.IsTopmost);
 
-        ApplyFontScale(_viewModel.FontScalePercent);
-        ApplyCompactListMode(_viewModel.IsCompactListMode);
-        _viewModel.PropertyChanging += (_, e) =>
-        {
-            if (e.PropertyName is nameof(HistoryViewModel.ShowPreviewPanel) or nameof(HistoryViewModel.ListMode))
-                HistoryListScrollAnchor.PreserveSelectedItemPosition(_ListView, _scrollViewer);
-        };
+        HistoryListModeProxy.Current.IsCompactListMode = _viewModel.IsCompactListMode;
+        _viewModel.PropertyChanging += OnViewModelPropertyChanging;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Selection.PropertyChanged += SelectionChanged;
         UpdateSelectionIcons();
@@ -222,12 +206,20 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _ = _viewModel.Init(this);
     }
 
+    private void OnViewModelPropertyChanging(object? sender, PropertyChangingEventArgs e)
+    {
+        if (e.PropertyName is nameof(HistoryViewModel.ShowPreviewPanel) or nameof(HistoryViewModel.ListMode)
+            or nameof(HistoryViewModel.UiScalePercent))
+            HistoryListScrollAnchor.PreserveSelectedItemPosition(_ListView, _scrollViewer);
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
-            case nameof(HistoryViewModel.FontScalePercent):
-                ApplyFontScale(_viewModel.FontScalePercent);
+            case nameof(HistoryViewModel.UiScalePercent):
+                SelectChoice(_UiScaleMenu, _viewModel.UiScalePercent);
+                ApplyUiScale();
                 break;
             case nameof(HistoryViewModel.ShowPreviewPanel):
                 UpdateListViewWidthForPreview();
@@ -236,79 +228,64 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
                 UpdateBrowserMode();
                 break;
             case nameof(HistoryViewModel.ListMode):
-                var mode = _viewModel.ListMode;
-                foreach (var item in _ListModeMenu.Items.OfType<RadioMenuFlyoutItem>())
-                    item.IsChecked = mode.Equals(item.Tag);
+                SelectChoice(_ListModeMenu, _viewModel.ListMode);
                 break;
             case nameof(HistoryViewModel.IsCompactListMode):
-                ApplyCompactListMode(_viewModel.IsCompactListMode);
+                HistoryListModeProxy.Current.IsCompactListMode = _viewModel.IsCompactListMode;
                 break;
             default:
                 break;
         }
     }
 
-    private void ApplyCompactListMode(bool isCompactListMode)
-    {
-        HistoryListModeProxy.Current.IsCompactListMode = isCompactListMode;
-    }
-
     private void UpdateListViewWidthForPreview()
     {
-        if (_viewModel.ShowPreviewPanel)
-        {
-            // 预览面板显示时，ListView固定宽度，预览面板填充剩余空间
-            _MainContentGrid.ColumnDefinitions[0].Width = new GridLength(0, GridUnitType.Auto);
-            _MainContentGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
-            UpdateBrowserLayout();
-        }
-        else
-        {
-            // 预览面板关闭时，ListView填充整个Grid，预览面板列不占空间
-            _MainContentGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-            _MainContentGrid.ColumnDefinitions[2].Width = new GridLength(0, GridUnitType.Auto);
+        var preview = _viewModel.ShowPreviewPanel;
+        var fill = new GridLength(1, GridUnitType.Star);
+        _MainContentGrid.ColumnDefinitions[0].Width = preview ? GridLength.Auto : fill;
+        _MainContentGrid.ColumnDefinitions[2].Width = preview ? fill : GridLength.Auto;
+        if (!preview)
             _ListView.Width = double.NaN;
-            UpdateBrowserLayout();
+        UpdateBrowserLayout();
+    }
+
+    private static void AddChoices<T>(MenuFlyoutSubItem menu, IReadOnlyList<(T Value, string Text)> choices,
+        T current, Action<T> select)
+    {
+        foreach (var (value, text) in choices)
+        {
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = text, Tag = value, GroupName = menu.Name, IsChecked = Equals(current, value)
+            };
+            item.Click += (_, _) => select(value);
+            menu.Items.Add(item);
         }
     }
 
-    private void ApplyFontScale(int scalePercent)
+    private static void SelectChoice(MenuFlyoutSubItem menu, object current)
     {
-        ((FontScaleProxy)_HistoryWindowGrid.Resources[nameof(FontScaleProxy)]).SetScale(scalePercent / 100.0);
+        foreach (var item in menu.Items.OfType<RadioMenuFlyoutItem>())
+            item.IsChecked = current.Equals(item.Tag);
     }
 
-    private void FontScaleMenuItem_Click(object _0, RoutedEventArgs _1)
+    private void ApplyUiScale()
     {
-        ((Flyout)_HistoryWindowGrid.Resources["FontScaleFlyout"]).ShowAt(_MenuButton);
+        var scale = _viewModel.UiScalePercent / 100d;
+        _ScaleHost.SetScale(scale);
+        HistoryListModeProxy.Current.UiScale = scale;
+        _windowManager.MinWidth = 512 * scale;
+        _windowManager.MinHeight = 300 * scale;
     }
 
     private void HistoryFlyout_Opening(object? sender, object args) => _viewModel.OnPopupOpened();
 
-    private void FontScaleFlyout_Opening(object sender, object _)
-    {
-        _viewModel.OnPopupOpened();
-        var panel = (StackPanel)((Flyout)sender).Content;
-        ((TextBlock)panel.Children[0]).Text = Strings.FontScale;
-        ((NumberBox)panel.Children[1]).Value = _viewModel.FontScalePercent;
-    }
-
-    private void FontScaleNumberBox_ValueChanged(NumberBox _, NumberBoxValueChangedEventArgs args)
-    {
-        if (!double.IsNaN(args.NewValue))
-        {
-            _viewModel.FontScalePercent = (int)Math.Clamp(args.NewValue, 25, 400);
-        }
-    }
-
     private void HistoryWindow_SizeChanged(object _, XamlWindowSizeChangedEventArgs __)
     {
-        if (_windowLoaded)
+        if (_windowLoaded && _ScaleHost.XamlRoot is { } root)
         {
-            var centerX = this.AppWindow.Position.X + (this.AppWindow.Size.Width / 2);
-            var centerY = this.AppWindow.Position.Y + (this.AppWindow.Size.Height / 2);
             var (width, height) = WindowExtention.PhysicalToDip(
-                this.AppWindow.Size.Width, this.AppWindow.Size.Height,
-                centerX, centerY);
+                AppWindow.Size.Width, AppWindow.Size.Height, root.RasterizationScale);
             _viewModel.Width = width;
             _viewModel.Height = height;
         }
@@ -335,7 +312,11 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
         _disposed = true;
         _HistoryWindowGrid.LayoutUpdated -= OnHistoryLayoutUpdated;
-        _windowManger.WindowMessageReceived -= OnTagBarMessage;
+        _windowManager.WindowMessageReceived -= OnTagBarMessage;
+        _viewModel.PropertyChanging -= OnViewModelPropertyChanging;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.Filters.Categories.PropertyChanged -= OnCategoriesChanged;
+        _shortcuts?.Dispose();
         _viewModel.Selection.PropertyChanged -= SelectionChanged;
         _listInteraction.Detach();
         Destroy();
@@ -353,11 +334,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             return;
         }
 
-        if (!_windowLoaded)
-        {
-            SetWindowMinSize();
-        }
-
         if (activate)
         {
             this.Activate();
@@ -368,10 +344,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             AppWindow.Show(false);
         }
 
-        if (!_windowLoaded)
-        {
-            _windowLoaded = true;
-        }
+        _windowLoaded = true;
     }
 
     public void Hide()
@@ -408,10 +381,9 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
     private void OnListViewSizeChanged(object _, SizeChangedEventArgs e)
     {
-        // 动态计算InfoBar的位置，距离底部20%高度
-        var listViewHeight = e.NewSize.Height;
-        var bottomMargin = listViewHeight * 0.2;
-        _InfoBar.Margin = new Thickness(0, 0, 0, bottomMargin);
+        HistoryListModeProxy.Current.IsNarrowList = e.NewSize.Width < 240;
+        UpdateGalleryColumns();
+        _InfoBar.Margin = new Thickness(0, 0, 0, e.NewSize.Height * 0.2);
     }
 
     private void Grid_KeyDown(object _, KeyRoutedEventArgs e)
@@ -555,6 +527,23 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         }
     }
 
+    private void LoadShortcuts()
+    {
+        if (_shortcuts is not null)
+            return;
+
+        var model = _shortcuts = _viewModel.CreateShortcutSettings(new WinUIDialog(this));
+        _ShortcutsView.DataContext = model;
+        _ShortcutsView.ResetRequested += async setting => await Dialogs.ResetShortcutAsync(model, setting);
+        _ShortcutsView.EditRequested += async setting => await Dialogs.EditShortcutAsync(model, setting, async () =>
+        {
+            var dialog = _HistoryShortcutEditor;
+            dialog.DataContext = model;
+            dialog.Title = setting.Name;
+            await ShowDialogAsync(dialog);
+        });
+    }
+
     public Task EditRecordShortcutAsync(HistoryRecordVM record) => Dialogs.EditRecordShortcutAsync(record, async editor =>
     {
         _RecordShortcutEditor.DataContext = editor;
@@ -608,15 +597,20 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     private void Category_SelectionChanged(object _, SelectionChangedEventArgs e)
     {
         if (_categoryOrderBeforeDrag is null && e.AddedItems.Count > 0 && e.AddedItems[0] is HistoryCategoryOption option)
-            _viewModel.Filters.Categories.Selected = option;
+            _viewModel.Filters.Categories.Select(option);
     }
 
-    private async void Category_Click(object sender, RoutedEventArgs _)
+    private void OnCategoriesChanged(object? sender, PropertyChangedEventArgs args)
     {
-        await Dialogs.ManageCategoriesAsync(
-            manager => ShowDialogAsync(new HistoryCategoryManagerDialog(manager)),
-            editor => ShowDialogAsync(new HistoryCategoryDialog(editor)));
+        if (args.PropertyName == nameof(HistoryCategoriesViewModel.IsSettingsOpen))
+            _SettingsTabs.SelectedItem = _CategoryTab;
+        if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Filters.Categories.SelectedOption is { } selected)
+            _Categories.ScrollIntoView(selected);
     }
+
+    private async void HandleCategoryAction(HistoryCategoryRequest request) =>
+        await Dialogs.HandleCategoryActionAsync(request,
+            editor => ShowDialogAsync(new HistoryCategoryDialog(editor)));
 
     private void GalleryTransfers_Loaded(object sender, RoutedEventArgs _)
     {
@@ -697,29 +691,12 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _scrollViewer = scroll;
         scroll.ViewChanged += (_, _) => _viewModel.RefreshQuickActionHints();
 
-        async void NotifyScrollViewerChange()
-        {
-            var verticalOffset = scroll.VerticalOffset;
-            var viewport = scroll.ViewportHeight;
-            var extent = scroll.ExtentHeight;
+        async void NotifyScrollViewerChange(DependencyObject sender, DependencyProperty property) =>
+            await _viewModel.Browser.NotifyScrollPositionAsync(scroll.VerticalOffset, scroll.ViewportHeight, scroll.ExtentHeight);
 
-            await _viewModel.Browser.NotifyScrollPositionAsync(verticalOffset, viewport, extent);
-        }
-
-        scroll.RegisterPropertyChangedCallback(ScrollViewer.VerticalOffsetProperty, (s, dp) =>
-        {
-            NotifyScrollViewerChange();
-        });
-
-        scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportHeightProperty, (s, dp) =>
-        {
-            NotifyScrollViewerChange();
-        });
-
-        scroll.RegisterPropertyChangedCallback(ScrollViewer.ExtentHeightProperty, (s, dp) =>
-        {
-            NotifyScrollViewerChange();
-        });
+        scroll.RegisterPropertyChangedCallback(ScrollViewer.VerticalOffsetProperty, NotifyScrollViewerChange);
+        scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportHeightProperty, NotifyScrollViewerChange);
+        scroll.RegisterPropertyChangedCallback(ScrollViewer.ExtentHeightProperty, NotifyScrollViewerChange);
     }
 
     public IReadOnlyList<HistoryRecordVM> GetVisibleHistoryRecords()
@@ -735,11 +712,10 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         };
         for (var i = Math.Max(0, first); i <= last && i < _ListView.Items.Count; i++)
         {
-            if (_ListView.ContainerFromIndex(i) is not ListViewItem row || row.Content is not HistoryRecordVM record || row.ActualHeight <= 0)
+            if (_ListView.ContainerFromIndex(i) is not ListViewItem row || row.Content is not HistoryRecordVM record)
                 continue;
             var top = row.TransformToVisual(scroll).TransformPoint(default).Y;
-            var visibleHeight = Math.Min(top + row.ActualHeight, scroll.ViewportHeight) - Math.Max(top, 0);
-            if (visibleHeight >= row.ActualHeight * 0.6)
+            if (new HistoryRowPosition(top, row.ActualHeight, scroll.ViewportHeight).CanShowQuickAction)
                 rows.Add(record);
         }
         return rows;
@@ -907,12 +883,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         this.AppWindow.Move(new PointInt32(x, y));
         this.AppWindow.Resize(new SizeInt32(windowWidth, windowHeight));
         return true;
-    }
-
-    private void SetWindowMinSize()
-    {
-        _windowManger.MinWidth = 512;
-        _windowManger.MinHeight = 300;
     }
 
     private static readonly BoolToVisibilityConverter boolToVisibilityConverter = new();

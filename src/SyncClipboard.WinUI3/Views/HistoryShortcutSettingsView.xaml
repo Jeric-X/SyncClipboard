@@ -1,0 +1,66 @@
+﻿<UserControl x:Class="SyncClipboard.WinUI3.Views.HistoryShortcutSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:SyncClipboard.WinUI3.Views"
+             xmlns:vm="using:SyncClipboard.Core.ViewModels"
+             xmlns:i18n="using:SyncClipboard.Core.I18n">
+    <UserControl.Resources>
+        <Style x:Key="HistoryShortcutActionStyle" TargetType="Button" BasedOn="{StaticResource DateTimePickerFlyoutButtonStyle}">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+    </UserControl.Resources>
+    <Grid RowDefinitions="Auto,*" Margin="16">
+        <TextBlock FontSize="15"
+                   FontWeight="SemiBold"
+                   Margin="0,0,0,8"
+                   Text="{x:Bind i18n:Strings.HistoryShortcutSettings}" />
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="10">
+                <Border CornerRadius="10" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Padding="4">
+                    <ItemsControl x:Name="_Rows" ItemsSource="{Binding ShortcutSettings}" HorizontalContentAlignment="Stretch">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:HistoryShortcutSetting">
+                                <Grid ColumnDefinitions="*,*,Auto" MinHeight="38" Margin="10,0,6,0">
+                                    <TextBlock Text="{x:Bind Name}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTipService.ToolTip="{x:Bind Name}" />
+                                    <Viewbox Grid.Column="1"
+                                             Height="26"
+                                             HorizontalAlignment="Right"
+                                             Margin="4,0,8,0">
+                                        <local:HotkeyViewer Hotkey="{x:Bind Hotkey, Mode=OneWay}" />
+                                    </Viewbox>
+                                    <StackPanel Grid.Column="2"
+                                                Orientation="Horizontal"
+                                                Spacing="2"
+                                                VerticalAlignment="Center">
+                                        <Button Style="{StaticResource HistoryShortcutActionStyle}"
+                                                Click="EditShortcutClick"
+                                                ToolTipService.ToolTip="{x:Bind i18n:Strings.Edit}"
+                                                AutomationProperties.Name="{x:Bind i18n:Strings.Edit}">
+                                            <FontIcon Glyph="&#xE70F;" FontSize="14" />
+                                        </Button>
+                                        <Button Style="{StaticResource HistoryShortcutActionStyle}"
+                                                Click="ResetShortcutClick"
+                                                IsEnabled="{x:Bind IsModified, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind i18n:Strings.ResetToDefault}"
+                                                AutomationProperties.Name="{x:Bind i18n:Strings.ResetToDefault}">
+                                            <FontIcon Glyph="&#xE7A7;" FontSize="14" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <Button Content="{x:Bind i18n:Strings.ResetAllHistoryKeyboardShortcuts}"
+                        Style="{StaticResource DefaultButtonStyle}"
+                        HorizontalAlignment="Right"
+                        Click="ResetAllClick" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

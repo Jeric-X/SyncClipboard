@@ -13,7 +13,6 @@ namespace SyncClipboard.Test.Client.History;
 [DoNotParallelize]
 public class HistoryCategoryTests
 {
-    private static readonly int[] ExpectedCategoryCountsBeforeAndAfterPrompts = [1, 1, 0];
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
@@ -229,7 +228,7 @@ public class HistoryCategoryTests
     }
 
     [TestMethod]
-    public async Task ManagerReopensAfterCancelledDeleteAndOnlyRemovesConfirmedCategory()
+    public async Task SettingsReflectOnlyConfirmedCategoryDeletes()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         var history = fixture.ViewModel;
@@ -239,17 +238,16 @@ public class HistoryCategoryTests
         fixture.ConfirmationDialog.SetupSequence(dialog => dialog.ShowConfirmationAsync(
             Strings.HistoryCategoryDelete, string.Format(Strings.HistoryCategoryConfirm, rule.Name)))
             .ReturnsAsync(false).ReturnsAsync(true);
-        var seen = new List<int>();
+        var categories = history.Filters.Categories;
+        categories.ShowSettingsCommand.Execute(null);
+        var settings = categories.CategorySettings!;
+        var delete = settings.Rows.Single(row => row.Option.IsCustom).Delete!;
         var dialogs = history.CreateDialogs(fixture.ConfirmationDialog.Object, () => { });
-        await dialogs.ManageCategoriesAsync(manager =>
-        {
-            var rows = manager.Rows.Where(row => row.Option.IsCustom).ToArray();
-            seen.Add(rows.Length);
-            if (seen.Count <= 2)
-                manager.Next = rows.Single().Delete;
-            return Task.CompletedTask;
-        }, _ => throw new InvalidOperationException());
-        CollectionAssert.AreEqual(ExpectedCategoryCountsBeforeAndAfterPrompts, seen);
+        await dialogs.HandleCategoryActionAsync(delete, _ => throw new InvalidOperationException());
+        Assert.IsTrue(settings.Rows.Any(row => row.Option.IsCustom));
+        await dialogs.HandleCategoryActionAsync(delete, _ => throw new InvalidOperationException());
+        Assert.IsFalse(settings.Rows.Any(row => row.Option.IsCustom));
+        Assert.AreSame(settings, categories.CategorySettings);
         Assert.IsFalse(history.HasModalOperation);
         Assert.IsEmpty(new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>().Categories);
     }

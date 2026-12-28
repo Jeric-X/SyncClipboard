@@ -39,6 +39,9 @@ public sealed class PreviewImage : AnimatedImage
         set => SetValue(FilePathProperty, value);
     }
 
+    internal static readonly AttachedProperty<double> UiScaleProperty =
+        AvaloniaProperty.RegisterAttached<PreviewImage, Control, double>("UiScale", 1d, inherits: true);
+
     // Bounds are physical pixels unless ScaleWithRenderScaling is enabled for a list thumbnail.
     public static readonly StyledProperty<Size> DecodeBoundsProperty =
         AvaloniaProperty.Register<PreviewImage, Size>(nameof(DecodeBounds), new Size(2048, 2048),
@@ -108,6 +111,7 @@ public sealed class PreviewImage : AnimatedImage
     {
         base.OnPropertyChanged(change);
         if (change.Property == FilePathProperty || change.Property == IsVisibleProperty ||
+            (change.Property == UiScaleProperty && ScaleWithRenderScaling) ||
             change.Property == DecodeBoundsProperty || change.Property == ScaleWithRenderScalingProperty ||
             change.Property == SizeToImageProperty || change.Property == MaxPixelWidthProperty || change.Property == StretchProperty)
         {
@@ -152,7 +156,7 @@ public sealed class PreviewImage : AnimatedImage
 
     private DecodeOptions CreateDecodeOptions()
     {
-        var scale = ScaleWithRenderScaling ? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1 : 1;
+        var scale = ScaleWithRenderScaling ? (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) * GetValue(UiScaleProperty) : 1;
         return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions,
             IsThumbnail: Stretch == Stretch.UniformToFill);
     }

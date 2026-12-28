@@ -40,13 +40,20 @@ public record class HistoryWindowConfig
     public bool ShowTagBar { get; init; } = true;
     public bool ShowStarredFilter { get; set; } = false;
     public bool SortByLastAccessed { get; set; } = false;
-    public int FontScalePercent { get; set; } = 100;
     public bool FollowCaretPosition { get; set; } = false;
     public bool FollowForegroundWindowScreen { get; set; } = false;
     public bool FollowMousePosition { get; set; } = false;
     public bool ShowPreviewPanel { get; set; } = false;
     public int ListViewWidth { get; set; } = 352;
     public int PasteDelayAfterWindowHiddenMilliseconds { get; set; } = 200;
+
+    internal static IReadOnlyList<int> UiScalePresets { get; } = [50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200];
+
+    public int UiScalePercent
+    {
+        get;
+        init => field = UiScalePresets.Contains(value) ? value : 100;
+    } = 100;
 
     private readonly HistoryListMode? listMode;
     public HistoryListMode ListMode

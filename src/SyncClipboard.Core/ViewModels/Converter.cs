@@ -1,4 +1,5 @@
 using SyncClipboard.Core.I18n;
+using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.ViewModels.Sub;
 
 namespace SyncClipboard.Core.ViewModels;
@@ -25,8 +26,7 @@ public class Converter
         var label = ProfileTypeToLocalizedString(record.Type);
         if (record.Type is ProfileType.File or ProfileType.Image)
         {
-            var name = string.IsNullOrEmpty(record.Text) ? record.FilePath?.FirstOrDefault() : record.Text;
-            var extension = Path.GetExtension(name);
+            var extension = Path.GetExtension(record.OriginalFileName);
             if (extension is { Length: >= 2 and <= 9 } && extension.Skip(1).All(char.IsAsciiLetterOrDigit))
                 label = extension[1..].ToUpperInvariant();
         }
@@ -62,42 +62,27 @@ public class Converter
         return show ? "\uF78D" : "\uED1A";
     }
 
-    public static string LimitUIText(string input)
+    public static string LimitHistoryListText(string? input, bool isCompactListMode, bool isFileName)
     {
         const int MAX_LINES = 10;
         const int MAX_LINE_LENGTH = 500;
-        if (input is null)
-        {
+        if (string.IsNullOrEmpty(input))
             return string.Empty;
-        }
-        var lines = input.Split(["\r\n", "\r", "\n"], StringSplitOptions.None)
-            .Take(11)
-            .Select(line => line.Length > MAX_LINE_LENGTH ? line[..MAX_LINE_LENGTH] + "..." : line)
-            .ToArray();
-        if (lines.Length == MAX_LINES + 1)
+
+        string LimitLine(string line)
         {
-            lines[MAX_LINES] = "...";
-        }
-        input = string.Join(Environment.NewLine, lines);
-        return input;
-    }
-
-    public static string LimitHistoryListText(string? input, bool isCompactListMode)
-    {
-        if (input is null)
-        {
-            return string.Empty;
+            if (line.Length <= MAX_LINE_LENGTH)
+                return line;
+            return isFileName
+                ? HistoryFileName.Fit(line, MAX_LINE_LENGTH, static text => text.Length)
+                : line[..MAX_LINE_LENGTH] + "...";
         }
 
-        if (!isCompactListMode)
-        {
-            return LimitUIText(input);
-        }
+        var lines = input.Split(["\r\n", "\r", "\n"], StringSplitOptions.None);
+        if (isCompactListMode)
+            return LimitLine(lines.FirstOrDefault(line => !string.IsNullOrWhiteSpace(line)) ?? string.Empty);
 
-        var firstContentLine = input
-            .Split(["\r\n", "\r", "\n"], StringSplitOptions.None)
-            .FirstOrDefault(line => !string.IsNullOrWhiteSpace(line));
-
-        return firstContentLine is null ? string.Empty : LimitUIText(firstContentLine);
+        var visible = lines.Take(MAX_LINES).Select(LimitLine);
+        return string.Join(Environment.NewLine, lines.Length > MAX_LINES ? visible.Append("...") : visible);
     }
 }

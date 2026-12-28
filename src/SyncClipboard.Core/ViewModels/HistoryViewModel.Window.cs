@@ -71,17 +71,22 @@ public partial class HistoryViewModel
         }
     }
 
-    public int FontScalePercent
+    public static IReadOnlyList<(int Percent, string Text)> UiScaleOptions { get; } =
+        HistoryWindowConfig.UiScalePresets.Select(percent => (percent, $"{percent}%")).ToArray();
+
+    public int UiScalePercent
     {
-        get => runtimeConfig.GetConfig<HistoryWindowConfig>().FontScalePercent;
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().UiScalePercent;
         set
         {
-            var clamped = Math.Clamp(value, 25, 400);
-            if (clamped == FontScalePercent)
+            var settings = runtimeConfig.GetConfig<HistoryWindowConfig>();
+            var updated = settings with { UiScalePercent = value };
+            if (updated.UiScalePercent == settings.UiScalePercent)
                 return;
-            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { FontScalePercent = clamped });
-            OnPropertyChanged(nameof(FontScalePercent));
-            OnPropertyChanged(nameof(ListItemFontSize));
+
+            OnPropertyChanging();
+            runtimeConfig.SetConfig(updated);
+            OnPropertyChanged();
         }
     }
 
@@ -171,8 +176,6 @@ public partial class HistoryViewModel
     /// </summary>
     public bool ShowSyncStateIndicator => ShowSyncState && !ShowPreviewPanel;
 
-    public double ListItemFontSize => FontScalePercent / 100.0 * 13.0;
-
     public IReadOnlyList<(HistoryListMode Mode, string Text)> ListModeOptions { get; } =
     [
         (HistoryListMode.MultiLine, Strings.HistoryListMultiLine),
@@ -206,6 +209,7 @@ public partial class HistoryViewModel
 
     public void OnBeforeShownWindow()
     {
+        Filters.Categories.CloseSettings();
         CapturePasteTargetBeforeShowingHistory();
     }
 

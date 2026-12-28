@@ -30,6 +30,18 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
         }
     }
 
+    public Task EditShortcutAsync(HistoryShortcutSettingsViewModel model, HistoryShortcutSetting setting,
+        Func<Task> showEditor) => RunAsync(setting.Name, async () =>
+    {
+        model.BeginEditShortcut(setting);
+        await showEditor();
+    }, focusSearch: false);
+
+    public Task ResetShortcutAsync(HistoryShortcutSettingsViewModel model, HistoryShortcutSetting? setting) =>
+        RunAsync(Strings.HistoryShortcutSettings, () => setting is null
+            ? model.ResetHistoryShortcutsCommand.ExecuteAsync(null)
+            : model.ResetShortcutCommand.ExecuteAsync(setting), focusSearch: false);
+
     public Task EditRecordShortcutAsync(HistoryRecordVM record, Func<HistoryRecordShortcutEditor, Task<bool>> show)
     {
         if (history.Selection.IsMultiSelecting)
@@ -116,27 +128,19 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
         }, focusSearch: false);
     }
 
-    public Task ManageCategoriesAsync(Func<HistoryCategoryManagerViewModel, Task> showManager,
+    public Task HandleCategoryActionAsync(HistoryCategoryRequest request,
         Func<HistoryCategoryEditorViewModel, Task> showEditor) => RunAsync(Strings.HistoryCategoryManage, async () =>
     {
-        // Only one content dialog may be open. Reopen from saved settings after editing or confirming.
-        while (true)
+        switch (request)
         {
-            var model = new HistoryCategoryManagerViewModel(history.Filters.Categories);
-            await showManager(model);
-            switch (model.Next)
-            {
-                case HistoryCategoryRequest.Edit edit:
-                    await showEditor(history.Filters.CreateCategoryEditor(edit.Rule));
-                    break;
-                case HistoryCategoryRequest.Delete delete:
-                    var prompt = string.Format(Strings.HistoryCategoryConfirm, delete.Rule.Name);
-                    if (await messages.ShowConfirmationAsync(Strings.HistoryCategoryDelete, prompt))
-                        history.Filters.Categories.Delete(delete.Rule);
-                    break;
-                default:
-                    return;
-            }
+            case HistoryCategoryRequest.Edit edit:
+                await showEditor(history.Filters.CreateCategoryEditor(edit.Rule));
+                break;
+            case HistoryCategoryRequest.Delete delete:
+                var prompt = string.Format(Strings.HistoryCategoryConfirm, delete.Rule.Name);
+                if (await messages.ShowConfirmationAsync(Strings.HistoryCategoryDelete, prompt))
+                    history.Filters.Categories.Delete(delete.Rule);
+                break;
         }
-    });
+    }, focusSearch: false);
 }
