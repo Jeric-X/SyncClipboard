@@ -26,7 +26,21 @@ internal sealed class HistoryQuotaException(string code, Exception? inner = null
 
 internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, StorageQuotaService? quotas)
 {
-    private sealed record Balance(string UserId, string Directory, long Version, UserQuota Quota, long InstanceUsed);
+    // Chunks share committed usage only. Pending totals can change between reads.
+    private sealed record Balance(string UserId, string? Directory, long Version, UserQuota Quota, long InstanceUsed)
+    {
+        public (long User, long Instance) Remaining(UploadReservations pending)
+        {
+            var used = Quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
+            return (
+                RemainingBytes(Quota.EffectiveLimits.StorageBytes, used, pending.UserBytes(UserId)),
+                RemainingBytes(Quota.InstanceBytes, InstanceUsed, pending.TotalBytes));
+        }
+
+        private static long RemainingBytes(long limit, long used, long pending) =>
+            limit > 0 ? limit - checked(used + pending) : long.MaxValue;
+    }
+
     private Balance? _balance;
 
     internal static async Task CopyAsync(HistoryStorageUsage? usage, string userId, string path,
@@ -58,27 +72,45 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
     public async Task CheckAsync(string userId, bool addsRecord, long delta, CancellationToken token,
         string? reserve = null, string? staged = null, long moving = 0)
     {
-        if (quotas is null || (!addsRecord && delta <= 0))
+        var checkBytes = delta > 0;
+        if (quotas is null || (!addsRecord && !checkBytes))
             return;
 
         var pending = quotas.Reservations;
-        using var guard = delta > 0 ? await pending.EnterAsync(token) : null;
-        var available = await GetRemainingAsync(userId, addsRecord, delta > 0, reserve, token);
-        if (delta <= 0)
+        using var guard = checkBytes ? await pending.EnterAsync(token) : null;
+        var available = await GetRemainingAsync(userId, addsRecord, checkBytes, reserve, token);
+        if (!checkBytes)
             return;
 
-        // Credit only this upload. Reserve extracted bytes once, when committing to history.
-        var credit = staged is null ? 0 : Math.Min(moving, pending.Reserved(userId, staged));
+        if (staged is null)
+            CheckGrowth(delta, available);
+        else
+            CheckAndReserveStagedGrowth(pending, userId, staged, moving, delta, available, reserveGrowth: reserve is null);
+
+        if (reserve is not null)
+            pending.Set(userId, reserve, checked(pending.Reserved(userId, reserve) + delta));
+    }
+
+    private static void CheckAndReserveStagedGrowth(UploadReservations pending, string userId, string staged,
+        long moving, long delta, (long User, long Instance) available, bool reserveGrowth)
+    {
+        // Only bytes moving from this upload count towards the credit.
+        var stagedBytes = pending.Reserved(userId, staged);
+        var credit = Math.Min(moving, stagedBytes);
         var growth = delta - credit;
+        CheckGrowth(growth, available);
+
+        // Reserve extra extraction once, when committing the staged upload to history.
+        if (reserveGrowth && credit > 0 && growth > 0)
+            pending.Set(userId, staged, checked(stagedBytes + growth));
+    }
+
+    private static void CheckGrowth(long growth, (long User, long Instance) available)
+    {
         if (growth > available.User)
             throw new HistoryQuotaException("user_quota_exceeded");
         if (growth > available.Instance)
             throw new HistoryQuotaException("instance_quota_exceeded");
-
-        if (reserve is not null)
-            pending.Set(userId, reserve, checked(pending.Reserved(userId, reserve) + delta));
-        else if (staged is not null && credit > 0 && growth > 0)
-            pending.Set(userId, staged, checked(pending.Reserved(userId, staged) + growth));
     }
 
     public async Task<(long Bytes, string Code)> GetExtractionLimitAsync(string userId, CancellationToken token)
@@ -96,27 +128,8 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
     {
         try
         {
-            var pending = quotas!.Reservations;
-            // Upload chunks share a committed balance, never a pending total.
-            var cached = _balance is { } previous && previous.UserId == userId && previous.Directory == reserve
-                && previous.Version == pending.BalanceVersion ? previous : null;
-            var quota = cached?.Quota ?? await quotas.GetUserAsync(userId, token)
-                ?? throw new HistoryQuotaException("storage_unavailable");
-            if (addsRecord)
-                await CheckHistoryCountAsync(userId, quota.EffectiveLimits.HistoryCount, token);
-            if (!checkBytes)
-                return default;
-
-            quotas.EnsurePendingUsage(userId, quota.InstanceBytes > 0, token);
-            var total = quota.InstanceBytes > 0 ? cached?.InstanceUsed ?? await quotas.GetInstanceUsedBytesAsync(token) : 0;
-            if (reserve is not null && cached is null)
-                _balance = new(userId, reserve, pending.BalanceVersion, quota, total);
-
-            var used = quota.UsedBytes ?? throw new HistoryQuotaException("storage_unavailable");
-            var userLimit = quota.EffectiveLimits.StorageBytes;
-            return (
-                userLimit > 0 ? userLimit - checked(used + pending.UserBytes(userId)) : long.MaxValue,
-                quota.InstanceBytes > 0 ? quota.InstanceBytes - checked(total + pending.TotalBytes) : long.MaxValue);
+            var balance = await GetCommittedBalanceAsync(userId, addsRecord, checkBytes, reserve, token);
+            return balance?.Remaining(quotas!.Reservations) ?? default;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or System.Data.Common.DbException or OverflowException)
@@ -124,6 +137,34 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
             throw new HistoryQuotaException("storage_unavailable", ex);
         }
     }
+
+    private async ValueTask<Balance?> GetCommittedBalanceAsync(
+        string userId, bool addsRecord, bool checkBytes, string? reserve, CancellationToken token)
+    {
+        var pending = quotas!.Reservations;
+        var cached = GetCachedBalance(userId, reserve, pending.BalanceVersion);
+        var quota = cached?.Quota ?? await quotas.GetUserAsync(userId, token)
+            ?? throw new HistoryQuotaException("storage_unavailable");
+        if (addsRecord)
+            await CheckHistoryCountAsync(userId, quota.EffectiveLimits.HistoryCount, token);
+        if (!checkBytes)
+            return null;
+
+        var instanceLimited = quota.InstanceBytes > 0;
+        quotas.EnsurePendingUsage(userId, instanceLimited, token);
+        if (cached is not null)
+            return cached;
+
+        var total = instanceLimited ? await quotas.GetInstanceUsedBytesAsync(token) : 0;
+        var balance = new Balance(userId, reserve, pending.BalanceVersion, quota, total);
+        if (reserve is not null)
+            _balance = balance;
+        return balance;
+    }
+
+    private Balance? GetCachedBalance(string userId, string? directory, long version) =>
+        _balance is { } balance && balance.UserId == userId && balance.Directory == directory && balance.Version == version
+            ? balance : null;
 
     private async Task CheckHistoryCountAsync(string userId, int limit, CancellationToken token)
     {
