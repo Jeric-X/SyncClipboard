@@ -11,34 +11,55 @@ public class BasicAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    ICredentialChecker checker
+    DatabaseCredentialChecker credentials
         ) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
+    private TimeSpan _retryAfter;
+
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var authHeader = Request.Headers.Authorization.ToString();
-        if (authHeader?.StartsWith("basic", StringComparison.OrdinalIgnoreCase) == true)
+        const string prefix = "Basic ";
+        var header = Request.Headers.Authorization.ToString();
+        if (header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {
-            var token = authHeader["Basic ".Length..].Trim();
-            var credentialstring = Encoding.UTF8.GetString(Convert.FromBase64String(token));
-            var credentials = credentialstring.Split(':');
-            if (checker.Check(credentials[0], credentials[1]))
+            var token = header.AsSpan(prefix.Length).Trim();
+            var bytes = new byte[token.Length];
+            if (Convert.TryFromBase64Chars(token, bytes, out var length))
             {
-                var claims = new[] { new Claim("name", credentials[0]), new Claim(ClaimTypes.Role, "Admin") };
-                var identity = new ClaimsIdentity(claims, "Basic");
-                var claimsPrincipal = new ClaimsPrincipal(identity);
-                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(claimsPrincipal, Scheme.Name)));
+                var credentials = Encoding.UTF8.GetString(bytes, 0, length).Split(':', 2);
+                if (credentials.Length == 2 && Authenticate(credentials[0], credentials[1]) is { } identity)
+                {
+                    var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name);
+                    return Task.FromResult(AuthenticateResult.Success(ticket));
+                }
             }
+        }
 
-            Response.StatusCode = 401;
-            Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
-            return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
-        }
-        else
+        return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
+    }
+
+    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        if (_retryAfter > TimeSpan.Zero)
         {
-            Response.StatusCode = 401;
-            Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
-            return Task.FromResult(AuthenticateResult.Fail("Invalid Authorization Header"));
+            Web.RejectThrottledAuthentication(Response, _retryAfter);
+            return Task.CompletedTask;
         }
+
+        Response.Headers.WWWAuthenticate = "Basic realm=\"SyncClipboard\"";
+        return base.HandleChallengeAsync(properties);
+    }
+
+    private ClaimsIdentity? Authenticate(string name, string password)
+    {
+        var (account, retryAfter) = credentials.Authenticate(
+            AuthenticationSource.GetIpAddress(Context), name, password, useBasicCache: true);
+        _retryAfter = retryAfter;
+        if (account is null)
+            return null;
+
+        var revoked = credentials.GetCredentialRevocation(account.UserId, account.VersionId);
+        WebAuthentication.RegisterRevocation(Context, revoked);
+        return WebAuthentication.CreateIdentity("Basic", account);
     }
 }

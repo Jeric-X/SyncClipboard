@@ -11,8 +11,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Remove="**/server-settings.json" />
     <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" />
     <ProjectReference Include="..\SyncClipboard.Server.Core\SyncClipboard.Server.Core.csproj" />
   </ItemGroup>
+
+  <Import Project="../SyncClipboard.WebUI/WebUI.targets" />
 
 </Project>

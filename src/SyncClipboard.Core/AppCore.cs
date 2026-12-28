@@ -486,7 +486,8 @@ namespace SyncClipboard.Core
         {
             services.AddSingleton<IService, EasyCopyImageSerivce>();
             services.AddSingleton<IService, ConvertService>();
-            services.AddSingleton<IService, ServerService>();
+            services.AddSingleton<ServerService>();
+            services.AddSingleton<IService>(sp => sp.GetRequiredService<ServerService>());
             services.AddSingleton<UploadService>();
             services.AddSingleton<IService, UploadService>(sp => sp.GetRequiredService<UploadService>());
             services.AddSingleton<DownloadService>();

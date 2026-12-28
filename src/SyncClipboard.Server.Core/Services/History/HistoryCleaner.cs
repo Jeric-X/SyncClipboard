@@ -1,90 +1,67 @@
-using Microsoft.Extensions.Options;
-using SyncClipboard.Server.Core.Models;
+using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Services.User;
+using SyncClipboard.Server.Core.Utilities;
 
 namespace SyncClipboard.Server.Core.Services.History;
 
-class HistoryCleaner(IServiceProvider serviceProvider, IOptions<AppSettings> options, ILogger<HistoryCleaner> logger) : IHostedService
+internal sealed class HistoryCleaner(IServiceScopeFactory scopes, ILogger<HistoryCleaner> logger) : BackgroundService
 {
-    private readonly CancellationTokenSource _cts = new();
-    public Task StartAsync(CancellationToken _)
-    {
-        CleanDeletedHistoryTask();
-        LimitHistoryCountTask();
-        CleanOrphanedFoldersTask();
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
+        RunAsync(TimeSpan.FromHours(12), "deleted records", RemoveOutOfDateDeletedRecordsAsync, stoppingToken),
+        RunAsync(TimeSpan.FromMinutes(10), "retention policies", ApplyRetentionPoliciesAsync, stoppingToken),
+        RunAsync(TimeSpan.FromHours(12), "orphaned folders", CleanOrphanedFoldersAsync, stoppingToken));
 
-        return Task.CompletedTask;
-    }
+    internal Task RemoveOutOfDateDeletedRecordsAsync(CancellationToken token) =>
+        ForEachUserAsync((service, id, ct) => service.RemoveOutOfDateDeletedRecords(id, ct), token);
 
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _cts.Cancel();
-        return Task.CompletedTask;
-    }
+    internal Task ApplyRetentionPoliciesAsync(CancellationToken token) =>
+        ForEachUserAsync((service, id, ct) => service.ApplyRetentionPolicyAsync(id, ct), token);
 
-    private void LimitHistoryCountTask()
+    internal Task CleanOrphanedFoldersAsync(CancellationToken token) =>
+        ForEachUserAsync((service, id, ct) => service.CleanOrphanedFolders(id, ct), token);
+
+    private async Task ForEachUserAsync(Func<HistoryService, string, CancellationToken, Task> clean, CancellationToken token)
     {
-        Task.Factory.StartNew(async () =>
+        List<string> users;
+        await using (var scope = scopes.CreateAsyncScope())
         {
-            while (!_cts.IsCancellationRequested)
-            {
-                try
-                {
-                    using var scope = serviceProvider.CreateScope();
-                    var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.RemoveOutOfRetentionRecords(_cts.Token);
-                    await historyService.SetRecordsMaxCount(options.Value.MaxSavedHistoryCount, _cts.Token);
-                }
-                catch (Exception ex) when (!_cts.IsCancellationRequested)
-                {
-                    logger.LogError(ex, "Error occurred when cleaning history records.");
-                }
+            var db = scope.ServiceProvider.GetRequiredService<ServerDbContext>();
+            users = await db.UserHistorySettings.Select(row => row.UserId).ToListAsync(token);
+        }
 
-                await Task.Delay(TimeSpan.FromMinutes(10), _cts.Token);
+        foreach (var userId in users)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var services = scope.ServiceProvider;
+                await UserOperations.RunBackgroundAsync(services, userId,
+                    ct => clean(services.GetRequiredService<HistoryService>(), userId, ct), token);
             }
-        }, TaskCreationOptions.LongRunning);
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                logger.LogError(ex, "History cleanup failed for user {UserId}.", userId);
+            }
+        }
     }
 
-    private void CleanDeletedHistoryTask()
+    private async Task RunAsync(TimeSpan interval, string operation, Func<CancellationToken, Task> clean,
+        CancellationToken stoppingToken)
     {
-        Task.Factory.StartNew(async () =>
+        // SQLite can complete synchronously. Let all three loops start independently.
+        await Task.Yield();
+        while (!stoppingToken.IsCancellationRequested)
         {
-            while (!_cts.IsCancellationRequested)
+            try
             {
-                try
-                {
-                    using var scope = serviceProvider.CreateScope();
-                    var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.RemoveOutOfDateDeletedRecords(_cts.Token);
-                }
-                catch (Exception ex) when (!_cts.IsCancellationRequested)
-                {
-                    logger.LogError(ex, "Error occurred when cleaning history records.");
-                }
-
-                await Task.Delay(TimeSpan.FromHours(12), _cts.Token);
+                await clean(stoppingToken);
             }
-        }, TaskCreationOptions.LongRunning);
-    }
-
-    private void CleanOrphanedFoldersTask()
-    {
-        Task.Factory.StartNew(async () =>
-        {
-            while (!_cts.IsCancellationRequested)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                try
-                {
-                    using var scope = serviceProvider.CreateScope();
-                    var historyService = scope.ServiceProvider.GetRequiredService<HistoryService>();
-                    await historyService.CleanOrphanedFolders(_cts.Token);
-                }
-                catch (Exception ex) when (!_cts.IsCancellationRequested)
-                {
-                    logger.LogError(ex, "Error occurred when cleaning orphaned folders.");
-                }
-
-                await Task.Delay(TimeSpan.FromHours(12), _cts.Token);
+                logger.LogError(ex, "History cleanup failed for {Operation}.", operation);
             }
-        }, TaskCreationOptions.LongRunning);
+
+            await Task.Delay(interval, stoppingToken);
+        }
     }
 }

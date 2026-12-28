@@ -1,13 +1,14 @@
-using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
-using SyncClipboard.Core.Interfaces;
+using Microsoft.UI.Xaml;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Windows.Storage.Pickers;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace SyncClipboard.WinUI3.Views;
 
@@ -18,16 +19,84 @@ public sealed partial class ServerConfigPage : Page
     public ServerConfigPage()
     {
         _viewModel = App.Current.Services.GetRequiredService<ServerConfigViewModel>();
-        this.InitializeComponent();
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            App.Current.MainWindow.VisibilityChanged += WindowVisibilityChanged;
+            UpdateVisibility(App.Current.MainWindow.Visible);
+        };
+        Unloaded += (_, _) =>
+        {
+            App.Current.MainWindow.VisibilityChanged -= WindowVisibilityChanged;
+            _viewModel.PageClosed();
+        };
     }
 
-    [RelayCommand]
-    private async Task SetServerAsync()
+    private void WindowVisibilityChanged(object sender, WindowVisibilityChangedEventArgs args) =>
+        UpdateVisibility(args.Visible);
+
+    private async void EditPort(object _0, RoutedEventArgs _1)
     {
-        _ServerSettingDialog.Password = _viewModel.ServerConfig.Password;
-        _ServerSettingDialog.UserName = _viewModel.ServerConfig.UserName;
-        _ServerSettingDialog.Url = _viewModel.ServerConfig.Port.ToString();
-        await _ServerSettingDialog.ShowAsync();
+        var input = new NumberBox
+        {
+            Minimum = 1,
+            Maximum = ushort.MaxValue,
+            ValidationMode = NumberBoxValidationMode.Disabled,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Value = _viewModel.Port
+        };
+        var error = new TextBlock { Text = Strings.PortRangeIs, Visibility = Visibility.Collapsed };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = Strings.EditPort,
+            Content = new StackPanel { Spacing = 8, Children = { input, error } },
+            PrimaryButtonText = Strings.Confirm,
+            CloseButtonText = Strings.Cancel,
+            DefaultButton = ContentDialogButton.Primary
+        };
+        TextBox? editor = null;
+        dialog.Opened += (_, _) =>
+        {
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(input) > 0 &&
+                Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(input, 0) is FrameworkElement root)
+                editor = root.FindName("InputBox") as TextBox;
+
+            if (editor is not null)
+            {
+                editor.Focus(FocusState.Programmatic);
+                editor.SelectAll();
+            }
+            else
+            {
+                input.Focus(FocusState.Programmatic);
+            }
+        };
+
+        ushort port = 0;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            args.Cancel = !ServerConfigViewModel.TryParsePort(editor?.Text ?? input.Text, out port);
+            error.Visibility = args.Cancel ? Visibility.Visible : Visibility.Collapsed;
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            _viewModel.SavePort(port);
+    }
+
+    private void UpdateVisibility(bool visible)
+    {
+        if (visible)
+            _viewModel.PageOpened(CopyAsync);
+        else
+            _viewModel.PageClosed();
+    }
+
+    private static Task CopyAsync(string text)
+    {
+        var data = new DataPackage();
+        data.SetText(text);
+        Clipboard.SetContent(data);
+        return Task.CompletedTask;
     }
 
     private async void SetCertificatePemPath(object sender, Microsoft.UI.Xaml.RoutedEventArgs _)
@@ -62,18 +131,5 @@ public sealed partial class ServerConfigPage : Page
 
         var file = await openPicker.PickSingleFileAsync();
         return file?.Path;
-    }
-
-    private void ServerSettingDialog_OkClick(ContentDialog _, ContentDialogButtonClickEventArgs args)
-    {
-        var res = _viewModel.SetServerConfig(_ServerSettingDialog.Url, _ServerSettingDialog.UserName, _ServerSettingDialog.Password);
-        if (string.IsNullOrEmpty(res))
-        {
-            _ServerSettingDialog.ErrorTip = "";
-            return;
-        }
-
-        _ServerSettingDialog.ErrorTip = res;
-        args.Cancel = true;
     }
 }

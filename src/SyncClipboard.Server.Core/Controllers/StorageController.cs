@@ -1,0 +1,135 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using SyncClipboard.Server.Core.CredentialChecker;
+using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Services.User;
+using System.Data.Common;
+using System.Text.Json.Serialization;
+
+namespace SyncClipboard.Server.Core.Controllers;
+
+[ApiController]
+[Authorize(Policy = WebAuthentication.CookieOnly)]
+// Apply before MVC can short-circuit an invalid request body.
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
+[RequestSizeLimit(4096)]
+public sealed class StorageController(StorageQuotaService quotas, HistoryService history,
+    DatabaseCredentialChecker credentials, ILogger<StorageController> logger) : ControllerBase
+{
+    private const string Account = "api/account/storage";
+    private const string Admin = "api/admin/storage";
+    private const string Target = Admin + "/users/{userId}";
+
+    [HttpGet(Account)]
+    public Task<IActionResult> GetAccount(CancellationToken token) => GetUserAsync(User.GetUserId(), false, token);
+
+    [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [HttpGet(Target)]
+    [TrackTargetUser(nameof(userId))]
+    public Task<IActionResult> GetUser(string userId, CancellationToken token) => GetUserAsync(userId, true, token);
+
+    private Task<IActionResult> GetUserAsync(string userId, bool includeAdminDetails, CancellationToken token) =>
+        ExecuteAsync(async () =>
+        {
+            var quota = await quotas.GetUserAsync(userId, token);
+            if (quota is null)
+                return NotFound();
+
+            if (quota.UsedBytes is not long bytes)
+                return Unavailable();
+
+            var usage = await UsageAsync(userId, bytes, token);
+            return includeAdminDetails
+                ? Ok(new { usage, quota.EffectiveLimits, quota.Overrides, quota.Defaults })
+                : Ok(new { usage, quota.EffectiveLimits });
+        });
+
+    [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [HttpGet(Admin)]
+    public Task<IActionResult> GetInstance(CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var quota = await quotas.GetInstanceAsync(token);
+        var bytes = await quotas.GetInstanceUsedBytesAsync(token);
+        var usage = await UsageAsync(null, bytes, token);
+        return Ok(new { usage, quota.InstanceBytes, quota.Defaults });
+    });
+
+    [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [HttpPut(Admin + "/limits")]
+    public Task<IActionResult> SaveLimits([FromBody] InstanceQuota limits, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        await quotas.SaveInstanceAsync(limits, token);
+        return Ok(limits);
+    });
+
+    [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [HttpPut(Target)]
+    [TrackTargetUser(nameof(userId))]
+    public Task<IActionResult> SaveOverrides(string userId, [FromBody] UserQuotaOverrides overrides, CancellationToken token) =>
+        ExecuteAsync(async () =>
+        {
+            // UserOperations holds the target until this request ends, preventing deletion and ID reuse.
+            if (Request.RequireUserRevision() != credentials.GetAccountVersion(userId))
+                throw new UserManagementException(412, "stale_revision");
+
+            return await quotas.SaveOverridesAsync(userId, overrides, token) ? Ok(overrides) : NotFound();
+        });
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record RecalculateRequest;
+
+    [HttpPost(Account + "/recalculate")]
+    public Task<IActionResult> RecalculateAccount([FromBody] RecalculateRequest _, CancellationToken token) =>
+        RecalculateAsync(User.GetUserId(), token);
+
+    [Authorize(Roles = WebAuthentication.OwnerRole)]
+    [HttpPost(Target + "/recalculate")]
+    [TrackTargetUser(nameof(userId))]
+    public Task<IActionResult> RecalculateUser([FromRoute] string userId, [FromBody] RecalculateRequest _,
+        CancellationToken token) => RecalculateAsync(userId, token);
+
+    private Task<IActionResult> RecalculateAsync(string userId, CancellationToken token) =>
+        ExecuteAsync(async () =>
+        {
+            var bytes = await quotas.RecalculateUsageAsync(userId, token);
+            return bytes is null ? NotFound() : Ok(new { usage = await UsageAsync(userId, bytes.Value, token) });
+        });
+
+    private sealed record Usage(long UsedBytes, long ActiveHistoryCount, DateTimeOffset MeasuredAt, string State);
+
+    private async Task<Usage> UsageAsync(string? userId, long usedBytes, CancellationToken token)
+    {
+        var count = await history.CountActiveAsync(userId, token);
+        return new Usage(usedBytes, count, DateTimeOffset.UtcNow, "ready");
+    }
+
+    private async Task<IActionResult> ExecuteAsync(Func<Task<IActionResult>> operation)
+    {
+        if (Request.Query.Count != 0)
+            return BadRequest();
+
+        try
+        {
+            return await operation();
+        }
+        catch (UserManagementException ex)
+        {
+            return StatusCode(ex.Status, new { ex.Code });
+        }
+        catch (ArgumentException)
+        {
+            return BadRequest();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or DbException or OverflowException)
+        {
+            logger.LogError(ex, "Storage usage or quota is unavailable.");
+            return Unavailable();
+        }
+    }
+
+    private ObjectResult Unavailable() => Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+        extensions: new Dictionary<string, object?> { ["code"] = "storage_unavailable" });
+}

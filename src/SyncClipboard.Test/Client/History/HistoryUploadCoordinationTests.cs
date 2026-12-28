@@ -14,13 +14,13 @@ using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.RemoteServer;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Shared.Utilities;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-using ServerHistoryDbContext = SyncClipboard.Server.Core.Utilities.History.HistoryDbContext;
 using ServerHistoryService = SyncClipboard.Server.Core.Services.History.HistoryService;
 
 namespace SyncClipboard.Test.Client.History;
@@ -165,7 +165,7 @@ public class HistoryUploadCoordinationTests
         await a.Db.SaveChangesAsync(Token);
         a.RemoteRecord = record.ToHistoryRecordDto();
         await a.Manager.SetTitleAsync(HistoryRecordKey.From(record), "应用图标", Token);
-        await using var serverDb = new ServerHistoryDbContext();
+        await using var serverDb = new ServerDbContext();
         serverDb.Database.SetConnectionString("Data Source=:memory:");
         await serverDb.Database.OpenConnectionAsync(Token);
         await serverDb.Database.EnsureCreatedAsync(Token);
@@ -310,7 +310,7 @@ public class HistoryUploadCoordinationTests
         await f.Db.SaveChangesAsync(Token);
         f.RemoteRecord = record.ToHistoryRecordDto();
         f.RemoteRecord.Tags = null;
-        await using var serverDb = new ServerHistoryDbContext();
+        await using var serverDb = new ServerDbContext();
         serverDb.Database.SetConnectionString("Data Source=:memory:");
         await serverDb.Database.OpenConnectionAsync(Token);
         await serverDb.Database.EnsureCreatedAsync(Token);

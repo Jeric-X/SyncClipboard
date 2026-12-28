@@ -9,7 +9,6 @@ using SyncClipboard.Core.RemoteServer.Adapter.WebDavServer;
 using SyncClipboard.Server.Core.Constants;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Hubs;
-using System.Text;
 using System.Text.Json;
 using System.Web;
 using SyncClipboard.Core.Utilities.Web;
@@ -111,8 +110,8 @@ public sealed class OfficialAdapter(
             _hubConnection = new HubConnectionBuilder()
                 .WithUrl(new Uri(signalRUrl), config =>
                 {
-                    var base64 = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{_officialConfig.UserName}:{_officialConfig.Password}"));
-                    config.Headers.Add("Authorization", "Basic " + base64);
+                    var authorization = BasicAuthentication.CreateHeader(_officialConfig.UserName, _officialConfig.Password);
+                    config.Headers.Add("Authorization", authorization.ToString());
                     config.Proxy = _proxy;
                 })
                 .Build();
@@ -484,6 +483,8 @@ public sealed class OfficialAdapter(
                 throw new RemoteHistoryNotFoundException($"History record not found {type}/{hash}");
             }
 
+            if (await GetQuotaMessageAsync(response, cancellationToken) is { } message)
+                throw new HttpRequestException(message, null, response.StatusCode);
             response.EnsureSuccessStatusCode();
             return null; // unreachable
         }
@@ -557,6 +558,32 @@ public sealed class OfficialAdapter(
         }
     }
 
+    private static async Task<string?> GetQuotaMessageAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        if (response.StatusCode != HttpStatusCode.InsufficientStorage)
+            return null;
+
+        try
+        {
+            using var problem = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+            if (problem.RootElement.ValueKind != JsonValueKind.Object ||
+                !problem.RootElement.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String)
+                return null;
+
+            if (code.ValueEquals("user_quota_exceeded"))
+                return Strings.UserQuotaExceeded;
+            if (code.ValueEquals("history_limit_exceeded"))
+                return Strings.HistoryLimitExceeded;
+            if (code.ValueEquals("instance_quota_exceeded"))
+                return Strings.InstanceQuotaExceeded;
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static async Task EnsureHistoryUploadSucceeded(
         HistoryRecordDto dto, HttpResponseMessage response, CancellationToken cancellationToken)
     {
@@ -580,6 +607,9 @@ public sealed class OfficialAdapter(
                 $"History already exists {dto.Type}/{dto.Hash}",
                 serverDto);
         }
+
+        if (await GetQuotaMessageAsync(response, cancellationToken) is { } message)
+            throw new RemoteServerException(message);
 
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
@@ -725,6 +755,8 @@ public sealed class OfficialAdapter(
                 throw new RemoteHistoryNotFoundException($"Profile not found in history: {dto.Type}/{dto.Hash}");
             }
 
+            if (await GetQuotaMessageAsync(response, cancellationToken) is { } message)
+                throw new HttpRequestException(message, null, response.StatusCode);
             response.EnsureSuccessStatusCode();
         }
         catch (Exception ex)
@@ -787,9 +819,8 @@ public sealed class OfficialAdapter(
                 Timeout = _requestTimeout
             };
 
-            var base64 = Convert.ToBase64String(
-                Encoding.ASCII.GetBytes($"{_officialConfig.UserName}:{_officialConfig.Password}"));
-            _httpClient.DefaultRequestHeaders.Add("Authorization", "Basic " + base64);
+            _httpClient.DefaultRequestHeaders.Authorization =
+                BasicAuthentication.CreateHeader(_officialConfig.UserName, _officialConfig.Password);
             _httpClient.DefaultRequestHeaders.Add("User-Agent", "SyncClipboard");
         }
     }

@@ -18,6 +18,8 @@ public class GroupProfile : Profile
     public override bool HasTransferData => true;
     private string? _transferDataName = null;
     private string? _transferDataPath;
+    private string? _pendingExtraction;
+    public string? PendingExtractionDirectory => _pendingExtraction;
     private string[]? _files;
     public string[] Files => _files ?? [];
 
@@ -278,7 +280,11 @@ public class GroupProfile : Profile
         }
     }
 
-    public override async Task<FileHashInfo?> PrepareTransferData(string persistentDir, CancellationToken token)
+    public override Task<FileHashInfo?> PrepareTransferData(string persistentDir, CancellationToken token) =>
+        PrepareTransferData(persistentDir, null, token);
+
+    public async Task<FileHashInfo?> PrepareTransferData(
+        string persistentDir, Func<string, IDisposable?>? beginArchiveWrite, CancellationToken token)
     {
         var expectedHash = await GetHash(token);
         var transferDataPath = _transferDataPath;
@@ -312,7 +318,9 @@ public class GroupProfile : Profile
 
         ArgumentNullException.ThrowIfNull(_files);
         var fileName = _transferDataName ?? CreateNewDataFileName();
-        var filePath = Path.Combine(CreateWorkingDir(persistentDir, Type, expectedHash), fileName);
+        var workingDir = CreateWorkingDir(persistentDir, Type, expectedHash);
+        using var write = beginArchiveWrite?.Invoke(workingDir);
+        var filePath = Path.Combine(workingDir, fileName);
         var tempFilePath = $"{filePath}.{Guid.NewGuid():N}.tmp";
 
         try
@@ -643,15 +651,21 @@ public class GroupProfile : Profile
             .ToArray();
     }
 
-    private static async Task<string[]> ExtractArchiveEntriesAsync(ZipArchive archive, string extractPath, CancellationToken token)
+    public sealed class ExtractionLimitExceededException : IOException;
+
+    private static async Task<(string[] Files, long Bytes)> ExtractArchiveEntriesAsync(
+        ZipArchive archive, string extractPath, long maxExtractedBytes, CancellationToken token)
     {
+        long bytes = 0;
         var topLevelFiles = new List<string>();
+        var buffer = new byte[81920];
         extractPath = Path.GetFullPath(extractPath + Path.DirectorySeparatorChar);
         foreach (var entry in archive.Entries)
         {
             token.ThrowIfCancellationRequested();
             var destPath = GetArchiveEntryDestination(entry.FullName, extractPath);
-            await ExtractArchiveEntryAsync(entry, destPath, token).ConfigureAwait(false);
+            bytes += await ExtractArchiveEntryAsync(entry, destPath, buffer, maxExtractedBytes - bytes, token)
+                .ConfigureAwait(false);
 
             var trimmed = entry.FullName.TrimEnd('/');
             if (!trimmed.Contains('/'))
@@ -660,7 +674,7 @@ public class GroupProfile : Profile
             }
         }
 
-        return topLevelFiles.ToArray();
+        return (topLevelFiles.ToArray(), bytes);
     }
 
     private static string GetArchiveEntryDestination(string entryName, string extractPath)
@@ -676,13 +690,14 @@ public class GroupProfile : Profile
         return destPath;
     }
 
-    private static async Task ExtractArchiveEntryAsync(ZipArchiveEntry entry, string destPath, CancellationToken token)
+    private static async Task<long> ExtractArchiveEntryAsync(
+        ZipArchiveEntry entry, string destPath, byte[] buffer, long remaining, CancellationToken token)
     {
         if (entry.FullName.EndsWith('/'))
         {
             if (!Directory.Exists(destPath))
                 Directory.CreateDirectory(destPath);
-            return;
+            return 0;
         }
 
         var destDir = Path.GetDirectoryName(destPath);
@@ -691,7 +706,17 @@ public class GroupProfile : Profile
 
         await using var entryStream = entry.Open();
         await using var destStream = new FileStream(destPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await entryStream.CopyToAsync(destStream, 81920, token).ConfigureAwait(false);
+        int read;
+        while ((read = await entryStream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+        {
+            if (read > remaining)
+                throw new ExtractionLimitExceededException();
+
+            await destStream.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+            remaining -= read;
+        }
+
+        return destStream.Position;
     }
 
     public override Task SetTransferData(string path, bool verify, CancellationToken token)
@@ -704,7 +729,11 @@ public class GroupProfile : Profile
         return SetTransferDataCore(file.Path, file.Hash, verify, token);
     }
 
-    private async Task<string?> SetTransferDataCore(string path, string? transferDataHash, bool verify, CancellationToken token)
+    public Task<long> SetTransferData(FileHashInfo file, long maxExtractedBytes, CancellationToken token) =>
+        SetTransferDataCore(file.Path, file.Hash, true, token, maxExtractedBytes);
+
+    private async Task<long> SetTransferDataCore(string path, string? transferDataHash, bool verify,
+        CancellationToken token, long maxExtractedBytes = long.MaxValue)
     {
         if (transferDataHash is not null)
         {
@@ -715,9 +744,10 @@ public class GroupProfile : Profile
             transferDataHash = await Utility.CalculateFileSHA256(path, token).ConfigureAwait(false);
         }
         string? extractDir = null;
+        long extractedBytes = 0;
         if (verify)
         {
-            extractDir = await ExtractTransferData(path, true, token);
+            (extractDir, extractedBytes) = await ExtractTransferData(path, true, token, maxExtractedBytes);
         }
         else
         {
@@ -727,7 +757,8 @@ public class GroupProfile : Profile
         _transferDataPath = path;
         _transferDataName = Path.GetFileName(path);
         TransferDataHash = transferDataHash;
-        return extractDir;
+        _pendingExtraction = extractDir;
+        return extractedBytes;
     }
 
     private static string ValidateTransferDataPath(string path)
@@ -759,7 +790,8 @@ public class GroupProfile : Profile
         return extractDir;
     }
 
-    private async Task<string> ExtractTransferData(string path, bool verifyProfileHash, CancellationToken token)
+    private async Task<(string Directory, long Bytes)> ExtractTransferData(
+        string path, bool verifyProfileHash, CancellationToken token, long maxExtractedBytes = long.MaxValue)
     {
         var extractDir = ValidateTransferDataPath(path);
         extractDir = $"{extractDir}.{Guid.NewGuid():N}";
@@ -767,8 +799,8 @@ public class GroupProfile : Profile
 
         try
         {
-            await ExtractTransferData(extractDir, path, verifyProfileHash, token);
-            return extractDir;
+            var bytes = await ExtractTransferData(extractDir, path, verifyProfileHash, maxExtractedBytes, token);
+            return (extractDir, bytes);
         }
         catch
         {
@@ -777,12 +809,13 @@ public class GroupProfile : Profile
         }
     }
 
-    private async Task ExtractTransferData(
-        string extractDir, string path, bool verifyProfileHash, CancellationToken token)
+    private async Task<long> ExtractTransferData(
+        string extractDir, string path, bool verifyProfileHash, long maxExtractedBytes, CancellationToken token)
     {
         await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
         using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: Encoding.UTF8);
-        var topLevelFiles = await ExtractArchiveEntriesAsync(archive, extractDir, token).ConfigureAwait(false);
+        var (topLevelFiles, bytes) = await ExtractArchiveEntriesAsync(archive, extractDir, maxExtractedBytes, token)
+            .ConfigureAwait(false);
         if (topLevelFiles.Length == 0)
         {
             throw new InvalidDataException("Group transfer data contains no entries.");
@@ -805,6 +838,8 @@ public class GroupProfile : Profile
         {
             _fileNames = GetFileNames(_files);
         }
+
+        return bytes;
     }
 
     private static string[] RemapExtractedFiles(string[] extractedFiles, string sourceDirectory, string targetDirectory)
@@ -824,32 +859,33 @@ public class GroupProfile : Profile
         { }
     }
 
-    public override Task SetAndMoveTransferData(string persistentDir, string path, CancellationToken token)
+    public void DiscardPendingExtraction()
     {
-        return SetAndMoveTransferDataCore(persistentDir, path, null, token);
+        if (_pendingExtraction is not null)
+        {
+            DeleteExtractionDirectory(_pendingExtraction);
+            _pendingExtraction = null;
+            _files = null;
+        }
     }
 
-    public override Task SetAndMoveTransferData(string persistentDir, FileHashInfo file, CancellationToken token)
+    public override void MoveTransferData(string persistentDir)
     {
-        return SetAndMoveTransferDataCore(persistentDir, file.Path, file.Hash, token);
-    }
-
-    private async Task SetAndMoveTransferDataCore(
-        string persistentDir, string path, string? transferDataHash, CancellationToken token)
-    {
-        var extractDir = (await SetTransferDataCore(path, transferDataHash, true, token))!;
-
+        var extractDir = _pendingExtraction ?? throw new InvalidOperationException("No verified archive to move.");
+        var path = _transferDataPath ?? throw new InvalidOperationException("No transfer file to move.");
         var workingDir = CreateWorkingDir(persistentDir, Type, Hash!);
         var persistentPath = GetPersistentPath(workingDir, path);
 
         if (Path.IsPathRooted(persistentPath!) is false)
         {
+            _pendingExtraction = null;
             return;
         }
 
         var targetPath = Path.Combine(workingDir, _transferDataName!);
         var targetExtractDir = Path.Combine(workingDir, Path.GetFileName(extractDir));
         Directory.Move(extractDir, targetExtractDir);
+        _pendingExtraction = null;
         _files = RemapExtractedFiles(_files!, extractDir, targetExtractDir);
         File.Move(path, targetPath, true);
         _transferDataPath = targetPath;

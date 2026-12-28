@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
 using SyncClipboard.Server.Core.Attributes;
 using SyncClipboard.Server.Core.Exceptions;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Shared.Utilities;
@@ -19,11 +20,11 @@ namespace SyncClipboard.Server.Core.Controllers;
 public class HistoryController(HistoryService historyService) : ControllerBase
 {
     private readonly HistoryService _historyService = historyService;
-    // TODO: replace this hardcoded user id with actual user identification from authentication/claims
-    private const string HARD_CODED_USER_ID = HistoryService.HARD_CODED_USER_ID;
 
     // GET api/history/{profileId}
     // Returns the metadata of a specific history record by profileId (format: "Type-Hash")
+    [SkipRequestLogging]
+    [AllowLegacySyncBeforePasswordChange]
     [HttpGet("{profileId}")]
     public async Task<ActionResult<HistoryRecordDto>> Get(string profileId, CancellationToken token)
     {
@@ -37,7 +38,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             return BadRequest("Invalid profileId format. Expected format: 'Type-Hash'");
         }
 
-        var rec = await _historyService.GetByTypeAndHashAsync(HARD_CODED_USER_ID, type, hash, token);
+        var rec = await _historyService.GetByTypeAndHashAsync(User.GetUserId(), type, hash, token);
         if (rec == null)
         {
             return NotFound();
@@ -48,6 +49,8 @@ public class HistoryController(HistoryService historyService) : ControllerBase
 
     // GET api/history/{profileId}/data
     // Returns the transfer data associated with a specific history profile.
+    [SkipRequestLogging]
+    [AllowLegacySyncBeforePasswordChange]
     [HttpGet("{profileId}/data")]
     public async Task<IActionResult> GetTransferData(string profileId, CancellationToken token)
     {
@@ -59,7 +62,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         string? path;
         try
         {
-            var transferData = await _historyService.GetTransferDataByProfileId(HARD_CODED_USER_ID, profileId, token);
+            var transferData = await _historyService.GetTransferDataByProfileId(User.GetUserId(), profileId, token);
             if (transferData is null)
             {
                 return NotFound();
@@ -86,17 +89,11 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         return File(stream, contentType ?? "application/octet-stream", fileName);
     }
 
-    // GET api/history/{type}
-    // [HttpGet("{type}")]
-    // public async Task<IActionResult> GetList(ProfileType type)
-    // {
-    //     var list = await _historyService.GetListAsync(HARD_CODED_USER_ID, type);
-    //     return Ok(list);
-    // }
-
     // POST api/history/query
     // Query history records with filters
     // Request form data contains HistoryQueryDto
+    [SkipRequestLogging]
+    [AllowLegacySyncBeforePasswordChange]
     [HttpPost("query")]
     public async Task<ActionResult<List<HistoryRecordDto>>> QueryHistory([FromForm] HistoryQueryDto query)
     {
@@ -127,7 +124,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         DateTime? modifiedAfterDt = query.ModifiedAfter?.UtcDateTime;
 
         var list = await _historyService.GetListAsync(
-            HARD_CODED_USER_ID,
+            User.GetUserId(),
             query.Page,
             PAGE_SIZE,
             beforeDt,
@@ -160,6 +157,8 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     /// tags 为可选的 JSON 字符串数组；省略或 null 保留已有标签，[] 清空标签。
     /// data 字段为可选的二进制文件数据。
     /// </summary>
+    [SkipRequestLogging]
+    [AllowLegacySyncBeforePasswordChange]
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestFormLimits(ValueLengthLimit = int.MaxValue, MultipartBodyLengthLimit = long.MaxValue)]
@@ -196,7 +195,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             }
 
             var serverDto = await _historyService.AddRecordDto(
-                HARD_CODED_USER_ID, dto, declaredTransferDataHash, fileStream, token);
+                User.GetUserId(), dto, declaredTransferDataHash, fileStream, token);
             return Ok(serverDto);
         }
         catch (ArgumentException ex)
@@ -217,6 +216,10 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             };
             problem.Extensions["code"] = "history_data_invalid";
             return UnprocessableEntity(problem);
+        }
+        catch (HistoryQuotaException ex)
+        {
+            return ex.ToResult();
         }
         catch (Exception ex) when (token.IsCancellationRequested == false)
         {
@@ -337,6 +340,8 @@ public class HistoryController(HistoryService historyService) : ControllerBase
 
     // PATCH api/history/{type}/{hash}
     // 根据时间戳和version综合判断是否更新
+    [SkipRequestLogging]
+    [AllowLegacySyncBeforePasswordChange]
     [HttpPatch("{type}/{hash}")]
     public async Task<IActionResult> Update(ProfileType type, string hash, [FromBody] HistoryRecordUpdateDto dto, CancellationToken token)
     {
@@ -356,22 +361,19 @@ public class HistoryController(HistoryService historyService) : ControllerBase
             return BadRequest(ex.Message);
         }
 
-        var (updated, server) = await _historyService.Update(
-            HARD_CODED_USER_ID, type, hash, dto, token);
-
-        if (updated is null)
+        try
         {
-            return NotFound();
+            var (updated, server) = await _historyService.Update(User.GetUserId(), type, hash, dto, token);
+            if (updated is null)
+                return NotFound();
+
+            var payload = server?.ToUpdateDto();
+            return updated.Value ? Ok(payload) : Conflict(payload);
         }
-
-        var payload = server?.ToUpdateDto();
-
-        if (updated.Value)
+        catch (HistoryQuotaException ex)
         {
-            return Ok(payload);
+            return ex.ToResult();
         }
-
-        return Conflict(payload);
     }
 
     // GET api/history/statistics
@@ -379,7 +381,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     [HttpGet("statistics")]
     public async Task<ActionResult<HistoryStatisticsDto>> GetStatistics(CancellationToken token)
     {
-        var statistics = await _historyService.GetStatisticsAsync(HARD_CODED_USER_ID, token);
+        var statistics = await _historyService.GetStatisticsAsync(User.GetUserId(), token);
         return Ok(statistics);
     }
 
@@ -388,7 +390,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     [HttpDelete("clear")]
     public async Task<IActionResult> ClearAll(CancellationToken token)
     {
-        var deleted = await _historyService.ClearAllAsync(HARD_CODED_USER_ID, token);
+        var deleted = await _historyService.ClearAllAsync(User.GetUserId(), token);
         return Ok(new { deleted });
     }
 }

@@ -368,21 +368,9 @@ public class TextProfile : Profile
         }
     }
 
-    public override Task SetAndMoveTransferData(string persistentDir, string path, CancellationToken token)
+    public override void MoveTransferData(string persistentDir)
     {
-        return SetAndMoveTransferDataCore(persistentDir, path, null, token);
-    }
-
-    public override Task SetAndMoveTransferData(string persistentDir, FileHashInfo file, CancellationToken token)
-    {
-        return SetAndMoveTransferDataCore(persistentDir, file.Path, file.Hash, token);
-    }
-
-    private async Task SetAndMoveTransferDataCore(
-        string persistentDir, string path, string? transferDataHash, CancellationToken token)
-    {
-        await SetTransferDataCore(path, transferDataHash, true, token);
-
+        var path = _transferDataPath ?? throw new InvalidOperationException("No transfer file to move.");
         var workingDir = CreateWorkingDir(persistentDir, Type, Hash!);
         var persistentPath = GetPersistentPath(workingDir, path);
 

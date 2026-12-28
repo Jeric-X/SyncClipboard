@@ -60,6 +60,9 @@
         <Style Selector="TextBox">
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
         <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox.spinRight /template/ Panel">
             <Setter Property="Margin" Value="0,0,2,0" />
         </Style>

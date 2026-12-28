@@ -26,6 +26,7 @@ jobs:
     uses: ./.github/workflows/win-release.yml
 
   build-server:
+    needs: webui-test
     uses: ./.github/workflows/server-release.yml
     secrets: inherit
 
@@ -49,7 +50,7 @@ jobs:
 
   create-gh-release-formal:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: [create-gh-release-draft, build-win, build-server, build-linux, build-mac, windows-test, macos-test, linux-test, windows-updater-smoke-test, macos-updater-smoke-test, linux-updater-smoke-test]
+    needs: [create-gh-release-draft, build-win, build-server, build-linux, build-mac, webui-test, windows-test, macos-test, linux-test, windows-updater-smoke-test, macos-updater-smoke-test, linux-updater-smoke-test]
     uses: ./.github/workflows/release-formal.yml
 
   update-homebrew:
@@ -65,6 +66,9 @@ jobs:
     uses: ./.github/workflows/winget-release.yml
     secrets:
       WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+
+  webui-test:
+    uses: ./.github/workflows/webui-test.yml
 
   windows-test:
     uses: ./.github/workflows/windows-test.yml

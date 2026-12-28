@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using SyncClipboard.Server.Core.Models;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Profiles;
 
 namespace SyncClipboard.Test.Server.History;
@@ -16,7 +16,7 @@ public class ServerHistoryTitleMigrationTests
     public async Task Upgrade_PreservesExistingHistoryWithUnknownTitle()
     {
         var token = TestContext.CancellationTokenSource.Token;
-        await using var db = new HistoryDbContext();
+        await using var db = new ServerDbContext();
         db.Database.SetConnectionString("Data Source=:memory:");
         await db.Database.OpenConnectionAsync(token);
         await db.GetService<IMigrator>().MigrateAsync("20261110024320_InitializeLegacyHistoryTags", token);
@@ -48,7 +48,7 @@ public class ServerHistoryTitleMigrationTests
     public async Task FreshDatabase_RoundTripsUnknownSetAndClearedTitle()
     {
         var token = TestContext.CancellationTokenSource.Token;
-        await using var db = new HistoryDbContext();
+        await using var db = new ServerDbContext();
         db.Database.SetConnectionString("Data Source=:memory:");
         await db.Database.OpenConnectionAsync(token);
         await db.Database.MigrateAsync(token);

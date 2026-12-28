@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +7,7 @@ using SyncClipboard.Server.Core.Controllers;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Shared.Utilities;
 
@@ -397,7 +396,7 @@ public class ServerHistoryTagWriteTests
     {
         private const string Text = "tagged text";
         public string Root { get; } = Path.Combine(Path.GetTempPath(), $"SyncClipboard-TagWrites-{Guid.NewGuid():N}");
-        public HistoryDbContext Db { get; } = new();
+        public ServerDbContext Db { get; } = new();
         public List<HistoryRecordDto> Notifications { get; } = [];
         public HistoryService Service { get; private set; } = null!;
         private HistoryController Controller { get; set; } = null!;
@@ -418,11 +417,11 @@ public class ServerHistoryTagWriteTests
             client.Setup(x => x.RemoteHistoryChanged(It.IsAny<HistoryRecordDto>()))
                 .Callback<HistoryRecordDto>(f.Notifications.Add).Returns(Task.CompletedTask);
             var hub = new Mock<IHubContext<SyncClipboardHub, ISyncClipboardClient>>();
-            hub.Setup(x => x.Clients.All).Returns(client.Object);
+            hub.Setup(x => x.Clients.User(HistoryService.HARD_CODED_USER_ID)).Returns(client.Object);
             f.Service = new HistoryService(f.Db, env.Object, hub.Object);
             f.Controller = new HistoryController(f.Service)
             {
-                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+                ControllerContext = HistoryControllerContext.Create(token)
             };
             return f;
         }

@@ -73,12 +73,7 @@ public class UnknownProfile : Profile
         throw new NotImplementedException();
     }
 
-    public override Task SetAndMoveTransferData(string persistentDir, string path, CancellationToken token)
-    {
-        throw new NotImplementedException();
-    }
-
-    public override Task SetAndMoveTransferData(string persistentDir, FileHashInfo file, CancellationToken token)
+    public override void MoveTransferData(string persistentDir)
     {
         throw new NotImplementedException();
     }

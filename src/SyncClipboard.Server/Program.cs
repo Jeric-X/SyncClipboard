@@ -1,13 +1,10 @@
 using SyncClipboard.Server.Core;
-using SyncClipboard.Server.Core.CredentialChecker;
-using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Log;
 
 namespace SyncClipboard.Server;
 
 public class Program
 {
-    private const string ENV_VAR_USERNAME = "SYNCCLIPBOARD_USERNAME";
-    private const string ENV_VAR_PASSWORD = "SYNCCLIPBOARD_PASSWORD";
     private const string ENV_VAR_RELOAD_ON_CHANGE = "ASPNETCORE_hostBuilder__reloadConfigOnChange";
 
     public static void Main(string[] args)
@@ -19,30 +16,32 @@ public class Program
             Environment.SetEnvironmentVariable("ASPNETCORE_hostBuilder__reloadConfigOnChange", "false");
         }
 
-        var builder = WebApplication.CreateBuilder(
-            new WebApplicationOptions
-            {
-                Args = args
-            }
-        );
-
-        EnsureAppSettingsExists(builder.Environment.ContentRootPath, builder.Configuration);
-
-        var envUsername = Environment.GetEnvironmentVariable(ENV_VAR_USERNAME);
-        var envPassword = Environment.GetEnvironmentVariable(ENV_VAR_PASSWORD);
-        if (!string.IsNullOrEmpty(envUsername) && !string.IsNullOrEmpty(envPassword))
+        var builder = WebApplication.CreateBuilder(args);
+        var contentRoot = builder.Environment.ContentRootPath;
+        WebApplication app;
+        try
         {
-            builder.Services.AddSingleton<ICredentialChecker, StaticCredentialChecker>(_ =>
-                new StaticCredentialChecker(envUsername, envPassword)
-            );
+            EnsureAppSettingsExists(contentRoot, builder.Configuration);
+            app = Web.ConfigureStandalone(builder, Environment.GetEnvironmentVariable);
         }
-        else
+        catch (Exception ex)
         {
-            builder.Services.AddSingleton<ICredentialChecker, FileCredentialChecker>();
+            ServerLogging.LogStartupFailure(contentRoot, ex);
+            Console.Error.WriteLine($"Failed to configure SyncClipboard Server: {ex.Message}");
+            Environment.ExitCode = 1;
+            return;
         }
-        builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(AppSettings)));
-        var app = Web.Configure(builder);
-        app.Run();
+
+        var started = app.Lifetime.ApplicationStarted;
+        try
+        {
+            app.Run();
+        }
+        catch (Exception ex) when (!started.IsCancellationRequested)
+        {
+            ServerLogging.LogStartupFailure(contentRoot, ex);
+            throw;
+        }
     }
 
     private static void EnsureAppSettingsExists(string contentRootPath, ConfigurationManager configurationManager)

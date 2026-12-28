@@ -27,7 +27,6 @@ x86/
 bld/
 [Bb]in/
 [Oo]bj/
-[Ll]og/
 
 # Visual Studio 2015 cache/options directory
 .vs/
@@ -460,6 +459,8 @@ osx-*/
 .DS_Store
 build/featuretemp.txt
 /src/SyncClipboard.Server/server/
+server-settings.json
+server-settings.json.*.tmp
 /src/SyncClipboard.Core/I18n/Strings.Designer.cs
 .VSCodeCounter/
 /src/NewReport1.upgrade.json

@@ -4,11 +4,11 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Server.Core.Models;
+using SyncClipboard.Server.Core.Utilities;
 using SyncClipboard.Shared.Profiles;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using ClientHistoryService = SyncClipboard.Core.UserServices.ClipboardService.HistoryService;
-using ServerHistoryDbContext = SyncClipboard.Server.Core.Utilities.History.HistoryDbContext;
 
 namespace SyncClipboard.Test.Client.History;
 
@@ -42,7 +42,7 @@ public class HistoryLivePushTests
         // The legacy server accepts the version/time update but ignores the unsupported Tags field.
         var legacyResponse = record.ToHistoryRecordDto();
         legacyResponse.Tags = null;
-        await using var serverDb = new ServerHistoryDbContext();
+        await using var serverDb = new ServerDbContext();
         serverDb.Database.SetConnectionString("Data Source=:memory:");
         await serverDb.Database.OpenConnectionAsync(Token);
         await serverDb.GetService<IMigrator>().MigrateAsync("20260901065719_AddHistoryTransferDataHash", Token);

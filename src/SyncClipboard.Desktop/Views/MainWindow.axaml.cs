@@ -1,12 +1,16 @@
 ﻿using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
+using FluentAvalonia.UI.Controls;
 using FluentAvalonia.UI.Media.Animation;
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.ViewModels;
 using System;
+using System.Linq;
 
 namespace SyncClipboard.Desktop.Views;
 
@@ -124,10 +128,21 @@ public partial class MainWindow : Window, IMainWindow
 
     private void Window_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
-        {
-            this.Close();
-            e.Handled = true;
-        }
+        if (e.Key != Key.Escape)
+            return;
+
+        var dialog = OverlayLayer.GetOverlayLayer(_MainView)?.GetVisualDescendants()
+            .OfType<FAContentDialog>()
+            .LastOrDefault(static dialog => dialog.IsEffectivelyVisible);
+        // A focused dialog handles Escape on KeyUp. Some message dialogs leave focus on the page.
+        if (dialog?.IsKeyboardFocusWithin == true)
+            return;
+
+        if (dialog is not null)
+            dialog.Hide();
+        else
+            Close();
+
+        e.Handled = true;
     }
 }

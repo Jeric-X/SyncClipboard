@@ -156,15 +156,6 @@
   <data name="Password" xml:space="preserve">
     <value>Password</value>
   </data>
-  <data name="PortTabRepeat" xml:space="preserve">
-    <value>1</value>
-  </data>
-  <data name="UserNameTabRepeat" xml:space="preserve">
-    <value>1</value>
-  </data>
-  <data name="PasswordTabRepeat" xml:space="preserve">
-    <value>1</value>
-  </data>
   <data name="Confirm" xml:space="preserve">
     <value>Confirm</value>
   </data>
@@ -417,6 +408,15 @@
   <data name="UploadFailedStatus" xml:space="preserve">
     <value>Failed, tried {0} times, error message: {1}</value>
   </data>
+  <data name="UserQuotaExceeded" xml:space="preserve">
+    <value>This upload would exceed your storage quota.</value>
+  </data>
+  <data name="HistoryLimitExceeded" xml:space="preserve">
+    <value>Your history is full. Delete some records or ask the administrator to raise the limit.</value>
+  </data>
+  <data name="InstanceQuotaExceeded" xml:space="preserve">
+    <value>This upload would exceed the server's storage quota.</value>
+  </data>
   <data name="FailedToUpload" xml:space="preserve">
     <value>Failed to Upload: </value>
   </data>
@@ -429,11 +429,11 @@
   <data name="FailedToAuth" xml:space="preserve">
     <value>User Login Failed</value>
   </data>
-  <data name="PortRangeIs" xml:space="preserve">
-    <value>Port range is 1~65535</value>
+  <data name="EditPort" xml:space="preserve">
+    <value>Set port</value>
   </data>
-  <data name="UsernameOrPasswordBlank" xml:space="preserve">
-    <value>Username or password can't be blank</value>
+  <data name="PortRangeIs" xml:space="preserve">
+    <value>Enter a whole number from 1 to 65535.</value>
   </data>
   <data name="Exit" xml:space="preserve">
     <value>Exit</value>
@@ -595,7 +595,7 @@ Shift + left click: Select a continuous range</value>
     <value>Download Once Immediately</value>
   </data>
   <data name="ServerDescription" xml:space="preserve">
-    <value>If you want to sync the clipboard on this machine, please add an account and enable syncing on the "Clipboard Syncing" page</value>
+    <value>To sync this device, add an account and enable sync in “Clipboard Syncing”.</value>
   </data>
   <data name="UseBuiltInServerDescription" xml:space="preserve">
     <value>Connect to built-in server directly without configuration</value>
@@ -782,9 +782,6 @@ Shift + left click: Select a continuous range</value>
   </data>
   <data name="CustomConfigurationFilePath" xml:space="preserve">
     <value>Custom Configuration File Path</value>
-  </data>
-  <data name="CustomConfigFileDescription" xml:space="preserve">
-    <value>The custom configuration file is not used for the username and password</value>
   </data>
   <data name="CustomConfigFileLink" xml:space="preserve">
     <value>https://syncclipboard.top/en/server/#server-configuration</value>
@@ -1063,18 +1060,6 @@ This operation cannot be undone.</value>
   </data>
   <data name="CannotCreateConfigInstance" xml:space="preserve">
     <value>Unable to create configuration instance, please check if input parameters are correct.</value>
-  </data>
-  <data name="MaxHistoryCount" xml:space="preserve">
-    <value>History Limit</value>
-  </data>
-  <data name="MaxHistoryCountDescription" xml:space="preserve">
-    <value>Maximum number of history records saved by the server. Set to 0 for unlimited count.</value>
-  </data>
-  <data name="ServerHistoryRetentionMinutes" xml:space="preserve">
-    <value>History retention time (minutes)</value>
-  </data>
-  <data name="ServerHistoryRetentionDescription" xml:space="preserve">
-    <value>Retention period for server history records. Set to 0 for unlimited.</value>
   </data>
   <data name="ShowSyncStatus" xml:space="preserve">
     <value>Show Sync Status</value>
@@ -1688,9 +1673,6 @@ Choose whether to use the default location or select another folder.</value>
   <data name="ProtectTaggedRecords" xml:space="preserve">
     <value>Protect tagged records</value>
   </data>
-  <data name="ServerProtectTaggedRecordsDescription" xml:space="preserve">
-    <value>Records with tags will not be automatically deleted</value>
-  </data>
   <data name="ProtectTaggedRecordsDescription" xml:space="preserve">
     <value>Records with tags will not be automatically deleted</value>
   </data>
@@ -1858,5 +1840,92 @@ Choose whether to use the default location or select another folder.</value>
   </data>
   <data name="HistoryShortcutReassignMessage" xml:space="preserve">
     <value>{0} is assigned to this record:&#xA;&#xA;{1}&#xA;&#xA;Move the shortcut to the record you are editing?</value>
+  </data>
+  <data name="ServerStopped" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="ServerStarting" xml:space="preserve">
+    <value>Starting…</value>
+  </data>
+  <data name="ServerStopping" xml:space="preserve">
+    <value>Stopping…</value>
+  </data>
+  <data name="ServerRunning" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="ServerExited" xml:space="preserve">
+    <value>The server stopped unexpectedly. Check the configuration and retry.</value>
+  </data>
+  <data name="ServerPortError" xml:space="preserve">
+    <value>Could not bind the listening address. Check the address and port, then retry.</value>
+  </data>
+  <data name="ServerStartError" xml:space="preserve">
+    <value>Start failed. Check the server configuration, certificate and data folder, then retry.</value>
+  </data>
+  <data name="ServerDatabaseError" xml:space="preserve">
+    <value>Start failed. Check the server database and permissions, then retry.</value>
+  </data>
+  <data name="ServerWebUnavailable" xml:space="preserve">
+    <value>Check the installed WebUI files and listening address.</value>
+  </data>
+  <data name="ServerWebRequiresRunning" xml:space="preserve">
+    <value>Available once the server is running.</value>
+  </data>
+  <data name="BuiltInServer" xml:space="preserve">
+    <value>Built-in server</value>
+  </data>
+  <data name="ServerCredentialsTitle" xml:space="preserve">
+    <value>Temporary sign-in details</value>
+  </data>
+  <data name="ServerResetAction" xml:space="preserve">
+    <value>Reset credentials</value>
+  </data>
+  <data name="ServerRecoveryDescription" xml:space="preserve">
+    <value>If you forgot your password, generate a new administrator username and temporary password.</value>
+  </data>
+  <data name="ServerManage" xml:space="preserve">
+    <value>Server management</value>
+  </data>
+  <data name="OpenWebUI" xml:space="preserve">
+    <value>Open WebUI</value>
+  </data>
+  <data name="ServerAccountRecovery" xml:space="preserve">
+    <value>Administrator account recovery</value>
+  </data>
+  <data name="ServerResetCredentials" xml:space="preserve">
+    <value>Reset administrator username and password</value>
+  </data>
+  <data name="ServerResetConfirm" xml:space="preserve">
+    <value>The current administrator credentials will stop working. Signed-in devices will need to sign in again. Reset credentials?</value>
+  </data>
+  <data name="ServerResetChanged" xml:space="preserve">
+    <value>The server or account changed. Reset canceled. Please try again.</value>
+  </data>
+  <data name="ServerResetFailed" xml:space="preserve">
+    <value>Reset failed. Please try again.</value>
+  </data>
+  <data name="ServerResetDisplayFailed" xml:space="preserve">
+    <value>The administrator username and password were updated but could not be displayed. Reset them again.</value>
+  </data>
+  <data name="ServerInitialCredentials" xml:space="preserve">
+    <value>These details are shown only once. Use them to sign in to the WebUI and set a new password.</value>
+  </data>
+  <data name="ServerCopyUserName" xml:space="preserve">
+    <value>Copy username</value>
+  </data>
+  <data name="ServerCopyPassword" xml:space="preserve">
+    <value>Copy password</value>
+  </data>
+  <data name="ServerUserNameCopied" xml:space="preserve">
+    <value>Username copied</value>
+  </data>
+  <data name="ServerPasswordCopied" xml:space="preserve">
+    <value>Password copied</value>
+  </data>
+  <data name="ServerCopyFailed" xml:space="preserve">
+    <value>Copy failed. Try again.</value>
+  </data>
+  <data name="ServerDismiss" xml:space="preserve">
+    <value>Dismiss</value>
   </data>
 </root>

@@ -4,13 +4,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-using SyncClipboard.Server.Core.Utilities.History;
+using SyncClipboard.Server.Core.Utilities;
 
 #nullable disable
 
 namespace SyncClipboard.Server.Core.Migrations
 {
-    [DbContext(typeof(HistoryDbContext))]
+    [DbContext(typeof(ServerDbContext))]
     [Migration("20251105014242_Init")]
     partial class Init
     {

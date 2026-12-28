@@ -1,52 +1,34 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Hubs;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using Microsoft.AspNetCore.StaticFiles;
-using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Caching.Memory;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Shared.Utilities;
-using SyncClipboard.Shared.Models;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
 [Authorize]
+[AllowLegacySyncBeforePasswordChange]
 [Tags("SyncClipboard")]
 public class SyncClipboardController(
     IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext,
-    IMemoryCache _cache,
-    ServerEnvProvider _serverEnv,
+    CurrentClipboardStore _clipboard,
+    PendingUploadStore _uploads,
     HistoryService _historyService) : ControllerBase
 {
     private static bool InvalidFileName(string name)
     {
-        return name.Contains('\\') || name.Contains('/');
+        return name is "" or "." or ".." || name.Contains('\\') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || (OperatingSystem.IsWindows() && (name.EndsWith('.') || name.EndsWith(' ')));
     }
 
-    private static void EnsureFolder(string path)
-    {
-        if (!Directory.Exists(path))
-        {
-            Directory.CreateDirectory(path);
-        }
-    }
-
-    private static void SafeDeleteFolder(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            try
-            {
-                Directory.Delete(path, true);
-            }
-            catch { }
-        }
-    }
-
+    [SkipRequestLogging]
     [HttpGet("api/time")]
     public DateTimeOffset GetServerTime()
     {
@@ -65,6 +47,7 @@ public class SyncClipboardController(
         return Ok(new ServerCapabilitiesDto { HistorySync = true, HistoryTags = true, HistoryTitle = true });
     }
 
+    [SkipRequestLogging]
     [AcceptVerbs("PROPFIND")]
     [Route("")]
     [ApiExplorerSettings(IgnoreApi = true)]
@@ -73,24 +56,25 @@ public class SyncClipboardController(
         return Ok();
     }
 
+    [SkipRequestLogging]
     [AcceptVerbs("PROPFIND", "MKCOL")]
     [Route("file")]
     [ApiExplorerSettings(IgnoreApi = true)]
     public IActionResult FileFolderEnsure()
     {
-        var path = Path.Combine(_serverEnv.GetDataRootPath(), "file");
-        EnsureFolder(path);
+        _uploads.EnsureFolder(User.GetUserId());
         return Ok();
     }
 
+    [SkipRequestLogging]
     [HttpDelete("file")]
-    public IActionResult DeleteFileFolder()
+    public IActionResult DeleteFileFolder(CancellationToken token)
     {
-        var path = Path.Combine(_serverEnv.GetDataRootPath(), "file");
-        SafeDeleteFolder(path);
+        _uploads.CleanExpired(User.GetUserId(), token);
         return Ok();
     }
 
+    [SkipRequestLogging]
     [HttpHead("file/{fileName}")]
     [HttpGet("file/{fileName}")]
     public async Task<IActionResult> GetFileFromFolder(string fileName, CancellationToken token)
@@ -102,8 +86,8 @@ public class SyncClipboardController(
 
         try
         {
-            var path = await _historyService.GetRecentTransferFile(HistoryService.HARD_CODED_USER_ID, fileName, token);
-            return await GetFileInternal(path);
+            var path = await _historyService.GetRecentTransferFile(User.GetUserId(), fileName, token);
+            return await GetFileInternal(path, token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -111,149 +95,133 @@ public class SyncClipboardController(
         }
     }
 
+    [SkipRequestLogging]
     [HttpPut("file/{fileName}")]
-    public async Task<IActionResult> PutFileToFolder(string fileName)
+    public async Task<IActionResult> PutFileToFolder(string fileName, CancellationToken token)
     {
         if (InvalidFileName(fileName))
         {
             return BadRequest();
         }
-        var folder = Path.Combine(_serverEnv.GetDataRootPath(), "file");
-        EnsureFolder(folder);
-        var path = Path.Combine(folder, fileName);
-        using var fs = new FileStream(path, FileMode.Create);
-        await Request.Body.CopyToAsync(fs);
 
-        _cache.Remove("SyncClipboard.json");
-        return Ok();
+        try
+        {
+            await _uploads.UploadAsync(User.GetUserId(), fileName, Request.Body, token, _historyService.UploadUsage);
+            return Ok();
+        }
+        catch (HistoryQuotaException ex)
+        {
+            return ex.ToResult();
+        }
     }
 
+    [SkipRequestLogging]
     [HttpGet("SyncClipboard.json")]
     public async Task<ActionResult<ProfileDto>> GetSyncProfile(CancellationToken token)
     {
-        var profilePath = Path.Combine(_serverEnv.GetDataRootPath(), "SyncClipboard.json");
-        var cacheKey = profilePath;
-
-        if (_cache.TryGetValue(cacheKey, out ProfileDto? cachedProfile))
-        {
-            return Ok(cachedProfile);
-        }
-
-        if (!System.IO.File.Exists(profilePath))
-        {
-            var dto = await new TextProfile(string.Empty).ToProfileDto(token);
-            _cache.Set(cacheKey, dto);
-            return Ok(dto);
-        }
-
-        try
-        {
-            var text = await System.IO.File.ReadAllTextAsync(profilePath, token);
-            cachedProfile = JsonSerializer.Deserialize<ProfileDto>(text) ?? new ProfileDto();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            var dto = await new TextProfile(string.Empty).ToProfileDto(token);
-            _cache.Set(cacheKey, dto);
-            return Ok(dto);
-        }
-
-        _cache.Set(cacheKey, cachedProfile);
-        return Ok(cachedProfile);
+        return Ok(await _clipboard.ReadAsync(User.GetUserId(), token));
     }
 
+    [SkipRequestLogging]
     [HttpPut("SyncClipboard.json")]
     public async Task<IActionResult> PutSyncProfile([FromBody] ProfileDto dto, CancellationToken token)
     {
-        if (dto is null)
-        {
-            return BadRequest("dto cannot be null");
-        }
-
         try
         {
-            dto = dto with
-            {
-                TransferDataHash = Utility.NormalizeSHA256(dto.TransferDataHash)
-            };
+            dto = NormalizeProfile(dto);
         }
         catch (ArgumentException ex)
         {
             return BadRequest(ex.Message);
         }
 
-        if (!dto.HasData && dto.TransferDataHash is not null)
+        var userId = User.GetUserId();
+        using var update = await _clipboard.LockUpdateAsync(userId, token);
+        var profile = await TryReuseProfileAsync(userId, dto, token);
+        if (profile is null)
         {
-            return BadRequest("TransferDataHash cannot be set when HasData is false");
+            if (dto.HasData && (dto.DataName is null || InvalidFileName(dto.DataName)))
+                return BadRequest("Invalid transfer data name.");
+
+            profile = Profile.Create(dto with { TransferDataHash = null });
+            var error = await AddToHistoryAsync(dto, profile, token);
+            if (error is not null)
+                return error;
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.Hash))
-        {
-            var profile = await _historyService.GetExistingProfileAsync(
-                HistoryService.HARD_CODED_USER_ID, dto.Type, dto.Hash, token);
-
-            if (profile != null)
-            {
-                await SaveAndNotifyCurrentProfile(profile, token);
-                return Ok();
-            }
-        }
-
-        return await CreateAndSaveNewProfile(dto, token);
-    }
-
-    [HttpGet("")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public IActionResult GetRoot()
-    {
-        return Ok("Server is running.");
-    }
-
-    private async Task<IActionResult> CreateAndSaveNewProfile(ProfileDto dto, CancellationToken token)
-    {
-        var newProfile = Profile.Create(dto with { TransferDataHash = null });
-        if (!dto.HasData && !await newProfile.IsLocalDataValid(false, token))
-        {
-            return BadRequest("Inline data does not match the profile hash.");
-        }
-        var transferDataError = await SetTransferData(dto, newProfile, token);
-        if (transferDataError is not null)
-        {
-            return transferDataError;
-        }
-
-        await _historyService.AddProfile(HistoryService.HARD_CODED_USER_ID, newProfile, token);
-        await SaveAndNotifyCurrentProfile(newProfile, token);
+        await SaveAndNotifyCurrentProfile(profile, token);
         return Ok();
     }
 
-    private async Task<IActionResult?> SetTransferData(ProfileDto dto, Profile profile, CancellationToken token)
+    private static ProfileDto NormalizeProfile(ProfileDto? dto)
     {
-        if (!dto.HasData)
+        if (dto is null)
+            throw new ArgumentException("dto cannot be null");
+
+        var transferHash = Utility.NormalizeSHA256(dto.TransferDataHash);
+        if (!dto.HasData && transferHash is not null)
+            throw new ArgumentException("TransferDataHash cannot be set when HasData is false");
+
+        return dto with
         {
+            Hash = dto.Hash?.ToUpperInvariant() ?? string.Empty,
+            TransferDataHash = transferHash
+        };
+    }
+
+    private async Task<Profile?> TryReuseProfileAsync(string userId, ProfileDto dto, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Hash))
             return null;
+
+        var profile = await _historyService.GetExistingProfileAsync(userId, dto.Type, dto.Hash, token);
+        if (profile is not null && dto is { HasData: true, DataName: { } name, TransferDataHash: { } hash }
+            && !InvalidFileName(name))
+            _uploads.DiscardDuplicate(userId, name, hash, token);
+
+        return profile;
+    }
+
+    private async Task<IActionResult?> AddToHistoryAsync(ProfileDto dto, Profile profile, CancellationToken token)
+    {
+        var userId = User.GetUserId();
+        PendingUploadStore.Lease? upload = null;
+        if (dto.HasData)
+        {
+            try
+            {
+                upload = _uploads.Acquire(userId, dto.DataName!, dto.TransferDataHash, token);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(ex.Message);
+            }
+
+            if (upload is null)
+                return NotFound("Transfer data file not found");
+        }
+        else if (!await profile.IsLocalDataValid(false, token))
+        {
+            return BadRequest("Inline data does not match the profile hash.");
         }
 
-        if (string.IsNullOrEmpty(dto.DataName))
+        using (upload)
         {
-            return BadRequest("DataName cannot be null or empty when HasData is true");
-        }
+            if (upload is not null && !await upload.VerifyAsync(token))
+                return BadRequest("Uploaded file failed integrity verification.");
 
-        var previousDataPath = Path.Combine(_serverEnv.GetDataRootPath(), "file", Path.GetFileName(dto.DataName));
-        if (!System.IO.File.Exists(previousDataPath))
-        {
-            return NotFound("Transfer data file not found");
-        }
-
-        try
-        {
-            var actualTransferDataHash = await Utility.VerifyFileSHA256(previousDataPath, dto.TransferDataHash, token);
-            await profile.SetAndMoveTransferData(
-                _serverEnv.GetPersistentDir(), new FileHashInfo(previousDataPath, actualTransferDataHash), token);
-        }
-        catch when (!token.IsCancellationRequested)
-        {
-            return BadRequest("Hash is not match data.");
+            try
+            {
+                await _historyService.AddProfile(userId, profile, token, upload?.File);
+            }
+            catch (HistoryQuotaException ex)
+            {
+                return ex.ToResult();
+            }
+            catch (HistoryTransferDataException ex)
+            {
+                return BadRequest(ex.Message);
+            }
         }
 
         return null;
@@ -262,25 +230,19 @@ public class SyncClipboardController(
     private async Task SaveAndNotifyCurrentProfile(Profile profile, CancellationToken token)
     {
         var profileDto = await profile.ToProfileDto(token);
-        profileDto.SyncedAt = DateTimeOffset.Now;
-        var dataRoot = _serverEnv.GetDataRootPath();
+        await _clipboard.SaveAsync(User.GetUserId(), profileDto, token);
 
-        var profilePath = Path.Combine(dataRoot, "SyncClipboard.json");
-        _cache.Set(profilePath, profileDto);
-        var profileText = JsonSerializer.Serialize(profileDto);
-        await System.IO.File.WriteAllTextAsync(profilePath, profileText, token);
-
-        await _hubContext.Clients.All.RemoteProfileChanged(profileDto);
+        await _hubContext.Clients.User(User.GetUserId()).RemoteProfileChanged(profileDto);
     }
 
-    private async Task<IActionResult> GetFileInternal(string? path)
+    private async Task<IActionResult> GetFileInternal(string? path, CancellationToken token)
     {
         if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
         {
             return NotFound();
         }
         new FileExtensionContentTypeProvider().TryGetContentType(path, out string? contentType);
-        var bytes = await System.IO.File.ReadAllBytesAsync(path);
+        var bytes = await System.IO.File.ReadAllBytesAsync(path, token);
         return File(bytes, contentType ?? "application/octet-stream");
     }
 }

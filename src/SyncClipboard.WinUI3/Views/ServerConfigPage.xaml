@@ -1,48 +1,46 @@
-<Page x:Class="SyncClipboard.WinUI3.Views.ServerConfigPage"
+﻿<Page x:Class="SyncClipboard.WinUI3.Views.ServerConfigPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
       xmlns:ui="using:CommunityToolkit.WinUI.Controls"
       xmlns:i18n="using:SyncClipboard.Core.I18n"
-      xmlns:vm="using:SyncClipboard.Core.ViewModels"
       xmlns:vc="using:SyncClipboard.WinUI3.ValueConverters"
-      xmlns:local="using:SyncClipboard.WinUI3.Views"
       NavigationCacheMode="Enabled"
       mc:Ignorable="d">
     <Page.Resources>
-        <vc:BoolToPasswordIconConverter x:Key="BoolToPasswordIconConverter" />
-        <!--<Thickness x:Key="SettingsCardPadding">16,16,60,16</Thickness>
-        <Thickness x:Key="SettingsExpanderItemPadding">58,8,60,8</Thickness>
-        <Thickness x:Key="ClickableSettingsExpanderItemPadding">58,0,32,0</Thickness>
-        <Thickness x:Key="SettingsExpanderItemBorderThickness">0,0,0,0</Thickness>-->
-        <Style TargetType="Button" BasedOn="{StaticResource DateTimePickerFlyoutButtonStyle}">
+        <Style x:Key="FileButtonStyle" TargetType="Button" BasedOn="{StaticResource DateTimePickerFlyoutButtonStyle}">
             <Setter Property="Height" Value="32" />
             <Setter Property="Width" Value="32" />
             <Setter Property="Padding" Value="0,0,0,0" />
         </Style>
     </Page.Resources>
     <StackPanel Spacing="10">
-        <ui:SettingsExpander Header="{x:Bind i18n:Strings.Server}" Description="{x:Bind i18n:Strings.ServerDescription}" IsExpanded="True">
+        <ui:SettingsExpander Header="{x:Bind i18n:Strings.BuiltInServer}" Description="{x:Bind _viewModel.ServerDescription, Mode=OneWay}" IsExpanded="True">
             <ui:SettingsExpander.HeaderIcon>
                 <FontIcon Glyph="&#xE753;" />
             </ui:SettingsExpander.HeaderIcon>
-            <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.ServerEnable, Mode=TwoWay}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="{x:Bind i18n:Strings.Retry}" Command="{x:Bind _viewModel.RetryCommand, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.CanRetry), Mode=OneWay}" />
+                <ToggleSwitch IsEnabled="{x:Bind _viewModel.CanToggleServer, Mode=OneWay}"
+                              AutomationProperties.Name="{x:Bind i18n:Strings.BuiltInServer}"
+                              OnContent="{x:Bind i18n:Strings.On}"
+                              OffContent="{x:Bind i18n:Strings.Off}"
+                              IsOn="{x:Bind _viewModel.ServerEnable, Mode=TwoWay}" />
+            </StackPanel>
             <ui:SettingsExpander.Items>
-                <ui:SettingsCard Description="{x:Bind _viewModel.ServerConfigDescription, Mode=OneWay}">
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <ToggleButton Width="32"
-                                      Height="32"
-                                      Style="{StaticResource IconToggleButtonStyle}"
-                                      IsChecked="{x:Bind _viewModel.ShowServerPassword, Mode=TwoWay}">
-                            <FontIcon Glyph="{x:Bind _viewModel.ShowServerPassword, Mode=OneWay, Converter={StaticResource BoolToPasswordIconConverter}}" />
-                        </ToggleButton>
-                        <Button Command="{x:Bind SetServerCommand}">
-                            <FontIcon Glyph="&#xE115;" />
-                        </Button>
-                    </StackPanel>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.Port}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsConfig), Mode=OneWay}">
+                    <Button MinWidth="96"
+                            Click="EditPort"
+                            AutomationProperties.Name="{x:Bind i18n:Strings.EditPort}"
+                            ToolTipService.ToolTip="{x:Bind i18n:Strings.EditPort}">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock VerticalAlignment="Center" Text="{x:Bind _viewModel.Port.ToString(), Mode=OneWay}" />
+                            <FontIcon Glyph="&#xE70F;" FontSize="14" />
+                        </StackPanel>
+                    </Button>
                 </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.EnableCustomConfigurationFile}" Description="{x:Bind i18n:Strings.CustomConfigFileDescription}">
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.EnableCustomConfigurationFile}">
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <Button Width="32"
                                 Height="32"
@@ -55,7 +53,7 @@
                     </StackPanel>
                 </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.CustomConfigurationFilePath}" Description="{x:Bind _viewModel.CustomConfigurationFilePath, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.EnableCustomConfigurationFile), Mode=OneWay}">
-                    <Button Click="SetCustomConfigurationFilePath">
+                    <Button Style="{StaticResource FileButtonStyle}" Click="SetCustomConfigurationFilePath">
                         <FontIcon Glyph="&#xE838;" />
                     </Button>
                 </ui:SettingsCard>
@@ -63,39 +61,81 @@
                     <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.EnableHttps, Mode=TwoWay}" />
                 </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.CertificatePemPath}" Description="{x:Bind _viewModel.CertificatePemPath, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsCertConfig), Mode=OneWay}">
-                    <Button Click="SetCertificatePemPath">
+                    <Button Style="{StaticResource FileButtonStyle}" Click="SetCertificatePemPath">
                         <FontIcon Glyph="&#xE838;" />
                     </Button>
                 </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.CertificatePemKeyPath}" Description="{x:Bind _viewModel.CertificatePemKeyPath, Mode=OneWay}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowHttpsCertConfig), Mode=OneWay}">
-                    <Button Click="SetCertificatePemKeyPath">
+                    <Button Style="{StaticResource FileButtonStyle}" Click="SetCertificatePemKeyPath">
                         <FontIcon Glyph="&#xE838;" />
                     </Button>
                 </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.MaxHistoryCount}" Description="{x:Bind i18n:Strings.MaxHistoryCountDescription}">
-                    <NumberBox Value="{x:Bind _viewModel.MaxHistoryCount, Mode=TwoWay}"
-                               Minimum="0"
-                               Maximum="10000"
-                               SpinButtonPlacementMode="Inline"
-                               SmallChange="100"
-                               LargeChange="1000" />
+            </ui:SettingsExpander.Items>
+        </ui:SettingsExpander>
+        <ui:SettingsExpander Header="{x:Bind i18n:Strings.ServerCredentialsTitle}"
+                             Description="{x:Bind i18n:Strings.ServerInitialCredentials}"
+                             IsExpanded="True"
+                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowCredentials), Mode=OneWay}">
+            <ui:SettingsExpander.HeaderIcon>
+                <FontIcon Glyph="&#xE8D7;" />
+            </ui:SettingsExpander.HeaderIcon>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock VerticalAlignment="Center" Text="{x:Bind _viewModel.CopyMessage, Mode=OneWay}" />
+                <Button Style="{StaticResource FileButtonStyle}"
+                        ToolTipService.ToolTip="{x:Bind i18n:Strings.ServerDismiss}"
+                        AutomationProperties.Name="{x:Bind i18n:Strings.ServerDismiss}"
+                        Command="{x:Bind _viewModel.DismissCommand, Mode=OneWay}">
+                    <FontIcon Glyph="&#xE711;" FontSize="16" />
+                </Button>
+            </StackPanel>
+            <ui:SettingsExpander.Items>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.UserName}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock IsTextSelectionEnabled="True"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"
+                                   TextWrapping="Wrap"
+                                   Text="{x:Bind _viewModel.InitialUserName, Mode=OneWay}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource FileButtonStyle}"
+                                ToolTipService.ToolTip="{x:Bind i18n:Strings.ServerCopyUserName}"
+                                AutomationProperties.Name="{x:Bind i18n:Strings.ServerCopyUserName}"
+                                Command="{x:Bind _viewModel.CopyUserNameCommand, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="16" />
+                        </Button>
+                    </Grid>
                 </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerHistoryRetentionMinutes}" Description="{x:Bind i18n:Strings.ServerHistoryRetentionDescription}">
-                    <NumberBox Value="{x:Bind _viewModel.HistoryRetentionMinutes, Mode=TwoWay}"
-                               Minimum="0"
-                               Maximum="525600"
-                               SpinButtonPlacementMode="Inline"
-                               SmallChange="1440"
-                               LargeChange="10080" />
-                </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.ProtectTaggedRecords}" Description="{x:Bind i18n:Strings.ServerProtectTaggedRecordsDescription}">
-                    <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.ProtectTaggedRecords, Mode=TwoWay}" />
-                </ui:SettingsCard>
-                <ui:SettingsCard Header="{x:Bind i18n:Strings.ProtectTitledRecords}" Description="{x:Bind i18n:Strings.ProtectTitledRecordsDescription}">
-                    <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.ProtectTitledRecords, Mode=TwoWay}" />
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.Password}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock IsTextSelectionEnabled="True"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"
+                                   TextWrapping="Wrap"
+                                   Text="{x:Bind _viewModel.InitialPassword, Mode=OneWay}" />
+                        <Button Grid.Column="1"
+                                Style="{StaticResource FileButtonStyle}"
+                                ToolTipService.ToolTip="{x:Bind i18n:Strings.ServerCopyPassword}"
+                                AutomationProperties.Name="{x:Bind i18n:Strings.ServerCopyPassword}"
+                                Command="{x:Bind _viewModel.CopyPasswordCommand, Mode=OneWay}">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="16" />
+                        </Button>
+                    </Grid>
                 </ui:SettingsCard>
             </ui:SettingsExpander.Items>
         </ui:SettingsExpander>
-        <local:ServerSettingDialog x:Name="_ServerSettingDialog" PrimaryButtonClick="ServerSettingDialog_OkClick" TextBoxName="{x:Bind i18n:Strings.Port}" />
+        <ui:SettingsExpander Header="{x:Bind i18n:Strings.ServerManage}"
+                             Description="{x:Bind _viewModel.WebDescription, Mode=OneWay}"
+                             IsExpanded="True"
+                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ServerEnable), Mode=OneWay}">
+            <ui:SettingsExpander.HeaderIcon>
+                <FontIcon Glyph="&#xE774;" />
+            </ui:SettingsExpander.HeaderIcon>
+            <Button Content="{x:Bind i18n:Strings.OpenWebUI}" Command="{x:Bind _viewModel.OpenWebUICommand, Mode=OneWay}" IsEnabled="{x:Bind _viewModel.CanOpenWebUI, Mode=OneWay}" />
+            <ui:SettingsExpander.Items>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.ServerAccountRecovery}" Description="{x:Bind _viewModel.RecoveryDescription, Mode=OneWay}">
+                    <Button Content="{x:Bind i18n:Strings.ServerResetAction}" AutomationProperties.Name="{x:Bind i18n:Strings.ServerResetCredentials}" Command="{x:Bind _viewModel.ResetCredentialsCommand, Mode=OneWay}" />
+                </ui:SettingsCard>
+            </ui:SettingsExpander.Items>
+        </ui:SettingsExpander>
     </StackPanel>
 </Page>

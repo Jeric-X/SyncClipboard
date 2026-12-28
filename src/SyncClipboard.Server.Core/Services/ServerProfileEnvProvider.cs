@@ -1,16 +1,12 @@
+using SyncClipboard.Server.Core.Services.History;
+
 namespace SyncClipboard.Server.Core.Services;
 
 public class ServerEnvProvider(IWebHostEnvironment env) : IProfileEnv
 {
-    public string GetHistoryPersistentDir()
-    {
-        return Path.Combine(GetDataRootPath(), "history");
-    }
+    public string GetHistoryPersistentDir() => this.GetUserHistoryDir(HistoryService.HARD_CODED_USER_ID);
 
-    public string GetPersistentDir()
-    {
-        return Path.Combine(GetDataRootPath(), "history");
-    }
+    public string GetPersistentDir() => Path.Combine(GetDataRootPath(), "users");
 
     public string GetDataRootPath()
     {

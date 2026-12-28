@@ -202,6 +202,7 @@
     <Resource Include="Assets\upload017.ico" />
   </ItemGroup>
 
+  <Import Project="../SyncClipboard.WebUI/WebUI.targets" />
   <Import Project="../SyncClipboard.Updater.Core/Updater.targets" />
 
 </Project>

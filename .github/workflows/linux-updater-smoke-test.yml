@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.302
+          global-json-file: global.json
       - name: Install Avalonia display dependencies
         run: |
           sudo apt-get update
