@@ -126,64 +126,60 @@ public class SyncClipboardController(
     [HttpPut("SyncClipboard.json")]
     public async Task<IActionResult> PutSyncProfile([FromBody] ProfileDto dto, CancellationToken token)
     {
-        if (dto is null)
-        {
-            return BadRequest("dto cannot be null");
-        }
-
         try
         {
-            dto = dto with
-            {
-                Hash = dto.Hash?.ToUpperInvariant() ?? string.Empty,
-                TransferDataHash = Utility.NormalizeSHA256(dto.TransferDataHash)
-            };
+            dto = NormalizeProfile(dto);
         }
         catch (ArgumentException ex)
         {
             return BadRequest(ex.Message);
         }
 
-        if (!dto.HasData && dto.TransferDataHash is not null)
+        var userId = User.GetUserId();
+        using var update = await _clipboard.LockUpdateAsync(userId, token);
+        var profile = await TryReuseProfileAsync(userId, dto, token);
+        if (profile is null)
         {
-            return BadRequest("TransferDataHash cannot be set when HasData is false");
+            if (dto.HasData && (dto.DataName is null || InvalidFileName(dto.DataName)))
+                return BadRequest("Invalid transfer data name.");
+
+            profile = Profile.Create(dto with { TransferDataHash = null });
+            var error = await AddToHistoryAsync(dto, profile, token);
+            if (error is not null)
+                return error;
         }
 
-        using var update = await _clipboard.LockUpdateAsync(User.GetUserId(), token);
-        if (!string.IsNullOrWhiteSpace(dto.Hash))
-        {
-            var profile = await _historyService.GetExistingProfileAsync(User.GetUserId(), dto.Type, dto.Hash, token);
-
-            if (profile != null)
-            {
-                if (dto is { HasData: true, DataName: { } name, TransferDataHash: { } hash } && !InvalidFileName(name))
-                    _uploads.DiscardDuplicate(User.GetUserId(), name, hash, token);
-
-                await SaveAndNotifyCurrentProfile(profile, token);
-                return Ok();
-            }
-        }
-
-        return await CreateAndSaveNewProfile(dto, token);
+        await SaveAndNotifyCurrentProfile(profile, token);
+        return Ok();
     }
 
-    private async Task<IActionResult> CreateAndSaveNewProfile(ProfileDto dto, CancellationToken token)
+    private static ProfileDto NormalizeProfile(ProfileDto? dto)
     {
-        if (dto.HasData && (dto.DataName is null || InvalidFileName(dto.DataName)))
-            return BadRequest("Invalid transfer data name.");
+        if (dto is null)
+            throw new ArgumentException("dto cannot be null");
 
-        var newProfile = Profile.Create(dto with { TransferDataHash = null });
-        if (!dto.HasData && !await newProfile.IsLocalDataValid(false, token))
+        var transferHash = Utility.NormalizeSHA256(dto.TransferDataHash);
+        if (!dto.HasData && transferHash is not null)
+            throw new ArgumentException("TransferDataHash cannot be set when HasData is false");
+
+        return dto with
         {
-            return BadRequest("Inline data does not match the profile hash.");
-        }
+            Hash = dto.Hash?.ToUpperInvariant() ?? string.Empty,
+            TransferDataHash = transferHash
+        };
+    }
 
-        var error = await AddToHistoryAsync(dto, newProfile, token);
-        if (error is not null)
-            return error;
+    private async Task<Profile?> TryReuseProfileAsync(string userId, ProfileDto dto, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Hash))
+            return null;
 
-        await SaveAndNotifyCurrentProfile(newProfile, token);
-        return Ok();
+        var profile = await _historyService.GetExistingProfileAsync(userId, dto.Type, dto.Hash, token);
+        if (profile is not null && dto is { HasData: true, DataName: { } name, TransferDataHash: { } hash }
+            && !InvalidFileName(name))
+            _uploads.DiscardDuplicate(userId, name, hash, token);
+
+        return profile;
     }
 
     private async Task<IActionResult?> AddToHistoryAsync(ProfileDto dto, Profile profile, CancellationToken token)
@@ -203,6 +199,10 @@ public class SyncClipboardController(
 
             if (upload is null)
                 return NotFound("Transfer data file not found");
+        }
+        else if (!await profile.IsLocalDataValid(false, token))
+        {
+            return BadRequest("Inline data does not match the profile hash.");
         }
 
         using (upload)
