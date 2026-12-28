@@ -39,17 +39,8 @@
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
-                        <Path Width="15"
-                              Height="15"
-                              VerticalAlignment="Center"
-                              Stretch="Uniform"
-                              Stroke="{Binding Foreground, ElementName=TextLabel}"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round"
-                              StrokeLineJoin="Round"
-                              StrokeThickness="1.25"
-                              Data="{x:Bind vc:ConvertMethod.HistoryTextGeometry}" />
-                        <TextBlock x:Name="TextLabel" Text="{x:Bind i18n:Strings.HistoryFilterText}" />
+                        <FontIcon Glyph="&#xE8A5;" FontSize="15" />
+                        <TextBlock Text="{x:Bind i18n:Strings.HistoryFilterText}" />
                     </StackPanel>
                 </ToggleButton>
                 <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"
@@ -74,17 +65,8 @@
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
-                        <Path Width="15"
-                              Height="15"
-                              VerticalAlignment="Center"
-                              Stretch="Uniform"
-                              Stroke="{Binding Foreground, ElementName=ImageLabel}"
-                              StrokeStartLineCap="Round"
-                              StrokeEndLineCap="Round"
-                              StrokeLineJoin="Round"
-                              StrokeThickness="1.25"
-                              Data="{x:Bind vc:ConvertMethod.HistoryImageGeometry}" />
-                        <TextBlock x:Name="ImageLabel" Text="{x:Bind i18n:Strings.HistoryFilterImage}" />
+                        <FontIcon Glyph="&#xE91B;" FontSize="15" />
+                        <TextBlock Text="{x:Bind i18n:Strings.HistoryFilterImage}" />
                     </StackPanel>
                 </ToggleButton>
                 <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"

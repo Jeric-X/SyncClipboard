@@ -94,10 +94,6 @@ internal static class ConvertMethod
         return Converter.LimitHistoryListText(input, isCompactListMode);
     }
 
-    public static Geometry HistoryTextGeometry => HistoryRecordToHugeiconsGeometry(ProfileType.Text, null);
-
-    public static Geometry HistoryImageGeometry => HistoryRecordToHugeiconsGeometry(ProfileType.Image, null);
-
     public static Geometry? CategoryGeometry(string? pathData) =>
         pathData is null ? null : (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), pathData);
 

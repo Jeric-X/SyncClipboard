@@ -228,11 +228,10 @@
                 </Setter>
             </Style>
             <Style x:Key="GalleryStarredButton" TargetType="Button" BasedOn="{StaticResource GalleryButton}">
-                <Setter Property="Background" Value="#352809" />
-                <Setter Property="Foreground" Value="#FFCC4D" />
-                <Setter Property="BorderBrush" Value="#59FFCC4D" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
             </Style>
-            <converters:BoolToObjectConverter x:Key="GalleryStarStyle" TrueValue="{StaticResource GalleryStarredButton}" FalseValue="{StaticResource GalleryButton}" />
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
             <DataTemplate x:Key="RowTemplate" x:DataType="vms:HistoryRecordVM">
                 <Grid x:Name="HistoryItemContent"
@@ -343,13 +342,14 @@
                                         <Setter Property="IsTextScaleFactorEnabled" Value="False" />
                                     </Style>
                                 </Grid.Resources>
-                                <Button Style="{Binding Stared, Converter={StaticResource GalleryStarStyle}}"
+                                <Button Style="{StaticResource GalleryStarredButton}"
                                         Click="GalleryStar_Click"
+                                        Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(Stared), Mode=OneWay}"
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Top"
-                                        AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectStar}"
-                                        ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryMultiSelectStar}">
-                                    <FontIcon Glyph="{x:Bind vc:ConvertMethod.ToStarIcon(Stared), Mode=OneWay}" />
+                                        AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectUnstar}"
+                                        ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryMultiSelectUnstar}">
+                                    <FontIcon Glyph="&#xE735;" />
                                 </Button>
                                 <Border Padding="3,0"
                                         Background="{ThemeResource ControlSolidFillColorDefaultBrush}"
@@ -413,13 +413,21 @@
                                                       Value="{x:Bind UploadProgress, Mode=OneWay}" />
                                     </Button>
                                 </Grid>
-                                <Grid x:Name="HoverActions"
-                                      HorizontalAlignment="Right"
-                                      VerticalAlignment="Bottom"
-                                      Visibility="Collapsed">
+                                <Grid x:Name="HoverActions" Visibility="Collapsed">
+                                    <Button Style="{StaticResource GalleryButton}"
+                                            Click="GalleryStar_Click"
+                                            Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(Stared), Mode=OneWay}"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Top"
+                                            AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectStar}"
+                                            ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryMultiSelectStar}">
+                                        <FontIcon Glyph="&#xE734;" />
+                                    </Button>
                                     <Button Style="{StaticResource GalleryButton}"
                                             Click="GalleryCopy_Click"
                                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(IsLocalFileReady), Mode=OneWay}"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
                                             AutomationProperties.Name="{x:Bind i18n:Strings.Copy}"
                                             ToolTipService.ToolTip="{x:Bind i18n:Strings.Copy}">
                                         <FontIcon Glyph="&#xE8C8;" />

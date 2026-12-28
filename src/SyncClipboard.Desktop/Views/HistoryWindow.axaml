@@ -276,6 +276,12 @@
                                     VerticalAlignment="Top"
                                     ToolTip.Tip="{x:Static i18n:Strings.HistoryMultiSelectStar}"
                                     AutomationProperties.Name="{x:Static i18n:Strings.HistoryMultiSelectStar}">
+                                <Button.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                        <Binding Path="#GalleryTile.IsPointerOver" />
+                                        <Binding Path="Stared" />
+                                    </MultiBinding>
+                                </Button.IsVisible>
                                 <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="{Binding Stared, Converter={x:Static vc:FuncConverter.ToStarIcon}}" FontSize="13" />
                             </Button>
                             <Border Margin="6"
@@ -514,15 +520,15 @@
                 <Setter Property="Background" Value="{DynamicResource GalleryButtonPressed}" />
             </Style>
             <Style Selector="Button.GalleryAction.Starred">
-                <Setter Property="Background" Value="#352809" />
-                <Setter Property="Foreground" Value="#FFCC4D" />
-                <Setter Property="BorderBrush" Value="#59FFCC4D" />
-            </Style>
-            <Style Selector="Button.GalleryAction.Starred:pointerover">
-                <Setter Property="Background" Value="#513D14" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                <Style Selector="^ /template/ ContentPresenter">
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="BoxShadow" Value="none" />
+                </Style>
             </Style>
             <Style Selector="Button.GalleryAction.Starred:pressed">
-                <Setter Property="Background" Value="#221A05" />
+                <Setter Property="Opacity" Value="0.7" />
             </Style>
             <Style Selector="ListBox#_Categories ListBoxItem:pointerover">
                 <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />

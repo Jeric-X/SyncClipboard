@@ -769,19 +769,36 @@ public class HistoryBrowserTests
                 Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
 
                 var copy = Action(Strings.Copy);
+                var star = Action(Strings.HistoryMultiSelectStar);
                 var upload = Action(Strings.Upload);
                 Assert.IsFalse(copy.IsEffectivelyVisible);
+                Assert.IsFalse(star.IsEffectivelyVisible);
                 Assert.IsTrue(upload.IsEffectivelyVisible);
                 var transferPosition = Center(upload);
                 window.MouseMove(Center(tile));
                 window.UpdateLayout();
                 Assert.IsTrue(copy.IsEffectivelyVisible);
+                Assert.IsTrue(star.IsEffectivelyVisible);
+                var starPosition = Center(star);
+                Assert.IsTrue(starPosition.X < Center(tile).X && starPosition.Y < Center(tile).Y);
                 Assert.IsTrue(transferPosition.X < Center(tile).X && Center(copy).X > Center(tile).X);
                 Assert.IsTrue(transferPosition.Y > Center(tile).Y && Center(copy).Y > Center(tile).Y);
                 window.MouseMove(Center(copy));
                 Assert.IsTrue(copy.IsEffectivelyVisible);
                 window.MouseMove(default);
                 Assert.IsFalse(copy.IsEffectivelyVisible);
+                Assert.IsFalse(star.IsEffectivelyVisible);
+                record.Stared = true;
+                window.UpdateLayout();
+                Assert.IsTrue(star.IsEffectivelyVisible);
+                Assert.AreEqual(starPosition, Center(star));
+                Assert.IsFalse(copy.IsEffectivelyVisible);
+                window.MouseMove(starPosition);
+                Assert.IsTrue(star.IsPointerOver);
+                record.Stared = false;
+                Assert.IsTrue(star.IsEffectivelyVisible);
+                window.MouseMove(default);
+                Assert.IsFalse(star.IsEffectivelyVisible);
 
                 record.IsUploading = true;
                 record.UploadProgress = 42;

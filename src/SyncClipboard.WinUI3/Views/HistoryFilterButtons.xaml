@@ -1,8 +1,10 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
-    <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorSecondary}" />
-    <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{ThemeResource ControlStrokeColorOnAccentDefault}" />
-    <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{ThemeResource ControlStrokeColorOnAccentSecondary}" />
+    <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleButtonBorderBrushPressed" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="Transparent" />
+    <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="Transparent" />
     <Style x:Key="HistoryFilterButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
         <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
         <Setter Property="CornerRadius" Value="8" />
