@@ -254,8 +254,7 @@
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
                             <!--  The 150 DIP tile reserves 28 for its caption. At 328 DIP the grid adds a second column.  -->
-                            <controls:PreviewImage LoadInViewportOnly="True"
-                                                   FilePath="{Binding PreviewImage}"
+                            <controls:PreviewImage FilePath="{Binding PreviewImage}"
                                                    DecodeBounds="328,122"
                                                    MaxPixelWidth="5120"
                                                    ScaleWithRenderScaling="True"

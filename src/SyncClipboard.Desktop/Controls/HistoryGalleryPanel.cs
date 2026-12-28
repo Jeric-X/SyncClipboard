@@ -31,9 +31,13 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
         };
     }
 
-    // Realize one extra row on either side. PreviewImage only decodes tiles intersecting the viewport.
+    // Every realized tile loads its thumbnail. Include a full viewport on either side, rounded out to whole rows.
     private static (int First, int End) Rows(Rect viewport) =>
-        (Math.Max(0, (int)Math.Floor(viewport.Top / RowHeight) - 1), (int)Math.Ceiling(viewport.Bottom / RowHeight) + 1);
+        (Math.Max(0, (int)Math.Floor((viewport.Top - viewport.Height) / RowHeight)), EndRow(viewport.Top, viewport.Height));
+
+    private static int EndRow(double offset, double height) => Math.Max(1, (int)Math.Ceiling((offset + 2 * height) / RowHeight));
+
+    internal int GetPrefetchItemCount(double offset, double height) => EndRow(offset, height) * _columns;
 
     protected override void OnItemsChanged(IReadOnlyList<object?> items, NotifyCollectionChangedEventArgs e)
     {
@@ -95,7 +99,9 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
 
         var generator = ItemContainerGenerator!;
         var spare = RetainVisibleTiles(pending);
-        foreach (var (item, index) in pending)
+        // On a large scroll jump, start loading visible rows before the surrounding rows.
+        var centerRow = _viewport.Center.Y / RowHeight - 0.5;
+        foreach (var (item, index) in pending.OrderBy(pair => Math.Abs(pair.Value / _columns - centerRow)))
         {
             generator.NeedsContainer(item, index, out var key);
             var reuse = key is not null && spare.TryPeek(out var next) && Equals(next.RecycleKey, key);

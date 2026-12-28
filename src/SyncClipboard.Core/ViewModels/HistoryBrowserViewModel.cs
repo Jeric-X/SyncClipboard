@@ -96,7 +96,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
 
     public Task NotifyScrollPositionAsync(double offsetY, double viewportHeight, double extentHeight)
     {
-        if (pages is null or { End: true } || viewportHeight <= 0 || offsetY + viewportHeight < 0.8 * extentHeight)
+        if (pages is null or { End: true } || !NeedsPage(offsetY, viewportHeight, extentHeight, scrolling: true))
             return Task.CompletedTask;
 
         return Loader.Run(LoadPagesAsync, cancelPrevious: false);
@@ -128,7 +128,20 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     }
 
     private bool NeedsMoreRows() => rows.Mutable.Count == 0
-        || window is not null && window.GetScrollViewMetrics(out _, out var viewport, out var extent) && viewport > 0 && extent <= viewport;
+        || window is not null && window.GetScrollViewMetrics(out var offset, out var viewport, out var extent)
+            && NeedsPage(offset, viewport, extent, scrolling: false);
+
+    private bool NeedsPage(double offset, double viewport, double extent, bool scrolling)
+    {
+        if (viewport <= 0)
+            return false;
+
+        // A virtualized grid can request a precise item count even if the last row is incomplete.
+        if (window?.GetPrefetchItemCount(offset, viewport) is int count)
+            return rows.Mutable.Count < count;
+
+        return scrolling ? offset + viewport >= 0.8 * extent : extent <= viewport;
+    }
 
     private void OnSyncingChanged() => Post(() => IsSyncing = historyService.IsSyncing);
 

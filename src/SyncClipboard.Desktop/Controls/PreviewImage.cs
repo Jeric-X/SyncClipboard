@@ -28,10 +28,6 @@ public sealed class PreviewImage : AnimatedImage
     private TopLevel? _playbackWindow;
     private bool _inViewport;
     private bool _attached;
-    private bool _tileVisible;
-
-    // Fixed-size grid cells can release their images without changing the scroll extent.
-    public bool LoadInViewportOnly { get; set; }
     private (string Path, PixelSize Dimensions)? _cachedSize;
 
     public static readonly StyledProperty<string?> FilePathProperty =
@@ -123,27 +119,14 @@ public sealed class PreviewImage : AnimatedImage
     {
         base.OnAttachedToVisualTree(e);
         _attached = true;
-        if (LoadInViewportOnly)
-            EffectiveViewportChanged += OnTileViewportChanged;
         UpdateImage();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
-        EffectiveViewportChanged -= OnTileViewportChanged;
-        _tileVisible = false;
         UpdateImage();
         base.OnDetachedFromVisualTree(e);
-    }
-
-    private void OnTileViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
-    {
-        var visible = e.EffectiveViewport.Intersects(new Rect(Bounds.Size));
-        if (visible == _tileVisible)
-            return;
-        _tileVisible = visible;
-        UpdateImage();
     }
 
     private void UpdateImage()
@@ -153,10 +136,8 @@ public sealed class PreviewImage : AnimatedImage
         if (_cachedSize?.Path != FilePath)
             _cachedSize = null;
 
-        if (!_attached || (LoadInViewportOnly && !_tileVisible) || string.IsNullOrEmpty(FilePath))
-        {
+        if (!_attached || string.IsNullOrEmpty(FilePath))
             return;
-        }
 
         var options = CreateDecodeOptions();
         if (!TryRestoreImageSize(options))

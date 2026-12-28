@@ -115,6 +115,27 @@ public class HistoryViewModelPagingTests
     }
 
     [TestMethod]
+    public async Task GridPagesUntilTheRequestedRowsAreComplete()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        fixture.MetricsAvailable = true;
+        fixture.ViewportHeight = 15;
+        // Six columns need 24 records for four rows, even when the first page already fills the viewport.
+        var requested = 24;
+        fixture.Window.Setup(window => window.GetPrefetchItemCount(It.IsAny<double>(), It.IsAny<double>()))
+            .Returns(() => requested);
+        await fixture.LoadAsync();
+        Assert.HasCount(40, fixture.Records);
+
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(0, 15, 40);
+        Assert.HasCount(40, fixture.Records);
+        requested = 84;
+        await fixture.ViewModel.Browser.NotifyScrollPositionAsync(0, 15, 40);
+        Assert.HasCount(100, fixture.Records);
+        fixture.Logger.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
     public async Task TagFilter_PagesAndKeepsSelectionCountsAcrossFilterChanges()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);

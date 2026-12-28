@@ -14,4 +14,6 @@ public interface IHistoryWindow : IWindow
     void ScrollToTop();
     void ScrollToSelectedItem();
     bool GetScrollViewMetrics(out double offsetY, out double viewportHeight, out double extentHeight);
+    // Layouts with a known item size can request complete rows. Other layouts use scroll-based paging.
+    int? GetPrefetchItemCount(double offsetY, double viewportHeight) => null;
 }

@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using FluentAvalonia.Styling;
 using FluentAvalonia.UI.Controls;
 using SkiaSharp;
+using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
@@ -711,14 +712,38 @@ public class HistoryBrowserTests
                     var tile = ThumbnailAt(list, index);
                     Assert.AreSame(record, tile.DataContext);
                     Assert.IsTrue(HistoryWindow.GetVisibleHistoryRecords(list).Any(item => ReferenceEquals(item, record)));
-                    Assert.IsNotNull(tile.Source);
-                    var expected = record.PreviewImage == landscape ? new PixelSize(40, 30) : new PixelSize(30, 40);
-                    Assert.AreEqual(expected, tile.Source.Frames.Single().PixelSize);
-                    Assert.IsFalse(images.Any(image => image.FilePath != record.PreviewImage && image.Source is not null));
+                    foreach (var image in images)
+                    {
+                        var item = (HistoryRecordVM)image.DataContext!;
+                        Assert.AreEqual(item.PreviewImage, image.FilePath);
+                        Assert.IsNotNull(image.Source);
+                        var expected = item.PreviewImage == landscape ? new PixelSize(40, 30) : new PixelSize(30, 40);
+                        Assert.AreEqual(expected, image.Source.Frames.Single().PixelSize);
+                    }
                 }
 
                 await CheckTileAsync(0);
                 var scroll = list.FindDescendantOfType<ScrollViewer>()!;
+                var firstRow = list.ContainerFromIndex(0)!.Bounds.Y;
+                var columns = list.GetRealizedContainers().Count(tile => tile.Bounds.Y == firstRow);
+                var rowHeight = list.ContainerFromIndex(columns)!.Bounds.Y - firstRow;
+                var screen = scroll.Viewport.Height;
+                // Include the partially visible bottom row and a full screen beyond it.
+                var nextScreenEnd = (int)Math.Ceiling(2 * screen / rowHeight) * columns - 1;
+                Assert.AreEqual(nextScreenEnd + 1, ((IHistoryWindow)window).GetPrefetchItemCount(0, screen));
+                var preloaded = ThumbnailAt(list, nextScreenEnd).Source;
+                Assert.IsNotNull(preloaded);
+                scroll.Offset = new Vector(0, screen);
+                await CheckTileAsync((int)Math.Ceiling(screen / rowHeight) * columns);
+                Assert.AreSame(preloaded, ThumbnailAt(list, nextScreenEnd).Source);
+
+                scroll.Offset = new Vector(0, scroll.ScrollBarMaximum.Y / 2);
+                await CheckTileAsync((int)Math.Ceiling(scroll.Offset.Y / rowHeight) * columns);
+                var above = (int)Math.Floor((scroll.Offset.Y - screen) / rowHeight) * columns;
+                var below = (int)Math.Ceiling((scroll.Offset.Y + 2 * screen) / rowHeight) * columns - 1;
+                Assert.IsNotNull(ThumbnailAt(list, above).Source);
+                Assert.IsNotNull(ThumbnailAt(list, below).Source);
+
                 scroll.ScrollToEnd();
                 await CheckTileAsync(count - 1);
                 scroll.ScrollToHome();
@@ -849,6 +874,7 @@ public class HistoryBrowserTests
                 var selected = model.Selection.SelectedItem;
                 model.CompactListWhenPreview = true;
                 Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
+                Assert.IsNull(((IHistoryWindow)window).GetPrefetchItemCount(0, list.Bounds.Height));
                 var compactRow = list.ContainerFromIndex(0)!;
                 Assert.IsGreaterThan(compactRow.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
                 Assert.AreSame(selected, model.Selection.SelectedItem);

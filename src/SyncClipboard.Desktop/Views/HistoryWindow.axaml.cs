@@ -17,6 +17,7 @@ using Hotkey = SyncClipboard.Core.Models.Keyboard.Hotkey;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
+using SyncClipboard.Desktop.Controls;
 using SyncClipboard.Desktop.Utilities;
 using System;
 using System.Collections.Generic;
@@ -425,6 +426,9 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
     private ScrollViewer? _scrollViewer = null;
 
     IReadOnlyList<HistoryRecordVM> IHistoryWindow.GetVisibleHistoryRecords() => GetVisibleHistoryRecords(_ListBox);
+
+    int? IHistoryWindow.GetPrefetchItemCount(double offsetY, double viewportHeight) =>
+        (_ListBox.ItemsPanelRoot as HistoryGalleryPanel)?.GetPrefetchItemCount(offsetY, viewportHeight);
 
     internal static IReadOnlyList<HistoryRecordVM> GetVisibleHistoryRecords(ListBox list)
     {
