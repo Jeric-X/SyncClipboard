@@ -36,12 +36,6 @@ public sealed record HistoryCategoryOption(HistoryFilterType Kind, string Name, 
     }
 }
 
-public sealed class HistoryCategoryRow(HistoryCategoryOption option, bool shown)
-{
-    public HistoryCategoryOption Option { get; } = option;
-    public bool IsShown { get; set; } = shown;
-}
-
 public sealed partial class HistoryCategoriesViewModel : ObservableObject
 {
     private readonly ConfigBase config;
@@ -62,7 +56,7 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         this.changed = changed;
         var settings = config.GetConfig<HistoryWindowConfig>();
         Options = VisibleOptions(settings);
-        selected = Options.FirstOrDefault(item => item.Kind == HistoryFilterType.All) ?? Options[0];
+        selected = DefaultOption;
         showTransfersButton = IsShown(Transfers, settings);
     }
 
@@ -81,7 +75,17 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     public bool IsTransferring => Selected.Kind == HistoryFilterType.Transferring;
     public HistoryCategoryOption? SelectedOption => IsTransferring ? null : Selected;
     public bool IsImageOnly => !Selected.IncludeLinks && Selected.Types == ProfileTypeFilter.Image;
-    partial void OnSelectedChanged(HistoryCategoryOption value) => changed();
+
+    private HistoryCategoryOption DefaultOption =>
+        Options.FirstOrDefault(item => item.Kind == HistoryFilterType.All) ?? Options[0];
+
+    partial void OnSelectedChanged(HistoryCategoryOption? oldValue, HistoryCategoryOption newValue)
+    {
+        // Rebind the sidebar on rename or deserialization, but keep the current list and scroll position.
+        if (oldValue?.Custom is { } previous && newValue.Custom is { } current && previous.HasSameFilter(current))
+            return;
+        changed();
+    }
 
     public void SelectBuiltIn(HistoryFilterType kind) =>
         Selected = kind == HistoryFilterType.Transferring ? Transfers : builtIns.First(option => option.Kind == kind);
@@ -118,42 +122,44 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         return visible.Count == 0 ? [builtIns[0]] : [.. visible];
     }
 
-    public ObservableCollection<HistoryCategoryRow> CreateRows()
+    internal ObservableCollection<HistoryCategoryRow> CreateRows()
     {
         var settings = config.GetConfig<HistoryWindowConfig>();
         return [.. OrderedOptions(settings).Select(item => new HistoryCategoryRow(item, IsShown(item, settings)))];
     }
 
-    internal void Refresh(bool preferNeighbor = false)
+    internal void Refresh() => Refresh(config.GetConfig<HistoryWindowConfig>());
+
+    private void Refresh(HistoryWindowConfig settings, bool preferNeighbor = false)
     {
-        var settings = config.GetConfig<HistoryWindowConfig>();
         var previous = Options;
-        var index = previous.IndexOf(Selected);
         Options = VisibleOptions(settings);
         ShowTransfersButton = IsShown(Transfers, settings);
-        var visible = Options.ToDictionary(item => item.OrderKey);
-        var current = IsTransferring && ShowTransfersButton ? Transfers : visible.GetValueOrDefault(Selected.OrderKey);
-        if (current is null && preferNeighbor && index >= 0)
-        {
-            // Prefer the next still-visible tab, then the previous one, as on mobile.
-            var neighbors = previous.Skip(index + 1).Concat(previous.Take(index).Reverse());
-            current = neighbors.Select(old => visible.GetValueOrDefault(old.OrderKey)).FirstOrDefault(item => item is not null);
-        }
-        current ??= Options.FirstOrDefault(item => item.Kind == HistoryFilterType.All) ?? Options[0];
-        // Deserialization creates new tag arrays. Keep the active query and scroll position if its rule is unchanged.
-        if (Selected.Custom is { } rule && current.Custom is { } next && rule.Matches(next))
-        {
-            Options[Options.IndexOf(current)] = Selected;
-            current = Selected;
-        }
+        var current = ResolveSelection(previous, preferNeighbor);
         OnPropertyChanged(nameof(Options));
         if (Selected == current)
-        {
-            OnPropertyChanged(nameof(Selected));
             OnPropertyChanged(nameof(SelectedOption));
-        }
         else
             Selected = current;
+    }
+
+    private HistoryCategoryOption ResolveSelection(ObservableCollection<HistoryCategoryOption> previous, bool preferNeighbor)
+    {
+        if (IsTransferring && ShowTransfersButton)
+            return Transfers;
+
+        var visible = Options.ToDictionary(item => item.OrderKey);
+        if (visible.TryGetValue(Selected.OrderKey, out var current))
+            return current;
+
+        var index = previous.IndexOf(Selected);
+        if (!preferNeighbor || index < 0)
+            return DefaultOption;
+
+        // When hiding the selected tab, prefer the next visible neighbor, then the previous one.
+        var neighbors = previous.Skip(index + 1).Concat(previous.Take(index).Reverse());
+        return neighbors.Select(old => visible.GetValueOrDefault(old.OrderKey))
+            .FirstOrDefault(item => item is not null) ?? DefaultOption;
     }
 
     public void SaveOrder()
@@ -161,88 +167,94 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         var settings = config.GetConfig<HistoryWindowConfig>();
         // Sidebar dragging changes only visible slots. Hidden categories retain their positions.
         var index = 0;
-        var order = OrderedOptions(settings).Select(item => IsShown(item, settings) ? Options[index++].OrderKey : item.OrderKey).ToArray();
+        var order = OrderedOptions(settings)
+            .Select(item => IsShown(item, settings) ? Options[index++].OrderKey : item.OrderKey).ToArray();
         if (settings.CategoryOrder.SequenceEqual(order))
             return;
-        SaveLayout(settings with { CategoryOrder = order });
+        Persist(settings with { CategoryOrder = order });
     }
 
-    public void SaveLayout(IReadOnlyList<HistoryCategoryRow> rows, bool showTransfers)
+    internal void SaveLayout(IReadOnlyList<HistoryCategoryRow> rows, bool showTransfers)
     {
-        var settings = config.GetConfig<HistoryWindowConfig>();
         var hidden = rows.Where(row => !row.IsShown && row.Option.Kind != HistoryFilterType.Starred)
             .Select(row => row.Option.OrderKey).ToList();
         if (!showTransfers)
             hidden.Add(Transfers.OrderKey);
-        SaveLayout(settings with
+        var settings = config.GetConfig<HistoryWindowConfig>() with
         {
             CategoryOrder = [.. rows.Select(row => row.Option.OrderKey)],
             HiddenCategories = [.. hidden],
             ShowStarredFilter = rows.Single(row => row.Option.Kind == HistoryFilterType.Starred).IsShown
-        });
-        Refresh(preferNeighbor: true);
+        };
+        Persist(settings);
+        Refresh(settings, preferNeighbor: true);
     }
 
-    private void SaveLayout(HistoryWindowConfig settings)
+    private void Persist(HistoryWindowConfig settings)
     {
         config.SetConfig(settings);
         var saved = config.GetConfig<HistoryWindowConfig>();
-        if (saved.ShowStarredFilter != settings.ShowStarredFilter || !saved.CategoryOrder.SequenceEqual(settings.CategoryOrder)
-            || !saved.HiddenCategories.SequenceEqual(settings.HiddenCategories))
-        {
-            Refresh();
-            throw new IOException(string.Format(Strings.SaveConfigFailed, config.Path));
-        }
+        // ConfigBase restores its last saved snapshot on write failure.
+        if (saved.ShowStarredFilter == settings.ShowStarredFilter
+            && saved.CategoryOrder.SequenceEqual(settings.CategoryOrder)
+            && saved.HiddenCategories.SequenceEqual(settings.HiddenCategories)
+            && saved.Categories.Length == settings.Categories.Length
+            && saved.Categories.Zip(settings.Categories).All(pair => pair.First.Matches(pair.Second)))
+            return;
+        Refresh(saved);
+        throw new IOException(string.Format(Strings.SaveConfigFailed, config.Path));
     }
 
     public HistoryCategoryEditorViewModel CreateEditor(HistoryCategory? rule, IEnumerable<string> tags, string[] selectedTags) =>
-        new(rule, tags, Selected, selectedTags);
+        new(rule, tags, Selected, selectedTags, Save);
 
-    public void Save(HistoryCategoryEditorViewModel editor)
+    private void Save(HistoryCategory rule)
     {
-        var rule = editor.Build();
         var settings = config.GetConfig<HistoryWindowConfig>();
         if (OrderedOptions(settings).Any(item => item.Custom?.Id != rule.Id &&
             string.Equals(item.Name, rule.Name, StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException(Strings.HistoryCategoryDuplicate);
         var rules = settings.Categories.ToList();
         var index = rules.FindIndex(item => item.Id == rule.Id);
+        if (index >= 0 && rules[index].Matches(rule))
+            return;
         if (index < 0)
             rules.Add(rule);
         else
             rules[index] = rule;
-        Store([.. rules]);
+        Store(settings, [.. rules]);
         if (index < 0)
             Selected = Options.Single(item => item.Custom?.Id == rule.Id);
     }
 
-    public void Delete(HistoryCategory rule) =>
-        Store(config.GetConfig<HistoryWindowConfig>().Categories.Where(item => item.Id != rule.Id).ToArray());
+    internal void Delete(HistoryCategory rule)
+    {
+        var settings = config.GetConfig<HistoryWindowConfig>();
+        Store(settings, [.. settings.Categories.Where(item => item.Id != rule.Id)]);
+    }
 
     public void RenameTag(string name, string newName)
     {
-        var rules = config.GetConfig<HistoryWindowConfig>().Categories;
-        if (!rules.Any(rule => rule.Tags.Contains(name)))
+        var settings = config.GetConfig<HistoryWindowConfig>();
+        if (!settings.Categories.Any(rule => rule.Tags.Contains(name)))
             return;
-        Store(rules.Select(rule => rule with
+        Store(settings, settings.Categories.Select(rule => rule with
         {
             Tags = HistoryTags.NormalizeNames(rule.Tags.Select(tag => tag == name ? newName : tag))
         }).ToArray());
     }
 
-    private void Store(HistoryCategory[] rules)
+    private void Store(HistoryWindowConfig settings, HistoryCategory[] rules)
     {
-        var settings = config.GetConfig<HistoryWindowConfig>();
-        bool Keep(string key) => !Guid.TryParse(key, out var id) || rules.Any(rule => rule.Id == id);
-        config.SetConfig(settings with
+        var ids = rules.Select(rule => rule.Id).ToHashSet();
+        bool Keep(string key) => !Guid.TryParse(key, out var id) || ids.Contains(id);
+        settings = settings with
         {
             Categories = rules,
             CategoryOrder = [.. settings.CategoryOrder.Where(Keep)],
             HiddenCategories = [.. settings.HiddenCategories.Where(Keep)]
-        });
-        var saved = config.GetConfig<HistoryWindowConfig>().Categories;
-        if (saved.Length != rules.Length || saved.Zip(rules).Any(pair => !pair.First.Matches(pair.Second)))
-            throw new IOException(string.Format(Strings.SaveConfigFailed, config.Path));
-        Refresh();
+        };
+        Persist(settings);
+        Refresh(settings);
     }
 }

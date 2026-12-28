@@ -1,7 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
-using ObservableCollections;
+using System.Collections.ObjectModel;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
@@ -16,7 +16,6 @@ using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.Utilities.Keyboard;
 using SyncClipboard.Core.Utilities.Runner;
 using SyncClipboard.Core.ViewModels.Sub;
-using ElapsedEventArgs = System.Timers.ElapsedEventArgs;
 using Timer = System.Timers.Timer;
 
 namespace SyncClipboard.Core.ViewModels;
@@ -44,22 +43,23 @@ public partial class HistoryViewModel : ObservableObject
     private readonly HistoryService _historyService;
     private readonly IServiceProvider _serviceProvider;
     private readonly ForegroundWindowTrackingService _foregroundWindowTrackingService;
-    private IOfficialSyncServer? historySyncServer;
-
     [ObservableProperty]
-    private bool _enableSyncHistory;
+    private bool enableSyncHistory;
+    private bool CanTransfer => EnableSyncHistory && remoteServerFactory.Current is IOfficialSyncServer;
 
     private readonly HistoryTransferQueue _transferQueue;
     private readonly IThreadDispatcher _threadDispatcher;
-    private readonly Timer _relativeTimeTimer;
+    private readonly Timer _relativeTimeTimer = new(TimeSpan.FromMinutes(1));
 
-    private HistoryOperationRunner? operations;
-    private HistoryOperationRunner Operations => operations ??= new(logger);
+    private readonly HistoryOperationRunner Operations;
     private readonly HistoryRecordActions actions;
     public HistoryWindowPlacement Placement { get; }
 
+    public HistoryDialogs CreateDialogs(IMainWindowDialog messages, Action restoreFocus) =>
+        new(this, historyManager, messages, restoreFocus);
+
     private HistoryClipboard? clipboard;
-    private HistoryClipboard Clipboard => clipboard ??= new(window, runtimeConfig, historyManager, localClipboardSetter,
+    private HistoryClipboard Clipboard => clipboard ??= new(window, runtimeConfig, actions, localClipboardSetter,
         keyboard, _foregroundWindowTrackingService, Operations, logger, ScrollToTop, ShowWindowToastInfo);
 
     public Task HandleCopyButtonAsync(HistoryRecordVM record, bool paste, Hotkey? shortcut = null) =>
@@ -83,9 +83,7 @@ public partial class HistoryViewModel : ObservableObject
         HistoryService historyService,
         HistoryTransferQueue transferQueue,
         IThreadDispatcher threadDispatcher,
-        ICaretPositionProvider caretPositionProvider,
-        INativeWindowController foregroundWindowInfoProvider,
-        IMousePositionProvider mousePositionProvider,
+        HistoryWindowPlacement placement,
         ForegroundWindowTrackingService foregroundWindowTrackingService,
         IServiceProvider serviceProvider)
     {
@@ -99,69 +97,37 @@ public partial class HistoryViewModel : ObservableObject
         this._historyService = historyService;
         this._transferQueue = transferQueue;
         this._threadDispatcher = threadDispatcher;
-        _historyService.SyncingChanged += OnSyncingChanged;
-        isSyncing = _historyService.IsSyncing;
         this._foregroundWindowTrackingService = foregroundWindowTrackingService;
         this._serviceProvider = serviceProvider;
 
-        Placement = new(runtimeConfig, serviceProvider, caretPositionProvider, foregroundWindowInfoProvider, mousePositionProvider);
+        Placement = placement;
+        Operations = new(logger);
         actions = new(historyManager, profileActionBuilder, localClipboardSetter, profileEnv, serviceProvider,
             logger, Operations, ShowWindowToastInfo);
 
-        historyManager.HistoryRemoved += RemoveRecordShortcut;
-
-        var currentServer = remoteServerFactory.Current;
-        _enableSyncHistory = runtimeConfig.GetConfig<RuntimeHistoryConfig>().EnableSyncHistory;
-        historySyncServer = _enableSyncHistory ? currentServer as IOfficialSyncServer : null;
-
-        runtimeConfig.ListenConfig<RuntimeHistoryConfig>(OnHistoryConfigChanged);
-
-        viewController = allHistoryItems.CreateView(x => x);
-        HistoryItems = viewController.ToNotifyCollectionChanged();
+        HistoryItems = new(allHistoryItems);
         InitializeSelection();
         InitializeTagRefresh();
-        ApplyFilter();
-
-        _relativeTimeTimer = new Timer(60000); // 1分钟
-        _relativeTimeTimer.Elapsed += OnRelativeTimeTimerElapsed;
-        _relativeTimeTimer.AutoReset = true;
-        _relativeTimeTimer.Start();
     }
 
     private void OnHistoryConfigChanged(RuntimeHistoryConfig cfg)
     {
         _ = _threadDispatcher.RunOnMainThreadAsync(() =>
         {
-            var newEnable = cfg.EnableSyncHistory;
-            if (newEnable == EnableSyncHistory)
+            if (EnableSyncHistory == cfg.EnableSyncHistory)
                 return;
 
-            EnableSyncHistory = newEnable;
+            EnableSyncHistory = cfg.EnableSyncHistory;
             if (EnableSyncHistory)
-            {
-                historySyncServer = remoteServerFactory.Current as IOfficialSyncServer;
                 _ = Reload();
-            }
-            else
-            {
-                historySyncServer = null;
-            }
         });
     }
 
-    public INotifyCollectionChangedSynchronizedViewList<HistoryRecordVM> HistoryItems { get; }
-    private readonly ISynchronizedView<HistoryRecordVM, HistoryRecordVM> viewController;
-    private readonly ObservableList<HistoryRecordVM> allHistoryItems = [];
-
-    private const int InitialPageSize = 20;
-    private const int MorePageSize = 20;
+    private readonly ObservableCollection<HistoryRecordVM> allHistoryItems = [];
+    public ReadOnlyObservableCollection<HistoryRecordVM> HistoryItems { get; }
     private HistoryPages? pages;
-    private HistoryPages Pages => pages ??= new(allHistoryItems);
-    private readonly SingletonTask _loader = new SingletonTask();
+    private readonly SingletonTask _loader = new();
     private int pendingReloads;
-
-    [ObservableProperty]
-    private bool serverConnected = true;
 
     [RelayCommand]
     public Task ChangeStarStatus(HistoryRecordVM record)
@@ -179,69 +145,41 @@ public partial class HistoryViewModel : ObservableObject
         return historyManager.UpdateHistoryProperty(entity);
     }
 
-    private double _lastOffsetY = 0;
-    private double _lastViewportHeight = 0;
-    private double _lastExtentHeight = 0;
-
-    public void SetScrollViewMetrics(double offsetY, double viewportHeight, double extentHeight)
+    public Task NotifyScrollPositionAsync(double offsetY, double viewportHeight, double extentHeight)
     {
-        _lastOffsetY = offsetY;
-        _lastViewportHeight = viewportHeight;
-        _lastExtentHeight = extentHeight;
+        if (pages is null or { End: true } || viewportHeight <= 0 || offsetY + viewportHeight < 0.8 * extentHeight)
+            return Task.CompletedTask;
+
+        return _loader.Run(LoadPagesAsync, cancelPrevious: false);
     }
 
-    private bool IsScrollViewerEnabled()
+    internal async Task LoadPagesAsync(CancellationToken token)
     {
-        return _lastViewportHeight > 0 && _lastExtentHeight > _lastViewportHeight + 0.1;
-    }
-
-    public async Task NotifyScrollPositionAsync(double offsetY, double viewportHeight, double extentHeight)
-    {
-        SetScrollViewMetrics(offsetY, viewportHeight, extentHeight);
-        if (Pages.End)
-            return;
-        if (viewportHeight <= 0 || extentHeight <= 0)
+        if (window is null || SelectedFilter == HistoryFilterType.Transferring)
             return;
 
-        if (IsScrollViewerEnabled() && offsetY + viewportHeight < 0.8 * extentHeight)
-            return;
-
-        if (SelectedFilter == HistoryFilterType.Transferring)
-            return;
-
-        await _loader.Run(token => LoadPagesAsync(MorePageSize, token), cancelPrevious: false);
-    }
-
-    private async Task LoadPagesAsync(int size, CancellationToken token)
-    {
-        if (window is null)
-            return;
-
+        var result = pages ??= CreatePages();
+        IsLoadingLocal = true;
+        using var guard = new ScopeGuard(() => IsLoadingLocal = false);
         try
         {
-            await DoLoadPageAsync(size, token);
-            while (!Pages.End && !token.IsCancellationRequested)
+            await result.LoadAsync(historyManager, token);
+            while (!result.End && NeedsMoreRows())
             {
-                if (!window.GetScrollViewMetrics(out var offsetY, out var viewportHeight, out var extentHeight)
-                    || viewportHeight <= 0)
-                {
-                    break;
-                }
-
-                SetScrollViewMetrics(offsetY, viewportHeight, extentHeight);
-                if (extentHeight > viewportHeight)
-                    break;
-
-                await DoLoadPageAsync(size, token);
+                // Let the view lay out newly realized containers before measuring again.
                 await Task.Delay(10, token);
+                await result.LoadAsync(historyManager, token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            await logger.WriteAsync("Failed to load more history:", ex.Message);
+            await logger.WriteAsync("Failed to load more history:", ex.ToString());
         }
     }
+
+    private bool NeedsMoreRows() => allHistoryItems.Count == 0
+        || window.GetScrollViewMetrics(out _, out var viewport, out var extent) && viewport > 0 && extent <= viewport;
 
     private void OnSyncingChanged() =>
         _ = _threadDispatcher.RunOnMainThreadAsync(() => IsSyncing = _historyService.IsSyncing);
@@ -260,7 +198,7 @@ public partial class HistoryViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsLoading), nameof(IsEmpty))]
     private bool isLoadingLocal = false;
 
-    public bool IsEmpty => !IsLoading && HistoryItemCount == 0;
+    public bool IsEmpty => !IsLoading && allHistoryItems.Count == 0;
 
     [RelayCommand]
     public async Task Refresh()
@@ -272,8 +210,9 @@ public partial class HistoryViewModel : ObservableObject
         _ = _historyService.SyncAllAsync();
     }
 
-    private async Task Reload()
+    internal async Task Reload()
     {
+        RequestSelectionSummaryRefresh();
         Interlocked.Increment(ref pendingReloads);
         numberedQuickActionRecords = null;
         ClearVisibleHints();
@@ -283,9 +222,10 @@ public partial class HistoryViewModel : ObservableObject
             {
                 StopTransferUpdates();
                 ClearSelectedItem();
-                Pages.Reset();
-                _lastViewportHeight = 0;
-                _lastExtentHeight = 0;
+                pages = null;
+                foreach (var row in allHistoryItems)
+                    row.DetachProgress();
+                allHistoryItems.Clear();
                 window?.ScrollToTop();
 
                 if (window is null)
@@ -293,10 +233,8 @@ public partial class HistoryViewModel : ObservableObject
 
                 var transfersOnly = SelectedFilter == HistoryFilterType.Transferring;
                 await StartTransferUpdatesAsync(transfersOnly, token);
-                if (transfersOnly)
-                    return;
-
-                await LoadPagesAsync(InitialPageSize, token);
+                if (!transfersOnly)
+                    await LoadPagesAsync(token);
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested) { }
@@ -321,158 +259,80 @@ public partial class HistoryViewModel : ObservableObject
         Sys.OpenWithDefaultApp(record.FilePath[0]);
     }
 
-    [RelayCommand]
-    public void ScrollToTop()
-    {
-        if (HistoryItems.Any())
-        {
-            SelectedIndex = 0;
-            window?.ScrollToSelectedItem();
-        }
-    }
-
-    private void ScrollToBottom()
-    {
-        if (HistoryItems.Any())
-        {
-            SelectedIndex = ((IList<HistoryRecordVM>)HistoryItems).Count - 1;
-            window?.ScrollToSelectedItem();
-        }
-    }
-
     public async Task Init(IHistoryWindow window)
     {
+        if (this.window is not null)
+            return;
+
         this.window = window;
-        HistoryItems.CollectionChanged -= OnHistoryItemsCollectionChanged;
-        HistoryItems.CollectionChanged += OnHistoryItemsCollectionChanged;
         if (!OperatingSystem.IsLinux())
-        {
             _foregroundWindowTrackingService.SetHistoryWindow(window.GetNativeWindowInfo());
-        }
+
+        EnableSyncHistory = runtimeConfig.GetListenConfig<RuntimeHistoryConfig>(OnHistoryConfigChanged).EnableSyncHistory;
+        _historyService.SyncingChanged += OnSyncingChanged;
+        IsSyncing = _historyService.IsSyncing;
+        historyManager.HistoryRemoved += RemoveRecordShortcut;
         historyManager.HistoryAdded += RecordEntityUpdated;
         historyManager.HistoryUpdated += RecordEntityUpdated;
         historyManager.HistoryRemoved += OnHistoryRemoved;
+        remoteServerFactory.CurrentServerChanged += OnCurrentServerChanged;
+        _relativeTimeTimer.Elapsed += (_, _) => UpdateAllRelativeTimes();
+        _relativeTimeTimer.Start();
 
         await RefreshTagOptionsAsync();
         await Reload();
-
-        remoteServerFactory.CurrentServerChanged += OnCurrentServerChanged;
     }
 
-    private async void RecordEntityUpdated(HistoryRecord record)
+    private void OnCurrentServerChanged(object? sender, EventArgs e) =>
+        _ = _threadDispatcher.RunOnMainThreadAsync(Reload);
+
+    internal void RecordEntityUpdated(HistoryRecord record)
     {
-        _ = RefreshTagOptionsAsync();
-        var newRecordVM = new HistoryRecordVM(record) { SortByLastAccessed = SortByLastAccessed };
-        await _threadDispatcher.RunOnMainThreadAsync(() =>
+        if (record.IsDeleted)
         {
-            InitVMTransferStatus(newRecordVM);
-            RecordUpdated(newRecordVM);
-            RefreshSelectionSummaryForUpdatedRecord(newRecordVM);
-            if (SelectedFilter != HistoryFilterType.Transferring
-                && (SelectedFilter is HistoryFilterType.Custom or HistoryFilterType.Link || SelectedTags.Length != 0 || !string.IsNullOrEmpty(SearchText)))
-                RequestSelectionSummaryRefresh(SelectionSummaryPart.Counts);
-        });
+            OnHistoryRemoved(record);
+            return;
+        }
+
+        _ = RefreshTagOptionsAsync();
+        _ = _threadDispatcher.RunOnMainThreadAsync(() => RecordUpdated(new HistoryRecordVM(record)));
     }
 
-    private void OnHistoryRemoved(HistoryRecord record)
+    internal void RecordUpdated(HistoryRecordVM row)
+    {
+        ApplySelectionToRecord(row);
+        if (SelectedFilter == HistoryFilterType.Transferring)
+            allHistoryItems.FirstOrDefault(item => item == row)?.Update(row);
+        else
+            pages?.Update(row);
+        RequestSelectionSummaryRefresh();
+    }
+
+    internal void OnHistoryRemoved(HistoryRecord record)
     {
         _ = RefreshTagOptionsAsync();
-        _threadDispatcher.RunOnMainThreadAsync(() =>
+        _ = _threadDispatcher.RunOnMainThreadAsync(() =>
         {
+            pages?.MarkDeleted(HistoryRecordKey.From(record));
             ApplyHistoryRecordRemoval(record);
         });
     }
 
-    private void OnCurrentServerChanged(object? sender, EventArgs e)
+    private void InitializeRow(HistoryRecordVM row)
     {
-        _threadDispatcher.RunOnMainThreadAsync(() => OnRemoteServerChanged());
+        ApplySelectionToRecord(row);
+        InitVMTransferStatus(row);
     }
 
-    private void UpdateTransferingRecord(HistoryRecordVM newRecord)
+    private void RemoveVisibleRecord(HistoryRecordVM row)
     {
-        var oldRecord = allHistoryItems.FirstOrDefault(r => r == newRecord);
-        if (oldRecord != null)
-        {
-            oldRecord.Update(newRecord);
-            return;
-        }
-    }
-
-    private void RecordUpdated(HistoryRecordVM newRecord)
-    {
-        ApplySelectionToRecord(newRecord);
-        if (SelectedFilter == HistoryFilterType.Transferring)
-        {
-            UpdateTransferingRecord(newRecord);
-            return;
-        }
-
-        var oldRecord = allHistoryItems.FirstOrDefault(r => r == newRecord);
-        bool isMatchDbFilter = IsMatchDbFilter(newRecord);
-
-        if (oldRecord != null)
-        {
-            if (IsStarredScopeActive
-                && !newRecord.Stared
-                && IsMatchDbFilter(newRecord, ignoreStarredFilter: true)
-                && IsMatchUiFilter(newRecord))
-            {
-                oldRecord.Update(newRecord);
-                return;
-            }
-
-            if (!isMatchDbFilter)
-            {
-                RemoveInsert(oldRecord, null);
-                return;
-            }
-            bool isShownInUI = IsMatchUiFilter(newRecord);
-            bool oldisShownInUI = IsMatchUiFilter(oldRecord);
-            if (oldisShownInUI != isShownInUI)
-            {
-                RemoveInsert(oldRecord, newRecord);
-                return;
-            }
-
-            // 检查记录的排序位置是否改变
-            var currentIndex = allHistoryItems.IndexOf(oldRecord);
-            if (currentIndex >= 0 && Pages.HasMoved(newRecord, currentIndex, SortByLastAccessed))
-            {
-                // 位置改变，先删除后重新插入
-                RemoveInsert(oldRecord, newRecord);
-                return;
-            }
-
-            oldRecord.Update(newRecord);
-            return;
-        }
-
-        if (!isMatchDbFilter)
-        {
-            return;
-        }
-        Pages.Insert(newRecord, SortByLastAccessed);
-    }
-
-    private void RemoveInsert(HistoryRecordVM oldR, HistoryRecordVM? newR)
-    {
-        try
-        {
-            var wasPreviewedInMultiSelect = IsMultiSelecting && ReferenceEquals(SelectedItem, oldR);
-            var selectionAfterReplacement = PrepareSelectionForRecordRemoval(oldR);
-            if (wasPreviewedInMultiSelect)
-                selectionAfterReplacement = newR;
-            ClearVisibleRecordSelection(oldR);
-            allHistoryItems.Remove(oldR);
-            if (newR != null)
-                Pages.Insert(newR, SortByLastAccessed);
-            if (selectionAfterReplacement is not null)
-                SelectSingleRecord(selectionAfterReplacement);
-        }
-        catch
-        {
-            _ = Reload();
-        }
+        var next = PrepareSelectionForRecordRemoval(row);
+        row.DetachProgress();
+        allHistoryItems.Remove(row);
+        if (next is not null)
+            SelectSingleRecord(next);
+        if (allHistoryItems.Count == 0 && pages is { End: false })
+            _ = _loader.Run(LoadPagesAsync, cancelPrevious: false);
     }
 
     public async Task SetTitleAsync(HistoryRecordKey key, string title)
@@ -480,24 +340,6 @@ public partial class HistoryViewModel : ObservableObject
         await historyManager.SetTitleAsync(key, title);
         if (await historyManager.GetSyncSnapshotAsync(key) is not { IsDeleted: false })
             throw new InvalidOperationException(I18n.Strings.HistoryExportRemoved);
-    }
-
-    private void OnRemoteServerChanged()
-    {
-        var currentServer = remoteServerFactory.Current;
-        historySyncServer = EnableSyncHistory ? currentServer as IOfficialSyncServer : null;
-        _ = Reload();
-    }
-
-    private async Task DoLoadPageAsync(int size, CancellationToken token)
-    {
-        if (SelectedFilter == HistoryFilterType.Transferring || Pages.End)
-            return;
-
-        IsLoadingLocal = true;
-        using var guard = new ScopeGuard(() => IsLoadingLocal = false);
-        await Pages.LoadAsync(historyManager, BuildQueryParameters(), SortByLastAccessed, size,
-            InitVMTransferStatus, RecordUpdated, token);
     }
 
     [RelayCommand]
@@ -519,17 +361,13 @@ public partial class HistoryViewModel : ObservableObject
         });
     }
 
-    private void OnRelativeTimeTimerElapsed(object? sender, ElapsedEventArgs e)
-    {
-        UpdateAllRelativeTimes();
-    }
-
     private void ShowWindowToastInfo(string message)
     {
         InfoBarMessage = message;
         ShowInfoBar = true;
 
         infoBarCancellationSource?.Cancel();
+        infoBarCancellationSource?.Dispose();
         infoBarCancellationSource = new CancellationTokenSource();
         _ = HideInfoBarAfterDelayAsync(infoBarCancellationSource.Token);
     }

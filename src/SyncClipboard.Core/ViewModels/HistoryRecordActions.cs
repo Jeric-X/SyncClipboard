@@ -10,25 +10,28 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
     LocalClipboardSetter localClipboardSetter, IProfileEnv profileEnv, IServiceProvider services, ILogger logger,
     HistoryOperationRunner operations, Action<string> notify)
 {
+    // Copy, drag, the action menu and the recommended action must agree when an attachment disappears.
+    internal async Task<Profile?> GetLocalProfileAsync(HistoryRecordVM row, CancellationToken token)
+    {
+        var record = row.ToHistoryRecord();
+        var profile = record.ToProfile();
+        if (await profile.IsDataComplete(true, token))
+            return profile;
+
+        row.IsLocalFileReady = false;
+        record.IsLocalFileReady = false;
+        await historyManager.UpdateHistoryLocalInfo(record, token);
+        return null;
+    }
+
     public async Task HandleRecommendedActionAsync(HistoryRecordVM record)
     {
         try
         {
             await operations.RunAsync("execute recommended history action", async token =>
             {
-                if (!record.IsLocalFileReady)
+                if (!record.IsLocalFileReady || await GetLocalProfileAsync(record, token) is not { } profile)
                 {
-                    notify(I18n.Strings.RecommendedActionFileUnavailable);
-                    return;
-                }
-
-                var historyRecord = record.ToHistoryRecord();
-                var profile = historyRecord.ToProfile();
-                if (!await profile.IsDataComplete(true, token))
-                {
-                    record.IsLocalFileReady = false;
-                    historyRecord.IsLocalFileReady = false;
-                    await historyManager.UpdateHistoryLocalInfo(historyRecord, token);
                     notify(I18n.Strings.RecommendedActionFileUnavailable);
                     return;
                 }
@@ -66,33 +69,15 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
 
     private async Task<List<MenuItem>> BuildActionsCoreAsync(HistoryRecordVM record, CancellationToken token)
     {
-        var actions = new List<MenuItem>();
-        var historyRecord = record.ToHistoryRecord();
-        if (!historyRecord.IsLocalFileReady)
-        {
-            AddMissingLocalFileActions(actions, historyRecord);
-            return actions;
-        }
+        if (record.IsLocalFileReady && await GetLocalProfileAsync(record, token) is { } profile)
+            return await profileActionBuilder.Build(profile, token);
 
-        var profile = historyRecord.ToProfile();
-        var valid = await profile.IsDataComplete(true, token);
-
-        if (!valid)
-        {
-            historyRecord.IsLocalFileReady = false;
-            await historyManager.UpdateHistoryLocalInfo(historyRecord, token);
-            AddMissingLocalFileActions(actions, historyRecord);
-        }
-        else
-        {
-            var menuItems = await profileActionBuilder.Build(profile, token);
-            actions.AddRange(menuItems);
-        }
-        return actions;
+        return MissingLocalFileActions(record.ToHistoryRecord());
     }
 
-    private void AddMissingLocalFileActions(List<MenuItem> actions, HistoryRecord record)
+    private List<MenuItem> MissingLocalFileActions(HistoryRecord record)
     {
+        var actions = new List<MenuItem>();
         if (record.FilePath.FirstOrDefault() is { } filePath &&
             Path.GetDirectoryName(filePath) is { Length: > 0 } containingFolder)
         {
@@ -108,6 +93,7 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
             () => _ = operations.RunAsync(
                 "reload local history file",
                 token => ReloadLocalHistoryFileAsync(record, token))));
+        return actions;
     }
 
     private async Task ReloadLocalHistoryFileAsync(HistoryRecord record, CancellationToken token)
@@ -134,13 +120,8 @@ internal sealed class HistoryRecordActions(HistoryManager historyManager, Profil
         HistoryRecordVM record,
         CancellationToken token)
     {
-        var historyRecord = record.ToHistoryRecord();
-        var profile = historyRecord.ToProfile();
-        var valid = await profile.IsDataComplete(true, token);
-        if (!valid)
+        if (await GetLocalProfileAsync(record, token) is not { } profile)
         {
-            historyRecord.IsLocalFileReady = false;
-            await historyManager.UpdateHistoryLocalInfo(historyRecord, token);
             notify(I18n.Strings.UnableToCopyByMissingFile);
             return false;
         }

@@ -3,9 +3,7 @@ using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.Keyboard;
 using SyncClipboard.Core.Models.UserConfigs;
-using SyncClipboard.Core.Models;
 using SyncClipboard.Core.UserServices;
-using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.Utilities.Keyboard;
 using SyncClipboard.Core.Utilities.Runner;
 using SyncClipboard.Core.ViewModels.Sub;
@@ -14,7 +12,7 @@ namespace SyncClipboard.Core.ViewModels;
 
 /// <summary>Clipboard copy and paste operations for history records.</summary>
 internal sealed class HistoryClipboard(IHistoryWindow window, ConfigBase runtimeConfig,
-    HistoryManager historyManager, LocalClipboardSetter localClipboardSetter, VirtualKeyboard keyboard,
+    HistoryRecordActions actions, LocalClipboardSetter localClipboardSetter, VirtualKeyboard keyboard,
     ForegroundWindowTrackingService foreground, HistoryOperationRunner operations, ILogger logger,
     Action scrollToTop, Action<string> notify)
 {
@@ -43,39 +41,30 @@ internal sealed class HistoryClipboard(IHistoryWindow window, ConfigBase runtime
 
     private async Task CopyToClipboard(HistoryRecordVM record, bool paste, CancellationToken token)
     {
-        var historyRecord = record.ToHistoryRecord();
-        var profile = historyRecord.ToProfile();
-        var valid = await profile.IsDataComplete(true, token);
-        if (!valid)
+        if (await actions.GetLocalProfileAsync(record, token) is not { } profile)
         {
-            historyRecord.IsLocalFileReady = false;
-            await historyManager.UpdateHistoryLocalInfo(historyRecord, token);
-
             notify(I18n.Strings.UnableToCopyByMissingFile);
             return;
         }
 
+        // Copy closes first. Paste needs to write the clipboard before restoring the target window.
         if (!paste)
-        {
-            CloseHistoryWindowAfterCopyIfNeeded();
-            await localClipboardSetter.Set(profile, token);
-            return;
-        }
-
+            HideUnlessTopmost();
         await localClipboardSetter.Set(profile, token);
-        await PasteToLastExternalWindowAsync(token);
+        if (paste)
+            await PasteToLastExternalWindowAsync(token);
     }
 
-    private void CloseHistoryWindowAfterCopyIfNeeded()
+    private bool HideUnlessTopmost()
     {
-        if (Settings.IsTopmost)
-        {
-            return;
-        }
+        var settings = Settings;
+        if (settings.IsTopmost)
+            return false;
 
-        if (Settings.ScrollToTopOnReopen)
+        if (settings.ScrollToTopOnReopen)
             scrollToTop();
         window.Hide();
+        return true;
     }
 
     public bool TryReleasePasteShortcut(Hotkey shortcut)
@@ -94,11 +83,8 @@ internal sealed class HistoryClipboard(IHistoryWindow window, ConfigBase runtime
 
     private async Task PasteToLastExternalWindowAsync(CancellationToken token)
     {
-        if (!Settings.IsTopmost)
+        if (HideUnlessTopmost())
         {
-            if (Settings.ScrollToTopOnReopen)
-                scrollToTop();
-            window.Hide();
             await PasteAfterHistoryWindowHiddenOrClosedAsync(token);
             return;
         }

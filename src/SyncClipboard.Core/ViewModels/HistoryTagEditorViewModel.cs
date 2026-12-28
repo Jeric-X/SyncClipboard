@@ -24,9 +24,11 @@ public partial class HistoryTagEditorViewModel : ObservableObject
         IEnumerable<string>? pinnedNames = null)
     {
         Title = assignments.Count == 1 ? Strings.HistoryTagsEdit : string.Format(Strings.HistoryTagsSelected, assignments.Count);
-        foreach (var name in HistoryTagOrdering.Order(knownTags.Concat(assignments.SelectMany(t => t)), pinnedNames ?? []))
+        var counts = assignments.SelectMany(tags => tags.Distinct(StringComparer.Ordinal))
+            .CountBy(name => name, StringComparer.Ordinal).ToDictionary();
+        foreach (var name in HistoryTagOrdering.Order(knownTags.Concat(counts.Keys), pinnedNames ?? []))
         {
-            var count = assignments.Count(t => t.Contains(name, StringComparer.Ordinal));
+            var count = counts.GetValueOrDefault(name);
             Choices.Add(new(name, count == 0 ? false : count == assignments.Count ? true : null));
         }
     }

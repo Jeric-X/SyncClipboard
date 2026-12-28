@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
-using ObservableCollections;
 using SyncClipboard.Core;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
@@ -10,12 +9,14 @@ using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
 using System.Collections.ObjectModel;
 using SyncClipboard.Core.Utilities.History;
-using SyncClipboard.Core.Utilities.Runner;
+using SyncClipboard.Core.Commons.ConfigMigration;
+using SyncClipboard.Core.RemoteServer;
+using SyncClipboard.Core.UserServices;
+using SyncClipboard.Core.UserServices.ClipboardService;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Shared;
 using SyncClipboard.Shared.Profiles;
-using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
@@ -170,16 +171,16 @@ public class HistoryViewModelPagingTests
         await fixture.LoadAsync();
         CollectionAssert.AreEqual(ExpectedCombinedFilter, fixture.Records.Select(record => int.Parse(record.Hash)).ToArray());
 
-        var removed = fixture.Records[0].DeepCopy();
+        var removed = fixture.Records[0].ToHistoryRecord();
         removed.Tags = ["red"];
-        fixture.Publish(removed);
+        fixture.ViewModel.RecordEntityUpdated(removed);
         Assert.HasCount(1, fixture.Records);
         removed.Tags = ["Red", "Blue"];
-        fixture.Publish(removed);
+        fixture.ViewModel.RecordEntityUpdated(removed);
         Assert.HasCount(2, fixture.Records);
-        var updated = removed.DeepCopy();
+        var updated = fixture.Records[0].ToHistoryRecord();
         updated.Tags = ["Red"];
-        fixture.Publish(updated);
+        fixture.ViewModel.RecordEntityUpdated(updated);
         CollectionAssert.AreEqual(updated.Tags, fixture.Records[0].Tags);
         CollectionAssert.AreEqual(updated.Tags, fixture.Records[0].ToHistoryRecord().Tags);
         fixture.Logger.VerifyNoOtherCalls();
@@ -190,7 +191,6 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         var red = fixture.ViewModel.TagOptions.Single(option => option.Name == "Red");
         Assert.AreEqual("Red", red.Text);
@@ -213,12 +213,12 @@ public class HistoryViewModelPagingTests
         await fixture.ReloadAsync();
         await fixture.ViewModel.SetCurrentFilterSelectionAsync(true);
         Assert.AreEqual(100, fixture.ViewModel.SelectedHistoryCount);
-        Assert.IsFalse(fixture.ViewModel.IsTagBarVisible);
+        Assert.IsFalse(fixture.ViewModel.HasTagFilters);
         var reloaded = new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>();
         Assert.IsFalse(reloaded.ShowTagBar);
         Assert.IsTrue(reloaded.ShowTagCounts);
         fixture.ViewModel.ShowTagBar = true;
-        Assert.IsTrue(fixture.ViewModel.IsTagBarVisible);
+        Assert.IsTrue(fixture.ViewModel.HasTagFilters);
         Assert.IsTrue(fixture.ViewModel.TagOptions.Single(option => option.Name is null).IsSelected);
         fixture.Logger.VerifyNoOtherCalls();
     }
@@ -228,7 +228,6 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         var red = fixture.ViewModel.TagOptions.Single(option => option.Name == "Red");
         var blue = fixture.ViewModel.TagOptions.Single(option => option.Name == "Blue");
@@ -301,7 +300,6 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         fixture.ViewModel.ShowTagCounts = true;
         await fixture.ViewModel.RefreshTagOptionsAsync();
         var options = fixture.ViewModel.TagOptions;
@@ -353,7 +351,6 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         fixture.ViewModel.ShowTagCounts = true;
         fixture.ViewModel.TagOptions.Single(option => option.Name == "red").SelectCommand.Execute(null);
@@ -496,7 +493,7 @@ public class HistoryViewModelPagingTests
         Assert.AreEqual("First title", displayed.Title);
         Assert.IsTrue(displayed.HasTitle);
         Assert.AreEqual("record 0", displayed.Text);
-        Assert.AreEqual("First title", displayed.DeepCopy().ToHistoryRecord().Title);
+        Assert.AreEqual("First title", displayed.ToHistoryRecord().Title);
         await fixture.ViewModel.SetTitleAsync(key, "Second title");
         Assert.AreSame(displayed, fixture.Records[0]);
         Assert.AreEqual("Second title", displayed.Title);
@@ -517,7 +514,8 @@ public class HistoryViewModelPagingTests
     public async Task TitleEdit_SavesLocallyWhenServerCapabilityIsUnavailable(string capabilityState)
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        var server = new Mock<IOfficialSyncServer>();
+        var remote = new Mock<IRemoteClipboardServer>();
+        var server = remote.As<IOfficialSyncServer>();
         var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var discovery = server.Setup(value => value.SupportsHistoryTitleAsync(It.IsAny<CancellationToken>()));
         if (capabilityState == "offline")
@@ -526,7 +524,7 @@ public class HistoryViewModelPagingTests
             discovery.Returns(pending.Task);
         else
             discovery.ReturnsAsync(false);
-        Fixture.SetField(fixture.ViewModel, "historySyncServer", server.Object);
+        fixture.SetServer(remote.Object);
         var key = new HistoryRecordKey(ProfileType.Text, 0.ToString("D64"));
         await fixture.ViewModel.SetTitleAsync(key, "Offline title")
             .WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
@@ -545,7 +543,7 @@ public class HistoryViewModelPagingTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         var record = new HistoryRecordVM(new HistoryRecord { Title = title, Text = "image.png", Type = ProfileType.Image });
-        Assert.AreEqual(title, record.DeepCopy().ToHistoryRecord().Title);
+        Assert.AreEqual(title, record.ToHistoryRecord().Title);
         Assert.AreEqual(!string.IsNullOrEmpty(title), record.HasTitle);
         Assert.AreEqual(record.HasTitle ? Strings.HistoryEditTitle : Strings.HistoryAddTitle, record.TitleActionText);
         Assert.AreEqual(record.HasTitle ? title : Strings.HistoryFilterImage, record.PreviewHeading);
@@ -587,8 +585,10 @@ public class HistoryViewModelPagingTests
         public Mock<IMainWindowDialog> ConfirmationDialog { get; } = new();
         private readonly AppCore? previousApp = AppCore.TryGetCurrent();
         public HistoryManager Manager { get; } = (HistoryManager)RuntimeHelpers.GetUninitializedObject(typeof(HistoryManager));
-        public HistoryViewModel ViewModel { get; } = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-        public ObservableList<HistoryRecordVM> Records { get; } = [];
+        public HistoryViewModel ViewModel { get; }
+        public ReadOnlyObservableCollection<HistoryRecordVM> Records => ViewModel.HistoryItems;
+        public SemaphoreSlim DatabaseLock => semaphore;
+        private readonly string userConfigPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         public ConfigBase RuntimeConfig { get; } = CreateRuntimeConfig();
         public Mock<IThreadDispatcher> Dispatcher { get; } = new();
         public Mock<ILogger> Logger { get; } = new();
@@ -607,46 +607,43 @@ public class HistoryViewModelPagingTests
             // Keep application startup, user configuration, and the real history database out of this test.
             var profileEnv = Mock.Of<IProfileEnv>(env => env.GetHistoryPersistentDir() == Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
             ConfirmationDialog.Setup(dialog => dialog.ShowConfirmationAsync(It.IsAny<string>(), It.IsAny<string>())).ReturnsAsync(true);
-            services = new ServiceCollection()
-                .AddSingleton(Mock.Of<IThreadDispatcher>())
+            var collection = new ServiceCollection();
+            AppCore.ConfigCommonService(collection);
+            AppCore.ConfigurateViewModels(collection);
+            services = collection
+                .AddSingleton(sp => new ConfigManager(userConfigPath, sp.GetRequiredService<SyncClipboardConfigUpgrader>()))
+                .AddKeyedSingleton(Env.RuntimeConfigName, RuntimeConfig)
+                .AddSingleton(Manager)
+                .AddSingleton<HistoryService>()
+                .AddSingleton<ForegroundWindowTrackingService>()
+                .AddSingleton(Mock.Of<IForegroundWindowMonitor>())
+                .AddSingleton(Mock.Of<INativeWindowController>())
+                .AddSingleton(Mock.Of<ICaretPositionProvider>())
+                .AddSingleton(Mock.Of<IMousePositionProvider>())
+                .AddSingleton(Mock.Of<IPermissionProvider>())
+                .AddSingleton(Mock.Of<ITrayIcon>())
+                .AddSingleton(Mock.Of<IClipboardChangingListener>())
+                .AddSingleton(Logger.Object)
+                .AddSingleton(Dispatcher.Object)
                 .AddSingleton(profileEnv)
                 .AddSingleton(ExportDialog.Object)
                 .AddKeyedSingleton<IMainWindowDialog>("HistoryWindow", ConfirmationDialog.Object)
                 .BuildServiceProvider();
             var app = (AppCore)RuntimeHelpers.GetUninitializedObject(typeof(AppCore));
             SetField(app, "<Services>k__BackingField", services);
+            SetField(app, "<Logger>k__BackingField", Logger.Object);
             typeof(AppCore).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, app);
             SetField(Manager, "_dbContextFactory", HistoryTestDatabase.CreateFactory(db));
             SetField(Manager, "_dbSemaphore", semaphore);
             SetField(Manager, "_profileEnv", profileEnv);
             SetField(Manager, "_runtimeHistoryConfig", new RuntimeHistoryConfig());
-            var queue = (HistoryTransferQueue)RuntimeHelpers.GetUninitializedObject(typeof(HistoryTransferQueue));
-            SetField(queue, "_activeTasks", new ConcurrentDictionary<string, TransferTask>());
-            typeof(HistoryTransferQueue).GetField(nameof(queue.ActiveTaskAddMutex))!.SetValue(queue, new SemaphoreSlim(1, 1));
-            SetField(ViewModel, "multiSelectLongPressLock", new Lock());
-            SetField(ViewModel, "historyManager", Manager);
-            SetField(ViewModel, "_serviceProvider", services);
-            SetField(ViewModel, "runtimeConfig", RuntimeConfig);
-            ViewModel.TagOptions = [];
-            SetField(ViewModel, "_selectedTags", Array.Empty<string>());
-            SetField(ViewModel, "_transferQueue", queue);
-            SetField(ViewModel, "allHistoryItems", Records);
-            var view = Records.CreateView(record => record);
-            SetField(ViewModel, "viewController", view);
-            SetField(ViewModel, "<HistoryItems>k__BackingField", view.ToNotifyCollectionChanged());
-            SetField(ViewModel, "_loader", new SingletonTask());
-            SetField(ViewModel, "logger", Logger.Object);
             Dispatcher.Setup(value => value.RunOnMainThreadAsync(It.IsAny<Action>()))
                 .Returns((Action action) =>
                 {
                     action();
                     return Task.CompletedTask;
                 });
-            SetField(ViewModel, "_threadDispatcher", Dispatcher.Object);
-            var selection = typeof(HistoryViewModel).GetField("selectedHistoryRecords", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            selection.SetValue(ViewModel, Activator.CreateInstance(selection.FieldType));
-            SetField(ViewModel, "visibleSelectedItems", new ObservableCollection<HistoryRecordVM>());
-            typeof(HistoryViewModel).GetMethod("InitializeSelection", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ViewModel, null);
+            ViewModel = services.GetRequiredService<HistoryViewModel>();
             var window = new Mock<IHistoryWindow>();
             window.Setup(value => value.GetScrollViewMetrics(out It.Ref<double>.IsAny, out It.Ref<double>.IsAny,
                 out It.Ref<double>.IsAny)).Returns((out double offset, out double viewport, out double extent) =>
@@ -678,19 +675,18 @@ public class HistoryViewModelPagingTests
             return fixture;
         }
 
-        public void ObserveHistoryUpdates() => Manager.HistoryUpdated +=
-            typeof(HistoryViewModel).GetMethod("RecordEntityUpdated", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .CreateDelegate<Action<HistoryRecord>>(ViewModel);
+        public void ObserveHistoryUpdates() => Manager.HistoryUpdated += ViewModel.RecordEntityUpdated;
+
+        public void SetServer(IRemoteClipboardServer server)
+        {
+            SetField(services.GetRequiredService<RemoteClipboardServerFactory>(), "_current", server);
+            ViewModel.EnableSyncHistory = true;
+        }
 
         public Task<HistoryRecord> ReadStoredRecordAsync(HistoryRecordVM record) =>
             db.HistoryRecords.AsNoTracking().SingleAsync(item => item.Hash == record.Hash && item.Type == record.Type);
 
-        public Task LoadAsync() => (Task)typeof(HistoryViewModel)
-            .GetMethod("LoadPagesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(ViewModel, [20, CancellationToken.None])!;
-
-        public void InitializeTags() => typeof(HistoryViewModel)
-            .GetMethod("InitializeTagRefresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ViewModel, null);
+        public Task LoadAsync() => ViewModel.LoadPagesAsync(CancellationToken.None);
 
         public async Task SetRecordTextAsync(Func<int, string> text)
         {
@@ -723,22 +719,14 @@ public class HistoryViewModelPagingTests
             var record = await db.HistoryRecords.SingleAsync(record => record.Hash == index.ToString("D64"));
             record.Tags = tags;
             await db.SaveChangesAsync();
-            typeof(HistoryViewModel).GetMethod("RecordEntityUpdated", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(ViewModel, [record]);
+            ViewModel.RecordEntityUpdated(record);
         }
 
-        public Task ReloadAsync() => (Task)typeof(HistoryViewModel)
-            .GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ViewModel, null)!;
+        public Task ReloadAsync() => ViewModel.Reload();
 
-        public Task RefreshCountsAsync()
-        {
-            var parts = typeof(HistoryViewModel).GetNestedType("SelectionSummaryPart", BindingFlags.NonPublic)!;
-            return (Task)typeof(HistoryViewModel).GetMethod("RefreshSelectionSummaryAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(ViewModel, [Enum.Parse(parts, "Counts"), CancellationToken.None])!;
-        }
+        public Task RefreshCountsAsync() => ViewModel.RefreshSelectionSummaryAsync();
 
-        public void Publish(HistoryRecordVM record) => typeof(HistoryViewModel)
-            .GetMethod("RecordUpdated", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ViewModel, [record]);
+        public void Publish(HistoryRecordVM row) => ViewModel.RecordUpdated(row);
 
         public void SetFilterWithoutReload(HistoryFilterType kind) =>
             SetField(ViewModel.Categories, "selected", kind == HistoryFilterType.Transferring
@@ -756,6 +744,7 @@ public class HistoryViewModelPagingTests
             await services.DisposeAsync();
             semaphore.Dispose();
             File.Delete(RuntimeConfig.Path);
+            File.Delete(userConfigPath);
         }
     }
 }

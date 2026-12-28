@@ -1,4 +1,3 @@
-using SyncClipboard.Core;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
@@ -75,7 +74,6 @@ public class HistoryTagOrderTests
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
-        fixture.InitializeTags();
         await fixture.LoadAsync();
         var key = fixture.Records[0].Key;
         await fixture.ChangeStoredTagsAsync(0, ["Z-pin", "A-pin"]);
@@ -115,7 +113,6 @@ public class HistoryTagOrderTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         var options = fixture.ViewModel.TagOptions;
         var red = options.Single(item => item.Name == "Red");
@@ -141,8 +138,6 @@ public class HistoryTagOrderTests
     public async Task SavingOrder_WriteFailurePreservesSavedPinsAndAllowsRetry()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        Fixture.SetField(AppCore.TryGetCurrent()!, "<Logger>k__BackingField", fixture.Logger.Object);
-        fixture.InitializeTags();
         await fixture.ViewModel.SetPinnedTagsAsync(["saved"]);
         var draft = new HistoryTagBarSettingsViewModel(new Dictionary<string, int> { ["new"] = 1 }, ["saved"]);
         draft.UnpinnedTags[0].IsPinned = true;
@@ -172,7 +167,6 @@ public class HistoryTagOrderTests
     public async Task InvalidOrder_DoesNotOverwriteSavedPreference()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        fixture.InitializeTags();
         await fixture.ViewModel.SetPinnedTagsAsync(["saved"]);
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => fixture.ViewModel.SetPinnedTagsAsync(["new", "bad\nname"]));
         AssertNames(fixture.ViewModel.PinnedTags, "saved");
@@ -188,7 +182,6 @@ public class HistoryTagOrderTests
         fixture.RuntimeConfig.SetNode(HistoryWindowConfig.ConfigKey,
             JsonNode.Parse("""{"PinnedTags":["empty"],"UnpinnedTags":["Red","Blue"]}"""));
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         var empty = fixture.ViewModel.TagOptions.Single(item => item.Name == "empty");
         empty.SelectCommand.Execute(null);

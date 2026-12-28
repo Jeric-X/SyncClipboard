@@ -24,6 +24,7 @@ public class TransferTask
     public string TaskId => GetTaskId(Type, ProfileId);
     public TransferType Type { get; init; }
     public TransferTaskStatus Status { get; set; }
+    public bool IsActive => Status is TransferTaskStatus.Pending or TransferTaskStatus.Running or TransferTaskStatus.WaitForRetry;
     public double Progress { get; set; }
     public bool IsImmediateTask { get; set; }
     public Progress<HttpDownloadProgress> ProgressReporter { get; }

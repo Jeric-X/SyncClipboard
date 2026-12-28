@@ -1,6 +1,4 @@
-using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.WinUI3.Services;
-using Microsoft.Extensions.DependencyInjection;
 using CommunityToolkit.WinUI.Converters;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -47,54 +45,33 @@ namespace SyncClipboard.WinUI3.Views;
 
 public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
 {
-    public async void ShowTagPicker()
+    private HistoryDialogs? _dialogs;
+    private HistoryDialogs Dialogs => _dialogs ??=
+        _viewModel.CreateDialogs(new WinUIDialog(this), () => _SearchTextBox.Focus(FocusState.Programmatic));
+
+    public async void ShowTagPicker() => await Dialogs.ShowTagPickerAsync(async (record, picker, token) =>
     {
-        if (_viewModel.HasModalOperation || _viewModel.IsMultiSelecting || _viewModel.SelectedItem is not { } record)
+        if (_disposed || !((IWindow)this).IsVisible)
             return;
 
-        using var hold = _viewModel.HoldForModalOperation();
-        try
-        {
-            var picker = await _viewModel.CreateTagPickerAsync(record.Key);
-            if (picker is null || _viewModel.IsMultiSelecting || _viewModel.SelectedItem?.Key != record.Key
-                || _disposed || !((IWindow)this).IsVisible)
-                return;
-
-            ScrollToSelectedItem();
-            _ListView.UpdateLayout();
-            var anchor = _ListView.ContainerFromItem(_viewModel.SelectedItem) as FrameworkElement ?? _ListView;
-            var view = new HistoryTagPickerView(picker);
-            var flyout = view.ShowAt(anchor);
-            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            void SelectionChanged(object? _, PropertyChangedEventArgs args)
-            {
-                if (_viewModel.SelectedItem?.Key != record.Key || _viewModel.IsMultiSelecting)
-                    flyout.Hide();
-            }
-            _viewModel.PropertyChanged += SelectionChanged;
-            flyout.Closed += (_, _) => closed.TrySetResult();
-            try
-            {
-                await closed.Task;
-            }
-            finally
-            {
-                _viewModel.PropertyChanged -= SelectionChanged;
-            }
-            if (view.ClosedByKeyboard && ((IWindow)this).IsVisible && ((IWindow)this).IsActive)
-                _SearchTextBox.Focus(FocusState.Keyboard);
-        }
-        catch (Exception ex)
-        {
-            await new WinUIDialog(this).ShowMessageAsync(Strings.HistoryTagsEdit, ex.Message);
-        }
-    }
+        ScrollToSelectedItem();
+        _ListView.UpdateLayout();
+        var anchor = _ListView.ContainerFromItem(record) as FrameworkElement ?? _ListView;
+        var view = new HistoryTagPickerView(picker);
+        var flyout = view.ShowAt(anchor);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        flyout.Closed += (_, _) => closed.TrySetResult();
+        using var close = token.Register(flyout.Hide);
+        await closed.Task;
+        if (view.ClosedByKeyboard && ((IWindow)this).IsVisible && ((IWindow)this).IsActive)
+            _SearchTextBox.Focus(FocusState.Keyboard);
+    });
 
     public void NavigateTagFilter(bool forward) =>
-        HistoryTagNavigation.Navigate(_TagFilterItems, _TagFilterScroll, _viewModel, forward);
+        _tagNavigation.Navigate(_TagFilterItems, _TagFilterScroll, _viewModel, forward);
 
     public void NavigateTagFilterVertically(bool down) =>
-        HistoryTagNavigation.Navigate(_TagFilterItems, _TagFilterScroll, _viewModel, down, vertical: true);
+        _tagNavigation.Navigate(_TagFilterItems, _TagFilterScroll, _viewModel, down, vertical: true);
 
     private void TagFilterScroll_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
@@ -110,36 +87,15 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
 
     private void TagFilterItems_LayoutUpdated(object? _, object __)
     {
-        if (_TagFilterItems.ItemsPanelRoot is not { } panel)
+        if (_TagFilterItems.ItemsPanelRoot is null)
             return;
 
-        var rowLimit = _tagsExpanded ? 3 : 1;
-        var rows = 0;
-        var rowTop = double.NegativeInfinity;
-        var height = 0d;
-        foreach (var child in panel.Children.OfType<FrameworkElement>())
-        {
-            var bounds = LayoutInformation.GetLayoutSlot(child);
-            if (bounds.Height <= 0)
-                continue;
-            if (bounds.Y > rowTop + 0.5)
-            {
-                if (++rows > rowLimit)
-                    break;
-                rowTop = bounds.Y;
-            }
-            height = Math.Max(height, bounds.Bottom);
-        }
-
-        if (rows <= 1 && _tagsExpanded)
+        var (canExpand, maxHeight) = _tagNavigation.KeepSelectionVisible(_TagFilterItems, _TagFilterScroll, _tagsExpanded);
+        if (!canExpand && _tagsExpanded)
             SetTagsExpanded(false);
-        _ExpandTagsButton.Visibility = rows > 1 ? Visibility.Visible : Visibility.Collapsed;
-
-        var maxHeight = rows > rowLimit ? height : double.PositiveInfinity;
+        _ExpandTagsButton.Visibility = canExpand ? Visibility.Visible : Visibility.Collapsed;
         if (Math.Abs(_TagFilterScroll.MaxHeight - maxHeight) > 0.5)
             _TagFilterScroll.MaxHeight = maxHeight;
-
-        _tagNavigation.KeepSelectionVisible(_TagFilterItems, _TagFilterScroll);
     }
 
     private void ExpandTags_Click(object _, RoutedEventArgs __) => ToggleTagBarExpanded();
@@ -936,7 +892,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
         editTags.Click += async (_, _) =>
         {
             if (isMultiSelecting)
-                await EditTagsAsync(_viewModel.GetTagEditSelection());
+                await EditTagsAsync();
             else if (_viewModel.SelectedItem?.Key == record.Key)
                 ShowTagPicker();
         };
@@ -963,7 +919,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
     }
 
     private async void EditTags_Click(object _, RoutedEventArgs __) =>
-        await EditTagsAsync(_viewModel.GetTagEditSelection());
+        await EditTagsAsync();
 
     private void TagContextFlyout_Opening(object sender, object _)
     {
@@ -977,7 +933,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
             rename.Click += async (_, _) => await RenameTagAsync(name);
             flyout.Items.Add(rename);
             var delete = new MenuFlyoutItem { Text = Strings.HistoryTagDelete };
-            delete.Click += async (_, _) => await DeleteTagAsync(name);
+            delete.Click += async (_, _) => await Dialogs.DeleteTagAsync(name);
             flyout.Items.Add(delete);
             flyout.Items.Add(new MenuFlyoutSeparator());
         }
@@ -992,144 +948,32 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
             await EditTitleAsync(record);
     }
 
-    private async Task EditRecordShortcutAsync(HistoryRecordVM record)
+    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
-        if (_viewModel.HasModalOperation || _viewModel.IsMultiSelecting)
-            return;
-        using var hold = _viewModel.HoldForModalOperation();
-        var editor = _viewModel.CreateRecordShortcutEditor(record.Key);
+        dialog.XamlRoot = Content.XamlRoot;
+        return await dialog.ShowAsync();
+    }
+
+    private Task EditRecordShortcutAsync(HistoryRecordVM record) => Dialogs.EditRecordShortcutAsync(record, async editor =>
+    {
         _RecordShortcutEditor.DataContext = editor;
-        var messages = new WinUIDialog(this);
-        try
-        {
-            _RecordShortcutEditor.XamlRoot = Content.XamlRoot;
-            while (await _RecordShortcutEditor.ShowAsync() == ContentDialogResult.Primary)
-            {
-                if (await editor.TrySaveAsync(messages))
-                    break;
-            }
-        }
-        catch (Exception ex)
-        {
-            await messages.ShowMessageAsync(Strings.RecordPasteShortcut, ex.Message);
-        }
-        finally
-        {
-            _SearchTextBox.Focus(FocusState.Programmatic);
-        }
-    }
+        return await ShowDialogAsync(_RecordShortcutEditor) == ContentDialogResult.Primary;
+    });
 
-    private async Task EditTitleAsync(HistoryRecordVM record)
+    private Task EditTitleAsync(HistoryRecordVM record) => Dialogs.EditTitleAsync(record, async (title, current) =>
     {
-        if (_viewModel.HasModalOperation || _viewModel.IsMultiSelecting)
-            return;
-        using var hold = _viewModel.HoldForModalOperation();
-        var title = record.TitleActionText;
-        try
-        {
-            var dialog = new HistoryTitleDialog(title, record.Title) { XamlRoot = Content.XamlRoot };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-                await _viewModel.SetTitleAsync(record.Key, dialog.Text);
-        }
-        catch (Exception ex)
-        {
-            await new WinUIDialog(this).ShowMessageAsync(title, ex.Message);
-        }
-        finally
-        {
-            _SearchTextBox.Focus(FocusState.Programmatic);
-        }
-    }
+        var dialog = new HistoryTitleDialog(title, current);
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary ? dialog.Text : null;
+    });
 
-    private async Task RenameTagAsync(string name)
-    {
-        using var hold = _viewModel.HoldForModalOperation();
-        try
-        {
-            var model = new HistoryTagRenameViewModel(name, (newName, merge) => _viewModel.RenameTagAsync(name, newName, merge));
-            var dialog = new HistoryTagRenameDialog(model)
-            {
-                XamlRoot = Content.XamlRoot
-            };
-            await dialog.ShowAsync();
-        }
-        catch (Exception ex)
-        {
-            await new WinUIDialog(this).ShowMessageAsync(Strings.HistoryTagRename, ex.Message);
-        }
-        finally
-        {
-            _SearchTextBox.Focus(FocusState.Programmatic);
-        }
-    }
+    private Task RenameTagAsync(string name) =>
+        Dialogs.RenameTagAsync(name, editor => ShowDialogAsync(new HistoryTagRenameDialog(editor)));
 
-    private async Task DeleteTagAsync(string name)
-    {
-        using var hold = _viewModel.HoldForModalOperation();
-        var messages = new WinUIDialog(this);
-        try
-        {
-            if (await messages.ShowConfirmationAsync(Strings.HistoryTagDelete, string.Format(Strings.HistoryTagDeleteConfirmation, name)))
-                await _viewModel.DeleteTagAsync(name);
-        }
-        catch (Exception ex)
-        {
-            await messages.ShowMessageAsync(Strings.HistoryTagDelete, ex.Message);
-        }
-        finally
-        {
-            _SearchTextBox.Focus(FocusState.Programmatic);
-        }
-    }
+    private async void TagBarSettings_Click(object _, RoutedEventArgs __) =>
+        await Dialogs.EditTagBarAsync((editor, save) => ShowDialogAsync(new HistoryTagBarSettingsDialog(editor, save)));
 
-    private async void TagBarSettings_Click(object _, RoutedEventArgs __)
-    {
-        using var hold = _viewModel.HoldForModalOperation();
-        try
-        {
-            var manager = App.Current.Services.GetRequiredService<HistoryManager>();
-            var counts = await manager.GetTagCountsAsync();
-            var model = new HistoryTagBarSettingsViewModel(counts, _viewModel.PinnedTags, _viewModel.ShowTagCounts);
-            var dialog = new HistoryTagBarSettingsDialog(model, () => _viewModel.SetPinnedTagsAsync(model.PinnedNames)) { XamlRoot = Content.XamlRoot };
-            await dialog.ShowAsync();
-        }
-        catch (Exception ex)
-        {
-            await new WinUIDialog(this).ShowMessageAsync(Strings.HistoryTagBarSettings, ex.Message);
-        }
-    }
-
-    private async Task EditTagsAsync(HistoryRecordKey[] keys)
-    {
-        using var hold = _viewModel.HoldForModalOperation();
-        try
-        {
-            var manager = App.Current.Services.GetRequiredService<HistoryManager>();
-            var assignments = new List<string[]>();
-            foreach (var key in keys)
-            {
-                var record = await manager.GetSyncSnapshotAsync(key);
-                if (record is { IsDeleted: false })
-                    assignments.Add(record.Tags ?? []);
-            }
-            if (assignments.Count == 0)
-            {
-                await new WinUIDialog(this).ShowMessageAsync(Strings.HistoryTagsEdit, Strings.HistoryTagsNoSelection);
-                return;
-            }
-            var counts = await manager.GetTagCountsAsync();
-            var editor = new HistoryTagEditorViewModel(counts.Keys, assignments, _viewModel.PinnedTags);
-            var dialog = new HistoryTagEditorDialog(editor, () => manager.EditTagsAsync(keys, editor.Added, editor.Removed))
-            {
-                XamlRoot = Content.XamlRoot
-            };
-            await dialog.ShowAsync();
-        }
-        catch (Exception ex)
-        {
-            await new WinUIDialog(this).ShowMessageAsync(Strings.HistoryTagsEdit, ex.Message);
-        }
-    }
+    private Task EditTagsAsync() =>
+        Dialogs.EditTagsAsync((editor, save) => ShowDialogAsync(new HistoryTagEditorDialog(editor, save)), focusSearch: false);
 
     private HistoryCategoryOption[]? _categoryOrderBeforeDrag;
 
@@ -1165,38 +1009,9 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IDisposable
 
     private async void Category_Click(object sender, RoutedEventArgs _)
     {
-        if (_viewModel.HasModalOperation)
-            return;
-        using var hold = _viewModel.HoldForModalOperation();
-        var messages = new WinUIDialog(this);
-        try
-        {
-            while (true)
-            {
-                var manager = new HistoryCategoryManagerDialog(_viewModel.Categories) { XamlRoot = Content.XamlRoot };
-                await manager.ShowAsync();
-                if (manager.DeleteRequested && manager.Target is { } rule)
-                {
-                    if (await messages.ShowConfirmationAsync(Strings.HistoryCategoryDelete, string.Format(Strings.HistoryCategoryConfirm, rule.Name)))
-                        _viewModel.Categories.Delete(rule);
-                }
-                else if (manager.EditRequested)
-                {
-                    var editor = new HistoryCategoryDialog(_viewModel, manager.Target) { XamlRoot = Content.XamlRoot };
-                    await editor.ShowAsync();
-                }
-                else
-                    break;
-            }
-        }
-        catch (Exception ex)
-        {
-            await messages.ShowMessageAsync(Strings.HistoryCategoryManage, ex.Message);
-        }
-        finally
-        {
-            _SearchTextBox.Focus(FocusState.Programmatic);
-        }
+        await Dialogs.ManageCategoriesAsync(
+            manager => ShowDialogAsync(new HistoryCategoryManagerDialog(manager)),
+            editor => ShowDialogAsync(new HistoryCategoryDialog(editor)));
     }
 
     private void GalleryDownload_Click(object sender, RoutedEventArgs _)

@@ -37,7 +37,7 @@ public sealed partial class HistoryTagFilter : ObservableObject
 
 public partial class HistoryViewModel
 {
-    private CoalescingTask<bool>? _tagRefresh;
+    private CoalescingTask<bool> _tagRefresh = null!;
 
     public async Task<HistoryTagPickerViewModel?> CreateTagPickerAsync(HistoryRecordKey key)
     {
@@ -53,8 +53,7 @@ public partial class HistoryViewModel
         }), PinnedTags);
     }
 
-    [ObservableProperty]
-    private ObservableCollection<HistoryTagFilter> tagOptions = [];
+    public ObservableCollection<HistoryTagFilter> TagOptions { get; } = [];
 
     public async Task RemoveRecordTagAsync(HistoryPreviewTag tag)
     {
@@ -79,7 +78,6 @@ public partial class HistoryViewModel
             if (!value)
                 SelectedTags = [];
             OnPropertyChanged(nameof(ShowTagBar));
-            OnPropertyChanged(nameof(IsTagBarVisible));
             OnPropertyChanged(nameof(HasTagFilters));
         }
     }
@@ -92,7 +90,7 @@ public partial class HistoryViewModel
             if (value == ShowTagCounts)
                 return;
             runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { ShowTagCounts = value });
-            foreach (var option in TagOptions ?? [])
+            foreach (var option in TagOptions)
                 option.ShowCount = value;
             OnPropertyChanged(nameof(ShowTagCounts));
         }
@@ -116,9 +114,7 @@ public partial class HistoryViewModel
         }
     }
 
-    public bool HasTagFilters => IsTagBarVisible && TagOptions.Count > 1;
-
-    public bool IsTagBarVisible => ShowTagBar && SelectedFilter != HistoryFilterType.Transferring;
+    public bool HasTagFilters => TagOptions.Count > 1 && SelectedFilter != HistoryFilterType.Transferring && ShowTagBar;
 
     public void ToggleTagFilter(HistoryTagFilter option)
     {
@@ -136,7 +132,7 @@ public partial class HistoryViewModel
 
     private bool HandleTagShortcut(HistoryShortcutAction action)
     {
-        if (!IsTagBarVisible || HasModalOperation)
+        if (!HasTagFilters || HasModalOperation)
             return false;
 
         switch (action)
@@ -158,56 +154,18 @@ public partial class HistoryViewModel
         return true;
     }
 
-    public HistoryTagFilter? SelectAdjacentTag(IReadOnlyList<HistoryTagFilter> options, bool forward)
+    public double? NavigateTag(HistoryTagLayout layout, bool forward, bool vertical)
     {
-        if (!IsTagBarVisible || HasModalOperation || options.Count == 0)
+        if (!HasTagFilters || HasModalOperation || layout.Navigate(forward, vertical) is not { } target)
             return null;
-
-        // Use the first selected tag in display order as the anchor for a multi-tag filter.
-        var current = -1;
-        for (var i = 0; i < options.Count; i++)
-        {
-            if (options[i].Name is { } name ? SelectedTags.Contains(name, StringComparer.Ordinal) : SelectedTags.Length == 0)
-            {
-                current = i;
-                break;
-            }
-        }
-
-        var next = current < 0 ? (forward ? 0 : options.Count - 1)
-            : (current + (forward ? 1 : options.Count - 1)) % options.Count;
-        var target = options[next];
-        SelectedTags = target.Name is { } targetName ? [targetName] : [];
-        return target;
-    }
-
-    public HistoryTagFilter? SelectTagInAdjacentRow(
-        IReadOnlyList<(HistoryTagFilter Tag, double X, double Y, double Width)> options, bool down)
-    {
-        if (!IsTagBarVisible || HasModalOperation)
-            return null;
-
-        // Multi-tag filters use the first selected tag in display order, as horizontal navigation does.
-        var current = options.FirstOrDefault(option => option.Tag.IsSelected);
-        if (current.Tag is null)
-            return null;
-
-        var nextRow = options.Where(option => down ? option.Y > current.Y + 0.5 : option.Y < current.Y - 0.5)
-            .OrderBy(option => Math.Abs(option.Y - current.Y)).FirstOrDefault();
-        if (nextRow.Tag is null)
-            return null;
-
-        var center = current.X + (current.Width / 2);
-        var target = options.Where(option => Math.Abs(option.Y - nextRow.Y) <= 0.5)
-            .MinBy(option => Math.Abs(option.X + (option.Width / 2) - center)).Tag;
-        SelectedTags = target.Name is { } name ? [name] : [];
-        return target;
+        SelectedTags = target.Tag.Name is { } name ? [name] : [];
+        return target.Offset;
     }
 
     private void UpdateTagSelection()
     {
         var selected = SelectedTags;
-        foreach (var option in TagOptions ?? [])
+        foreach (var option in TagOptions)
             option.IsSelected = option.Name is null ? selected.Length == 0 : selected.Contains(option.Name, StringComparer.Ordinal);
     }
 
@@ -267,7 +225,7 @@ public partial class HistoryViewModel
             ex => logger.WriteAsync("Failed to refresh history tags", ex.Message));
     }
 
-    public Task RefreshTagOptionsAsync() => _tagRefresh?.RunAsync(true) ?? Task.CompletedTask;
+    public Task RefreshTagOptionsAsync() => _tagRefresh.RunAsync(true);
 
     private async Task RefreshTagOptionsCoreAsync(CancellationToken token)
     {
@@ -280,7 +238,8 @@ public partial class HistoryViewModel
     private void UpdateTagOptions(IReadOnlyDictionary<string, int> counts)
     {
         var selected = SelectedTags;
-        var ordered = HistoryTagOrdering.Order(counts.Keys.Concat(selected), PinnedTags);
+        var settings = runtimeConfig.GetConfig<HistoryWindowConfig>();
+        var ordered = HistoryTagOrdering.Order(counts.Keys.Concat(selected), settings.PinnedTags);
         var names = ordered.ToHashSet(StringComparer.Ordinal);
         for (var i = TagOptions.Count - 1; i >= 0; i--)
         {
@@ -292,16 +251,16 @@ public partial class HistoryViewModel
         foreach (var name in ordered.Cast<string?>().Prepend(null))
         {
             var count = name is null ? 0 : counts.GetValueOrDefault(name);
-            var option = GetOrMoveTagOption(name, index, count);
+            var option = GetOrMoveTagOption(name, index, count, settings.ShowTagCounts);
             option.Count = count;
-            option.ShowCount = ShowTagCounts;
+            option.ShowCount = settings.ShowTagCounts;
             option.IsSelected = name is null ? selected.Length == 0 : selected.Contains(name, StringComparer.Ordinal);
             index++;
         }
         OnPropertyChanged(nameof(HasTagFilters));
     }
 
-    private HistoryTagFilter GetOrMoveTagOption(string? name, int index, int count)
+    private HistoryTagFilter GetOrMoveTagOption(string? name, int index, int count, bool showCount)
     {
         if (index < TagOptions.Count && string.Equals(TagOptions[index].Name, name, StringComparison.Ordinal))
             return TagOptions[index];
@@ -309,7 +268,7 @@ public partial class HistoryViewModel
         var option = TagOptions.FirstOrDefault(tag => string.Equals(tag.Name, name, StringComparison.Ordinal));
         if (option is null)
         {
-            option = new HistoryTagFilter(name, count, ShowTagCounts, ToggleTagFilter);
+            option = new HistoryTagFilter(name, count, showCount, ToggleTagFilter);
             TagOptions.Insert(index, option);
         }
         else

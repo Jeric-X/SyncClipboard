@@ -82,7 +82,6 @@ public class HistoryBrowserTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         var model = fixture.ViewModel;
         await model.RefreshTagOptionsAsync();
         fixture.SetFilterWithoutReload(HistoryFilterType.Text);
@@ -133,11 +132,10 @@ public class HistoryBrowserTests
         await using var fixture = await Fixture.CreateAsync(token);
         var model = fixture.ViewModel;
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await model.RefreshTagOptionsAsync();
         var editor = model.CreateCategoryEditor();
         editor.Name = "Project";
-        model.Categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         await fixture.ReloadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
@@ -317,7 +315,7 @@ public class HistoryBrowserTests
         var model = fixture.ViewModel;
         var editor = model.CreateCategoryEditor();
         editor.Name = "Bookmarks";
-        model.Categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         var rule = model.Categories.Selected.Custom!;
         await fixture.ReloadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
@@ -325,7 +323,8 @@ public class HistoryBrowserTests
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
             var owner = new Window { Width = 720, Height = 600 };
-            var dialog = new HistoryCategoryManagerDialog(model.Categories);
+            var manager = new HistoryCategoryManagerViewModel(model.Categories);
+            var dialog = new HistoryCategoryManagerDialog(manager);
             var list = dialog.FindControl<ListBox>("_Rows")!;
             Point Center(Control element) => element.TranslatePoint(new Rect(element.Bounds.Size).Center, owner)!.Value;
             void Click(Control element)
@@ -356,11 +355,10 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreEqual(HistoryFilterType.Link, model.Categories.Options[0].Kind);
                 var edit = list.GetVisualDescendants().OfType<Button>().Single(button =>
-                    button is { Tag: "Edit", DataContext: HistoryCategoryRow { Option.IsCustom: true } });
+                    button.CommandParameter is HistoryCategoryRequest.Edit { Rule: not null });
                 Click(edit);
                 await result.WaitAsync(TimeSpan.FromSeconds(5), token);
-                Assert.IsTrue(dialog.EditRequested);
-                Assert.AreEqual(rule.Id, dialog.Target?.Id);
+                Assert.AreEqual(rule.Id, (manager.Next as HistoryCategoryRequest.Edit)?.Rule?.Id);
                 await fixture.ReloadAsync();
             }
             finally
@@ -377,13 +375,12 @@ public class HistoryBrowserTests
         await using var fixture = await Fixture.CreateAsync(token);
         var model = fixture.ViewModel;
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await model.RefreshTagOptionsAsync();
         var editor = model.CreateCategoryEditor();
         editor.Name = "Project";
         editor.File = false;
         editor.Tags.Single(tag => tag.Name == "Red").Selected = true;
-        model.Categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         await fixture.ReloadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(async () =>
@@ -393,7 +390,7 @@ public class HistoryBrowserTests
             try
             {
                 owner.Show();
-                var dialog = new HistoryCategoryDialog(model, model.Categories.Selected.Custom);
+                var dialog = new HistoryCategoryDialog(model.CreateCategoryEditor(model.Categories.Selected.Custom));
                 var result = dialog.ShowAsync(owner);
                 Dispatcher.UIThread.RunJobs();
                 var blue = dialog.GetVisualDescendants().OfType<ToggleButton>()
@@ -475,6 +472,9 @@ public class HistoryBrowserTests
                 using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
                     File.WriteAllBytes(path, data.ToArray());
                 window.Show();
+                // Let the list apply its initial selection before inserting and previewing the new row.
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
                 var record = new HistoryRecordVM(new HistoryRecord
                 {
                     Hash = new string('A', 64),
@@ -491,6 +491,7 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 Assert.IsNotNull(thumbnail.Source);
+                Assert.AreSame(record, fixture.ViewModel.SelectedItem);
                 File.Delete(path); // Keep the rendered thumbnail without launching a system viewer.
                 bool? handled = null;
                 row.AddHandler(InputElement.DoubleTappedEvent, (_, e) =>
@@ -532,7 +533,6 @@ public class HistoryBrowserTests
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         await fixture.LoadAsync();
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));

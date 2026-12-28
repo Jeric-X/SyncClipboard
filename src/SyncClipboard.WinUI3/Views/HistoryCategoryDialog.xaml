@@ -9,6 +9,7 @@
                CloseButtonText="{x:Bind i18n:Strings.Cancel}"
                DefaultButton="Primary">
     <ContentDialog.Resources>
+        <vc:StringToVisibilityConverter x:Key="StringToVisibility" />
         <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
         <x:Double x:Key="ContentDialogMaxWidth">396</x:Double>
         <Style TargetType="local:HistoryCategoryDialog" BasedOn="{StaticResource DefaultContentDialogStyle}" />
@@ -153,9 +154,9 @@
                 </ItemsControl>
             </ScrollViewer>
         </StackPanel>
-        <TextBlock x:Name="_Error"
-                   Visibility="Collapsed"
+        <TextBlock Text="{Binding Error}"
                    TextWrapping="Wrap"
-                   Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                   Visibility="{Binding Error, Converter={StaticResource StringToVisibility}}" />
     </StackPanel>
 </ContentDialog>

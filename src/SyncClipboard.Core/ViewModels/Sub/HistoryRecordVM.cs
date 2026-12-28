@@ -13,7 +13,7 @@ public partial class HistoryRecordVM : ObservableObject
 {
     public HistoryRecordVM(HistoryRecord record)
     {
-        id = record.ID;
+        Id = record.ID;
         text = record.Text;
         title = record.Title;
         Type = record.Type;
@@ -34,11 +34,7 @@ public partial class HistoryRecordVM : ObservableObject
         UpdateRelativeTime();
     }
 
-    private HistoryRecordVM() : this(new HistoryRecord())
-    {
-    }
-
-    private readonly int id;
+    internal int Id { get; }
     private readonly IThreadDispatcher _threadDispatcher = AppCore.Current.Services.GetRequiredService<IThreadDispatcher>();
 
     [ObservableProperty]
@@ -81,16 +77,15 @@ public partial class HistoryRecordVM : ObservableObject
     [NotifyPropertyChangedFor(nameof(PreviewDetails))]
     private long size;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RelativeTime))]
+    [NotifyPropertyChangedFor(nameof(FullDateTime))]
     private DateTime timestamp;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RelativeTime))]
+    [NotifyPropertyChangedFor(nameof(FullDateTime))]
     private DateTime lastAccessed;
     [ObservableProperty]
     private bool stared;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RelativeTime))]
     [NotifyPropertyChangedFor(nameof(FullDateTime))]
     private bool sortByLastAccessed;
 
@@ -106,22 +101,10 @@ public partial class HistoryRecordVM : ObservableObject
     public bool HasQuickActionKeys => QuickActionKeys.Length != 0;
     public string QuickActionShortcutName => string.Join("+", QuickActionKeys.Select(key => key.Name));
 
-    public string FullDateTime
-    {
-        get
-        {
-            var time = SortByLastAccessed ? LastAccessed : Timestamp;
-            var localTime = time.Kind == DateTimeKind.Utc ? time.ToLocalTime() : time;
-            return localTime.ToString("yyyy-MM-dd HH:mm:ss");
-        }
-    }
+    private DateTime DisplayTime => (SortByLastAccessed ? LastAccessed : Timestamp).ToLocalTime();
+    public string FullDateTime => DisplayTime.ToString("yyyy-MM-dd HH:mm:ss");
 
-    public void UpdateRelativeTime()
-    {
-        var time = SortByLastAccessed ? LastAccessed : Timestamp;
-        var localTime = time.Kind == DateTimeKind.Utc ? time.ToLocalTime() : time;
-        RelativeTime = FormatRelativeTime(localTime);
-    }
+    public void UpdateRelativeTime() => RelativeTime = FormatRelativeTime(DisplayTime);
 
     private static string FormatRelativeTime(DateTime time)
     {
@@ -210,62 +193,42 @@ public partial class HistoryRecordVM : ObservableObject
         PreviewImage = IsLocalFileReady && FilePath.Length > 0 ? FilePath[0] : null;
     }
 
-    private Progress<HttpDownloadProgress>? downloadProgressReporter = null;
-    private Progress<HttpDownloadProgress>? uploadProgressReporter = null;
+    private Progress<HttpDownloadProgress>? downloadProgressReporter;
+    private Progress<HttpDownloadProgress>? uploadProgressReporter;
 
-    internal void UnsubscribeDownloadProgress()
+    internal void DetachProgress()
     {
-        downloadProgressReporter?.ProgressChanged -= OnDownloadProgressChanged;
-        downloadProgressReporter = null;
+        SetReporter(ref downloadProgressReporter, null);
+        SetReporter(ref uploadProgressReporter, null);
     }
 
-    internal void UnsubscribeUploadProgress()
+    private void SetReporter(ref Progress<HttpDownloadProgress>? current, Progress<HttpDownloadProgress>? next)
     {
-        uploadProgressReporter?.ProgressChanged -= OnUploadProgressChanged;
-        uploadProgressReporter = null;
+        if (ReferenceEquals(current, next))
+            return;
+
+        current?.ProgressChanged -= OnProgressChanged;
+        current = next;
+        current?.ProgressChanged += OnProgressChanged;
     }
 
-    internal void SubscribeDownloadProgress(Progress<HttpDownloadProgress> progress)
+    private void OnProgressChanged(object? sender, HttpDownloadProgress progress)
     {
-        downloadProgressReporter = progress;
-        downloadProgressReporter.ProgressChanged += OnDownloadProgressChanged;
-    }
+        if (progress.TotalBytesToReceive is not > 0 || progress.BytesReceived == 0)
+            return;
 
-    internal void SubscribeUploadProgress(Progress<HttpDownloadProgress> progress)
-    {
-        uploadProgressReporter = progress;
-        uploadProgressReporter.ProgressChanged += OnUploadProgressChanged;
-    }
-
-    private void OnDownloadProgressChanged(object? sender, HttpDownloadProgress p)
-    {
-        double progressValue = 0;
-        if (p.TotalBytesToReceive.HasValue && p.TotalBytesToReceive.Value > 0)
+        var percent = 100.0 * progress.BytesReceived / progress.TotalBytesToReceive.Value;
+        _ = _threadDispatcher.RunOnMainThreadAsync(() =>
         {
-            progressValue = (double)p.BytesReceived / p.TotalBytesToReceive.Value * 100.0;
-        }
-        _threadDispatcher.RunOnMainThreadAsync(() =>
-        {
-            if (progressValue != 0)
+            // A retry or reload can replace the reporter while its callback waits for the UI.
+            if (ReferenceEquals(sender, downloadProgressReporter))
             {
-                DownloadProgress = progressValue;
+                DownloadProgress = percent;
                 IsDownloadPending = false;
             }
-        });
-    }
-
-    private void OnUploadProgressChanged(object? sender, HttpDownloadProgress p)
-    {
-        double progressValue = 0;
-        if (p.TotalBytesToReceive.HasValue && p.TotalBytesToReceive.Value > 0)
-        {
-            progressValue = (double)p.BytesReceived / p.TotalBytesToReceive.Value * 100.0;
-        }
-        _threadDispatcher.RunOnMainThreadAsync(() =>
-        {
-            if (progressValue != 0)
+            else if (ReferenceEquals(sender, uploadProgressReporter))
             {
-                UploadProgress = progressValue;
+                UploadProgress = percent;
                 IsUploadPending = false;
             }
         });
@@ -273,60 +236,34 @@ public partial class HistoryRecordVM : ObservableObject
 
     internal void UpdateFromTask(TransferTask task)
     {
+        var reporter = task.Status == TransferTaskStatus.Running ? task.ProgressReporter : null;
+        var waiting = task.IsActive && (reporter is null || task.Progress == 0);
         if (task.Type == TransferType.Download)
         {
-            UnsubscribeDownloadProgress();
-        }
-        else if (task.Type == TransferType.Upload)
-        {
-            UnsubscribeUploadProgress();
-        }
-
-        var isPending = task.Status == TransferTaskStatus.Pending ||
-                        task.Status == TransferTaskStatus.WaitForRetry;
-        var isWorking = task.Status == TransferTaskStatus.Running || isPending;
-        if (task.Type == TransferType.Download)
-        {
-            IsDownloading = isWorking;
-            IsDownloadPending = isWorking;
+            SetReporter(ref downloadProgressReporter, reporter);
+            IsDownloading = task.IsActive;
+            IsDownloadPending = waiting;
             DownloadProgress = task.Progress;
         }
         else
         {
-            IsUploading = isWorking;
-            IsUploadPending = isWorking;
+            SetReporter(ref uploadProgressReporter, reporter);
+            IsUploading = task.IsActive;
+            IsUploadPending = waiting;
             UploadProgress = task.Progress;
         }
 
-        HasError = false;
-        if (task.Status == TransferTaskStatus.Failed || task.Status == TransferTaskStatus.WaitForRetry)
-        {
-            HasError = true;
-            ErrorMessage = task.ErrorMessage ?? string.Empty;
-        }
-        else if (task.Status == TransferTaskStatus.Completed)
-        {
+        HasError = task.Status is TransferTaskStatus.Failed or TransferTaskStatus.WaitForRetry;
+        ErrorMessage = HasError ? task.ErrorMessage ?? string.Empty : string.Empty;
+        if (task.Status == TransferTaskStatus.Completed)
             SyncState = SyncStatus.Synced;
-        }
-
-        if (task.Status == TransferTaskStatus.Running)
-        {
-            if (task.Type == TransferType.Download)
-            {
-                SubscribeDownloadProgress(task.ProgressReporter);
-            }
-            else
-            {
-                SubscribeUploadProgress(task.ProgressReporter);
-            }
-        }
     }
 
     public HistoryRecord ToHistoryRecord()
     {
         return new HistoryRecord
         {
-            ID = id,
+            ID = Id,
             Text = Text,
             Title = Title,
             Type = Type,
@@ -335,6 +272,7 @@ public partial class HistoryRecordVM : ObservableObject
             TransferDataFile = TransferDataFile,
             TransferDataHash = TransferDataHash,
             Timestamp = Timestamp,
+            LastAccessed = LastAccessed,
             Stared = Stared,
             Tags = Tags?.ToArray(),
             Pinned = Pinned,
@@ -348,69 +286,42 @@ public partial class HistoryRecordVM : ObservableObject
         Text = record.Text;
         Title = record.Title;
         Type = record.Type;
-        FilePath = RestoreFilePath(record.FilePath, record.Type, record.Hash);
+        FilePath = record.FilePath;
         TransferDataFile = record.TransferDataFile;
         TransferDataHash = record.TransferDataHash;
-        // Hash = record.Hash;
         Size = record.Size;
         Timestamp = record.Timestamp;
+        LastAccessed = record.LastAccessed;
+        UpdateRelativeTime();
         Stared = record.Stared;
-        Tags = record.Tags?.ToArray();
+        Tags = record.Tags;
         Pinned = record.Pinned;
         SyncState = record.SyncState;
-        // IsDownloading = record.IsDownloading;
-        // DownloadProgress = record.DownloadProgress;
-        // IsDownloadPending = record.IsDownloadPending;
-        // IsUploading = record.IsUploading;
-        // UploadProgress = record.UploadProgress;
-        // IsUploadPending = record.IsUploadPending;
-        // HasError = record.HasError;
-        // ErrorMessage = record.ErrorMessage;
         IsLocalFileReady = record.IsLocalFileReady;
     }
 
-    public override bool Equals(object? obj)
-    {
-        if (obj is not HistoryRecordVM other)
-        {
-            return false;
-        }
-
-        if (Type != other.Type)
-        {
-            return false;
-        }
-
-        return string.Equals(Hash, other.Hash, StringComparison.OrdinalIgnoreCase);
-    }
+    public override bool Equals(object? obj) => obj is HistoryRecordVM other && Type == other.Type
+        && StringComparer.OrdinalIgnoreCase.Equals(Hash, other.Hash);
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Type, Hash);
+        var hash = new HashCode();
+        hash.Add(Type);
+        hash.Add(Hash, StringComparer.OrdinalIgnoreCase);
+        return hash.ToHashCode();
     }
 
-    public static bool operator ==(HistoryRecordVM? left, HistoryRecordVM? right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-        if (left is null || right is null)
-            return false;
-        return left.Equals(right);
-    }
-
-    public static bool operator !=(HistoryRecordVM? left, HistoryRecordVM? right)
-    {
-        return !(left == right);
-    }
+    public static bool operator ==(HistoryRecordVM? left, HistoryRecordVM? right) => Equals(left, right);
+    public static bool operator !=(HistoryRecordVM? left, HistoryRecordVM? right) => !Equals(left, right);
 
     private static string[] RestoreFilePath(string[]? persistentPaths, ProfileType type, string hash)
     {
-        var profileEnv = AppCore.Current.Services.GetRequiredService<IProfileEnv>();
         if (persistentPaths is null || persistentPaths.Length == 0)
         {
             return [];
         }
 
+        var profileEnv = AppCore.Current.Services.GetRequiredService<IProfileEnv>();
         var workingDir = Profile.QueryGetWorkingDir(profileEnv.GetHistoryPersistentDir(), type, hash);
         var restoredPaths = new string[persistentPaths.Length];
         for (int i = 0; i < persistentPaths.Length; i++)
@@ -419,40 +330,5 @@ public partial class HistoryRecordVM : ObservableObject
         }
 
         return restoredPaths;
-    }
-
-    /// <summary>
-    /// 创建当前对象的深拷贝
-    /// </summary>
-    public HistoryRecordVM DeepCopy()
-    {
-        var copy = new HistoryRecordVM
-        {
-            Text = this.Text,
-            Title = this.Title,
-            Type = this.Type,
-            FilePath = this.FilePath,
-            Hash = this.Hash,
-            TransferDataFile = this.TransferDataFile,
-            TransferDataHash = this.TransferDataHash,
-            Size = this.Size,
-            Timestamp = this.Timestamp,
-            Stared = this.Stared,
-            Tags = this.Tags?.ToArray(),
-            Pinned = this.Pinned,
-            SyncState = this.SyncState,
-            IsDownloading = this.IsDownloading,
-            DownloadProgress = this.DownloadProgress,
-            IsDownloadPending = this.IsDownloadPending,
-            IsUploading = this.IsUploading,
-            UploadProgress = this.UploadProgress,
-            IsUploadPending = this.IsUploadPending,
-            HasError = this.HasError,
-            ErrorMessage = this.ErrorMessage,
-            IsLocalFileReady = this.IsLocalFileReady,
-            SortByLastAccessed = this.SortByLastAccessed
-        };
-
-        return copy;
     }
 }

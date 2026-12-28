@@ -1,4 +1,4 @@
-using ObservableCollections;
+using System.Collections.ObjectModel;
 using SyncClipboard.Core.ViewModels.Sub;
 using Moq;
 using SyncClipboard.Core.Interfaces;
@@ -36,7 +36,7 @@ public class HistoryViewModelSelectionTests
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, value);
         var runner = new SingletonTask();
         var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var records = new ObservableList<HistoryRecordVM>();
+        var records = new ObservableCollection<HistoryRecordVM>();
         CancellationToken pageToken = default;
         var page = runner.Run(async token =>
         {
@@ -46,8 +46,7 @@ public class HistoryViewModelSelectionTests
         });
         SetField("_loader", runner);
         SetField("allHistoryItems", records);
-        var reload = (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(viewModel, null)!;
+        var reload = viewModel.Reload();
         Assert.IsTrue(pageToken.IsCancellationRequested);
         Assert.IsFalse(reload.IsCompleted);
         releasePage.SetResult();
@@ -67,7 +66,7 @@ public class HistoryViewModelSelectionTests
         var runner = new SingletonTask();
         var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var page = runner.Run(_ => releasePage.Task);
-        var records = new ObservableList<HistoryRecordVM> { (HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM)) };
+        var records = new ObservableCollection<HistoryRecordVM> { (HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM)) };
         var logger = new Mock<ILogger>();
         SetField("allHistoryItems", records);
         SetField("window", Mock.Of<IHistoryWindow>());
@@ -81,8 +80,7 @@ public class HistoryViewModelSelectionTests
             try
             {
                 SynchronizationContext.SetSynchronizationContext(reloadContext);
-                return (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(viewModel, null)!;
+                return viewModel.Reload();
             }
             finally
             {
@@ -120,8 +118,6 @@ public class HistoryViewModelSelectionTests
         var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
         void SetField(string name, object? value) => typeof(HistoryViewModel)
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, value);
-        Task Reload() => (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(viewModel, null)!;
         var runner = new SingletonTask();
         var logger = new Mock<ILogger>();
         logger.Setup(value => value.WriteAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
@@ -130,7 +126,7 @@ public class HistoryViewModelSelectionTests
         SetField("_loader", runner);
         SetField("logger", logger.Object);
         SetField("window", window.Object);
-        SetField("allHistoryItems", new ObservableList<HistoryRecordVM>());
+        SetField("allHistoryItems", new ObservableCollection<HistoryRecordVM>());
         var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var page = failBeforeReloadBody ? runner.Run(async token =>
         {
@@ -140,7 +136,7 @@ public class HistoryViewModelSelectionTests
 
         try
         {
-            await Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
+            await viewModel.Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
             var expectedMessage = failBeforeReloadBody ? "Cancel callback failed" : "Reset failed";
             logger.Verify(value => value.WriteAsync("Failed to reload history:",
                 It.Is<string>(message => message.Contains(expectedMessage) && message.Contains(nameof(InvalidOperationException)))), Times.Once);
@@ -152,7 +148,7 @@ public class HistoryViewModelSelectionTests
         }
 
         SetField("window", null);
-        await Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
+        await viewModel.Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
     }
 
     private sealed class QueuedSynchronizationContext : SynchronizationContext
@@ -172,36 +168,22 @@ public class HistoryViewModelSelectionTests
     }
 
     [TestMethod]
-    public void RemovingSelectedRecord_SelectsRecordOriginallyAfterIt()
+    [DoNotParallelize]
+    [DataRow(2, 2, 3)]
+    [DataRow(19, 19, 18)]
+    [DataRow(3, 1, 3)]
+    public async Task DeletingRecordPreservesPreviewOrSelectsItsNeighbor(int selected, int removed, int expected)
     {
-        var targetIndex = HistoryViewModel.GetSelectionTargetIndexBeforeRemoval(
-            itemCount: 5,
-            selectedIndex: 2,
-            removedIndex: 2);
-
-        Assert.AreEqual(3, targetIndex);
-    }
-
-    [TestMethod]
-    public void RemovingLastSelectedRecord_SelectsRecordOriginallyBeforeIt()
-    {
-        var targetIndex = HistoryViewModel.GetSelectionTargetIndexBeforeRemoval(
-            itemCount: 5,
-            selectedIndex: 4,
-            removedIndex: 4);
-
-        Assert.AreEqual(3, targetIndex);
-    }
-
-    [TestMethod]
-    public void RemovingDifferentRecord_PreservesSelectedRecord()
-    {
-        var targetIndex = HistoryViewModel.GetSelectionTargetIndexBeforeRemoval(
-            itemCount: 5,
-            selectedIndex: 3,
-            removedIndex: 1);
-
-        Assert.AreEqual(3, targetIndex);
+        await using var fixture = await HistoryViewModelPagingTests.Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        var model = fixture.ViewModel;
+        fixture.Manager.HistoryRemoved += model.OnHistoryRemoved;
+        await fixture.LoadAsync();
+        model.SelectedItem = model.HistoryItems[selected];
+        var target = model.HistoryItems[expected];
+        var deleted = model.HistoryItems[removed];
+        await model.DeleteItem(deleted);
+        Assert.DoesNotContain(deleted, model.HistoryItems);
+        Assert.AreSame(target, model.PreviewedHistoryItem);
     }
 
     public TestContext TestContext { get; set; } = null!;

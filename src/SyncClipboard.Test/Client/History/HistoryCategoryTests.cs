@@ -1,4 +1,6 @@
+using Moq;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
@@ -11,6 +13,7 @@ namespace SyncClipboard.Test.Client.History;
 [DoNotParallelize]
 public class HistoryCategoryTests
 {
+    private static readonly int[] ExpectedCategoryCountsBeforeAndAfterPrompts = [1, 1, 0];
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
@@ -36,7 +39,7 @@ public class HistoryCategoryTests
         var categories = new HistoryCategoriesViewModel(fixture.RuntimeConfig, () => { });
         var editor = categories.CreateEditor(null, ["Work"], ["Work"]);
         editor.Name = "Bookmarks";
-        categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         var rows = categories.CreateRows();
         rows.Move(rows.Count - 1, 1);
         categories.SaveLayout(rows, true);
@@ -57,7 +60,7 @@ public class HistoryCategoryTests
         var edit = reopened.CreateEditor(rows[1].Option.Custom, [], []);
         Assert.IsTrue(edit.Tags.Single().Selected);
         edit.Name = "Work links";
-        reopened.Save(edit);
+        Assert.IsTrue(edit.TrySave(), edit.Error);
         Assert.IsFalse(reopened.Options.Any(item => item.IsCustom));
         rows = reopened.CreateRows();
         foreach (var row in rows)
@@ -95,7 +98,7 @@ public class HistoryCategoryTests
         Assert.IsFalse(editor.Text);
         editor.Name = "Reference";
         editor.Image = true;
-        model.Categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         await fixture.ReloadAsync();
         Assert.IsFalse(model.ShowImageGallery);
         Assert.HasCount(20, fixture.Records);
@@ -119,7 +122,7 @@ public class HistoryCategoryTests
         var categories = new HistoryCategoriesViewModel(config, () => { });
         var editor = categories.CreateEditor(null, [], []);
         editor.Name = "Project";
-        categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         var options = categories.Options;
         options.Move(options.IndexOf(categories.Selected), 0);
         options.Move(options.IndexOf(options.Single(item => item.Kind == HistoryFilterType.Starred)), 1);
@@ -130,7 +133,7 @@ public class HistoryCategoryTests
         categories.SaveOrder();
         editor = categories.CreateEditor(categories.Selected.Custom, [], []);
         editor.Name = "Renamed";
-        categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         config.SetConfig(config.GetConfig<HistoryWindowConfig>() with { ShowStarredFilter = true });
 
         var reopened = new HistoryCategoriesViewModel(new ConfigBase(config.Path), () => { });
@@ -154,7 +157,7 @@ public class HistoryCategoryTests
         categories.SelectBuiltIn(HistoryFilterType.Image);
         var editor = categories.CreateEditor(null, ["Work"], ["Work"]);
         editor.Name = "  Screenshots  ";
-        categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
 
         var reopened = new HistoryCategoriesViewModel(new ConfigBase(fixture.RuntimeConfig.Path), () => { });
         reopened.Navigate(-1);
@@ -164,7 +167,7 @@ public class HistoryCategoryTests
         Assert.IsTrue(edit.Tags.Single().Selected);
         edit.Text = true;
         edit.Name = "Project";
-        reopened.Save(edit);
+        Assert.IsTrue(edit.TrySave(), edit.Error);
         Assert.IsFalse(reopened.IsImageOnly);
         Assert.AreEqual(ProfileTypeFilter.Image | ProfileTypeFilter.Text, reopened.Selected.Types);
         Assert.HasCount(1, reopened.Options.Where(option => option.Custom is not null));
@@ -187,7 +190,7 @@ public class HistoryCategoryTests
         var editor = model.Categories.CreateEditor(null, ["Red", "Blue"], ["Red", "Blue"]);
         editor.Name = "Tagged";
         editor.MatchAllTags = matchAll;
-        model.Categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         await fixture.ReloadAsync();
         Assert.HasCount(Math.Min(20, expected), fixture.Records);
         await model.SetCurrentFilterSelectionAsync(true);
@@ -205,17 +208,103 @@ public class HistoryCategoryTests
     }
 
     [TestMethod]
+    public async Task RenamingCurrentCategoryUpdatesSidebarWithoutReloadingUntilItsRuleChanges()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        var reloads = 0;
+        var categories = new HistoryCategoriesViewModel(fixture.RuntimeConfig, () => reloads++);
+        var editor = categories.CreateEditor(null, ["Work"], ["Work"]);
+        editor.Name = "Projects";
+        Assert.IsTrue(editor.TrySave(), editor.Error);
+
+        reloads = 0;
+        var rename = categories.CreateEditor(categories.Selected.Custom, [], []);
+        rename.Name = "Renamed";
+        Assert.IsTrue(rename.TrySave(), rename.Error);
+        Assert.AreSame(categories.Options.Single(option => option.IsCustom), categories.SelectedOption);
+        Assert.AreEqual("Renamed", categories.Selected.Name);
+        Assert.AreEqual(0, reloads);
+
+        rename.Image = false;
+        Assert.IsTrue(rename.TrySave(), rename.Error);
+        Assert.AreEqual(1, reloads);
+    }
+
+    [TestMethod]
+    public async Task ManagerReopensAfterCancelledDeleteAndOnlyRemovesConfirmedCategory()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        var history = fixture.ViewModel;
+        var rule = new HistoryCategory(Guid.NewGuid(), "Projects", ProfileTypeFilter.Text, [], false);
+        fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { Categories = [rule] });
+        history.Categories.Refresh();
+        fixture.ConfirmationDialog.SetupSequence(dialog => dialog.ShowConfirmationAsync(
+            Strings.HistoryCategoryDelete, string.Format(Strings.HistoryCategoryConfirm, rule.Name)))
+            .ReturnsAsync(false).ReturnsAsync(true);
+        var seen = new List<int>();
+        var dialogs = history.CreateDialogs(fixture.ConfirmationDialog.Object, () => { });
+        await dialogs.ManageCategoriesAsync(manager =>
+        {
+            var rows = manager.Rows.Where(row => row.Option.IsCustom).ToArray();
+            seen.Add(rows.Length);
+            if (seen.Count <= 2)
+                manager.Next = rows.Single().Delete;
+            return Task.CompletedTask;
+        }, _ => throw new InvalidOperationException());
+        CollectionAssert.AreEqual(ExpectedCategoryCountsBeforeAndAfterPrompts, seen);
+        Assert.IsFalse(history.HasModalOperation);
+        Assert.IsEmpty(new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>().Categories);
+    }
+
+    private sealed class ReadOnlyConfig(string path) : ConfigBase(path)
+    {
+        protected override bool Save()
+        {
+            Load();
+            return false;
+        }
+    }
+
+    [TestMethod]
+    public async Task FailedSaveRestoresLastLayoutAndReportsUnpersistedRename()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        var rule = new HistoryCategory(Guid.NewGuid(), "Projects", ProfileTypeFilter.Text, [], false);
+        fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { Categories = [rule] });
+        var categories = new HistoryCategoriesViewModel(new ReadOnlyConfig(fixture.RuntimeConfig.Path), () => { });
+        var manager = new HistoryCategoryManagerViewModel(categories) { ShowTransfers = false };
+        foreach (var row in manager.Rows)
+            row.IsShown = false;
+        manager.Rows.Move(0, 1);
+        manager.SaveLayout();
+        Assert.IsFalse(string.IsNullOrEmpty(manager.Error));
+        Assert.IsTrue(manager.ShowTransfers);
+        Assert.IsFalse(manager.ShowFallback);
+        Assert.AreEqual(HistoryFilterType.All, manager.Rows[0].Option.Kind);
+        Assert.IsTrue(manager.Rows[0].IsShown);
+
+        categories.Selected = categories.Options.Single(option => option.IsCustom);
+        var editor = categories.CreateEditor(categories.Selected.Custom, [], []);
+        editor.Name = "Renamed";
+        Assert.IsFalse(editor.TrySave());
+        Assert.IsFalse(string.IsNullOrEmpty(editor.Error));
+        Assert.AreEqual("Projects", categories.Selected.Name);
+    }
+
+    [TestMethod]
     public async Task DuplicateOrEmptyCategoryCannotReplaceExistingRule()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         var categories = new HistoryCategoriesViewModel(fixture.RuntimeConfig, () => { });
         var editor = categories.CreateEditor(null, [], []);
-        Assert.ThrowsExactly<ArgumentException>(() => categories.Save(editor));
+        Assert.IsFalse(editor.TrySave());
+        Assert.AreEqual(Strings.HistoryCategoryInvalid, editor.Error);
         editor.Name = "Projects";
-        categories.Save(editor);
+        Assert.IsTrue(editor.TrySave(), editor.Error);
         var duplicate = categories.CreateEditor(null, [], []);
         duplicate.Name = " projects ";
-        Assert.ThrowsExactly<ArgumentException>(() => categories.Save(duplicate));
+        Assert.IsFalse(duplicate.TrySave());
+        Assert.AreEqual(Strings.HistoryCategoryDuplicate, duplicate.Error);
         Assert.AreEqual("Projects", categories.Selected.Name);
     }
 }

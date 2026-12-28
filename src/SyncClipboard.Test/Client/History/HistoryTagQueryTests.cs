@@ -14,6 +14,82 @@ public class HistoryTagQueryTests
     private CancellationToken Token => TestContext.CancellationTokenSource.Token;
 
     [TestMethod]
+    public void UnstarringVisibleRecord_PreservesOnlyRecordsMatchingOtherFilters()
+    {
+        var query = new HistoryQueryPara { Starred = true, LinksOnlyForText = true, CategoryTags = ["Work"] };
+        const string link = "https://example.org";
+        Assert.IsFalse(query.Matches(ProfileType.Text, false, link, null, ["Work"]));
+        Assert.IsTrue(query.Matches(ProfileType.Text, false, link, null, ["Work"], ignoreStarred: true));
+        Assert.IsFalse(query.Matches(ProfileType.Text, false, "plain", null, ["Work"], ignoreStarred: true));
+        Assert.IsFalse(query.Matches(ProfileType.Text, false, link, null, [], ignoreStarred: true));
+    }
+
+    [TestMethod]
+    [DataRow(true, true, false, new[] { "image", "link" })]
+    [DataRow(false, true, true, new[] { "link", "partial", "image" })]
+    [DataRow(true, false, true, new[] { "link", "plain", "image" })]
+    [DataRow(false, false, false, new[] { "image", "plain", "partial", "link" })]
+    public async Task CategoryAndTagBar_PagesLiveUpdatesAndSelectionAgree(
+        bool matchAll, bool linksOnly, bool byAccess, string[] expected)
+    {
+        await using var f = await Fixture.CreateAsync(Token);
+        var rows = new List<HistoryRecord>();
+        HistoryRecord Add(string key, string[]? tags)
+        {
+            var row = f.Add(key, tags);
+            row.Text = "  HTTPS://example.org/path  ";
+            row.Title = "Café";
+            row.Timestamp = Fixture.Time.AddMinutes(rows.Count);
+            row.LastAccessed = Fixture.Time.AddMinutes(-rows.Count);
+            rows.Add(row);
+            return row;
+        }
+
+        string[] all = ["A", "B", "Work"];
+        Add("link", all).Stared = true;
+        Add("partial", ["B", "Work"]);
+        Add("plain", all).Text = "go to http://example.org";
+        Add("image", all).Type = ProfileType.Image;
+        Add("other-type", all).Type = ProfileType.File;
+        Add("other-title", all).Title = "test";
+        Add("no-bar-tag", ["A", "B", "work"]);
+        Add("no-category-tag", ["Work"]);
+        Add("untagged", null);
+        Add("deleted", all).IsDeleted = true;
+        await f.Db.SaveChangesAsync(Token);
+
+        var query = new HistoryQueryPara
+        {
+            TypeFilter = ProfileTypeFilter.Text | ProfileTypeFilter.Image,
+            LinksOnlyForText = linksOnly,
+            Tags = [" Work ", "Work"],
+            CategoryTags = ["A", "B"],
+            MatchAllCategoryTags = matchAll,
+            SearchText = "CAFe\u0301",
+            SearchTitles = true
+        };
+        var incoming = rows.Where(r => !r.IsDeleted && query.Matches(r.Type, r.Stared, r.Text, r.Title, r.Tags ?? []));
+        CollectionAssert.AreEquivalent(expected, incoming.Select(r => r.Hash).ToArray());
+
+        DateTime? before = null;
+        foreach (var key in expected)
+        {
+            var page = await f.Manager.GetHistoryAsync(query, before, 1, byAccess, Token);
+            var row = page.Single();
+            Assert.AreEqual(key, row.Hash);
+            before = byAccess ? row.LastAccessed : row.Timestamp;
+        }
+        Assert.IsEmpty(await f.Manager.GetHistoryAsync(query, before, 1, byAccess, Token));
+
+        var selection = await f.Manager.GetHistorySelectionAsync(query, byAccess, Token);
+        CollectionAssert.AreEqual(expected, selection.Select(item => item.Key.Hash).ToArray());
+        Assert.AreEqual(new HistoryRecordKey(ProfileType.Text, "link"), selection.Single(item => item.Starred).Key);
+        var counts = await f.Manager.GetHistorySelectionCountsAsync(query,
+            [new(ProfileType.Image, "image"), new(ProfileType.Text, "link"), new(ProfileType.Text, "deleted")], Token);
+        Assert.AreEqual((expected.Length, 2), counts);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task AnyTagFilter_AppliesBeforePagingAndSelectionCounts(bool sortByLastAccessed)

@@ -39,9 +39,12 @@ public partial class HistoryViewModel
 
     internal Task ApplyTransferAsync(TransferTask task, CancellationToken token)
     {
-        var vm = allHistoryItems.FirstOrDefault(r => Profile.GetProfileId(r.Type, r.Hash) == task.ProfileId);
+        if (!Profile.ParseProfileId(task.ProfileId, out var type, out var hash))
+            return Task.CompletedTask;
+
+        var vm = allHistoryItems.FirstOrDefault(r => r.Type == type && string.Equals(r.Hash, hash, StringComparison.OrdinalIgnoreCase));
         if (SelectedFilter == HistoryFilterType.Transferring)
-            return UpdateTransferringRecordAsync(vm, task, token);
+            return UpdateTransferringRecordAsync(vm, task, hash, token);
 
         vm?.UpdateFromTask(task);
         return Task.CompletedTask;
@@ -61,7 +64,7 @@ public partial class HistoryViewModel
     [RelayCommand]
     private async Task DownloadRemoteProfile(HistoryRecordVM vm)
     {
-        if (historySyncServer is null)
+        if (!CanTransfer)
             return;
 
         await Operations.RunAsync("download remote history record", async operationToken =>
@@ -83,7 +86,7 @@ public partial class HistoryViewModel
     [RelayCommand]
     private async Task UploadLocalHistoryAsync(HistoryRecordVM vm)
     {
-        if (historySyncServer == null)
+        if (!CanTransfer)
             return;
 
         var record = vm.ToHistoryRecord();
@@ -110,7 +113,7 @@ public partial class HistoryViewModel
 
         if (validationError != null)
         {
-            var dialog = AppCore.Current.Services.GetRequiredKeyedService<IMainWindowDialog>("HistoryWindow");
+            var dialog = _serviceProvider.GetRequiredKeyedService<IMainWindowDialog>("HistoryWindow");
             var confirmed = await dialog.ShowConfirmationAsync(
                 I18n.Strings.UploadWarning,
                 $"{validationError}\n\n{I18n.Strings.ContinueUpload}");
@@ -135,34 +138,30 @@ public partial class HistoryViewModel
         _transferQueue.CancelDownload(profileId);
     }
 
-    private async Task UpdateTransferringRecordAsync(HistoryRecordVM? vm, TransferTask task, CancellationToken token)
+    private async Task UpdateTransferringRecordAsync(
+        HistoryRecordVM? vm, TransferTask task, string hash, CancellationToken token)
     {
-        if (vm is null)
+        if (vm is not null)
         {
-            var record = await HistoryManager.ToRemoteHistoryRecord(task.Profile, token);
-            token.ThrowIfCancellationRequested();
-            vm = new HistoryRecordVM(record) { SortByLastAccessed = SortByLastAccessed };
             vm.UpdateFromTask(task);
-            if (!IsMatchUiFilter(vm))
-                return;
+            if (!vm.IsDownloading && !vm.IsUploading)
+                RemoveVisibleRecord(vm);
+            return;
+        }
 
-            allHistoryItems.Add(vm);
-            _ = Task.Run(async () =>
-            {
-                var stored = await historyManager.GetHistoryRecord(await task.Profile.GetHash(token), task.Profile.Type, token);
-                if (stored is not null && !token.IsCancellationRequested)
-                    RecordEntityUpdated(stored);
-            }, token);
-        }
-        else
-        {
-            var updated = vm.DeepCopy();
-            updated.UpdateFromTask(task);
-            if (IsMatchUiFilter(updated))
-                vm.UpdateFromTask(task);
-            else
-                RemoveInsert(vm, null);
-        }
-        await Task.Delay(OperatingSystem.IsWindows() ? 10 : 20, token);
+        if (!task.IsActive)
+            return;
+
+        var profile = task.Profile;
+        var record = await historyManager.GetHistoryRecord(hash, profile.Type, token)
+            ?? await HistoryManager.ToRemoteHistoryRecord(profile, token);
+        token.ThrowIfCancellationRequested();
+        if (!task.IsActive)
+            return;
+
+        vm = new HistoryRecordVM(record) { SortByLastAccessed = SortByLastAccessed };
+        vm.UpdateFromTask(task);
+        ApplySelectionToRecord(vm);
+        allHistoryItems.Add(vm);
     }
 }

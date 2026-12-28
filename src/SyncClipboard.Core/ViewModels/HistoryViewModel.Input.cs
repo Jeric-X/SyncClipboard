@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Input;
 using SyncClipboard.Core.Models.Keyboard;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels.Sub;
@@ -6,56 +7,21 @@ namespace SyncClipboard.Core.ViewModels;
 
 public partial class HistoryViewModel
 {
-    public void NavigateDown()
+    private void Navigate(int offset)
     {
-        if (IsMultiSelecting)
-            return;
-
-        var count = HistoryItemCount;
-        if (count == 0)
-            return;
-
-        var maxIndex = count - 1;
-        if (SelectedIndex < maxIndex)
-        {
-            SelectedIndex++;
-        }
-        window?.ScrollToSelectedItem();
+        if (!IsMultiSelecting && HistoryItems.Count > 0)
+            ScrollTo(Math.Clamp(SelectedIndex + offset, 0, HistoryItems.Count - 1));
     }
 
-    public void NavigateUp()
+    [RelayCommand]
+    public void ScrollToTop() => ScrollTo(0);
+
+    private void ScrollTo(int index)
     {
-        if (IsMultiSelecting)
+        if (HistoryItems.Count == 0)
             return;
 
-        var count = HistoryItemCount;
-        if (count == 0)
-            return;
-
-        if (SelectedIndex > 0)
-        {
-            SelectedIndex--;
-        }
-        window?.ScrollToSelectedItem();
-    }
-
-    public void NavigateToFirst()
-    {
-        var count = HistoryItemCount;
-        if (count == 0)
-            return;
-
-        SelectedIndex = 0;
-        window?.ScrollToSelectedItem();
-    }
-
-    public void NavigateToLast()
-    {
-        var count = HistoryItemCount;
-        if (count == 0)
-            return;
-
-        SelectedIndex = count - 1;
+        SelectedIndex = index;
         window?.ScrollToSelectedItem();
     }
 
@@ -140,19 +106,19 @@ public partial class HistoryViewModel
         return !IsMultiSelecting && SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey);
     }
 
-    private bool HandleShortcut(HistoryShortcutAction? action, Hotkey hotkey)
+    private bool HandleShortcut(HistoryShortcutAction action, Hotkey hotkey)
     {
         switch (action)
         {
             case HistoryShortcutAction.Search: window?.FocusSearch(); break;
             case HistoryShortcutAction.EditTitle:
             case HistoryShortcutAction.EditTags:
-                HandleEditShortcut(action.Value);
+                HandleEditShortcut(action);
                 break;
-            case HistoryShortcutAction.PreviousItem: NavigateUp(); break;
-            case HistoryShortcutAction.NextItem: NavigateDown(); break;
+            case HistoryShortcutAction.PreviousItem: Navigate(-1); break;
+            case HistoryShortcutAction.NextItem: Navigate(1); break;
             case HistoryShortcutAction.FirstItem: ScrollToTop(); break;
-            case HistoryShortcutAction.LastItem: ScrollToBottom(); break;
+            case HistoryShortcutAction.LastItem: ScrollTo(HistoryItems.Count - 1); break;
             case HistoryShortcutAction.ToggleStar: HandleToggleStarShortcut(); break;
             case HistoryShortcutAction.ToggleStarredFilter: OnlyShowStarred = !OnlyShowStarred; break;
             case HistoryShortcutAction.ToggleTopmost: IsTopmost = !IsTopmost; break;
@@ -165,7 +131,7 @@ public partial class HistoryViewModel
             case HistoryShortcutAction.TagAbove:
             case HistoryShortcutAction.TagBelow:
             case HistoryShortcutAction.ToggleTagsExpanded:
-                return HandleTagShortcut(action.Value);
+                return HandleTagShortcut(action);
             case HistoryShortcutAction.CopyAndPaste:
             case HistoryShortcutAction.Copy:
                 if (SelectedItem is { } record)
@@ -196,32 +162,16 @@ public partial class HistoryViewModel
     {
         if (IsMultiSelecting)
             await ConfirmToggleSelectedStarredAsync();
-        else
-            await ToggleStarForSelectedItemAsync();
-    }
-
-    private async Task ToggleStarForSelectedItemAsync()
-    {
-        if (SelectedItem is not { } selectedItem)
-            return;
-
-        await ChangeStarStatus(selectedItem);
+        else if (SelectedItem is { } row)
+            await ChangeStarStatus(row);
     }
 
     private async void HandleDeleteShortcut()
     {
         if (IsMultiSelecting)
             await ConfirmDeleteSelectedAsync();
-        else
-            await DeleteSelectedItemAsync();
-    }
-
-    private async Task DeleteSelectedItemAsync()
-    {
-        if (SelectedItem is not { } selectedItem)
-            return;
-
-        await DeleteItem(selectedItem);
+        else if (SelectedItem is { } row)
+            await DeleteItem(row);
     }
 
     public void OnPopupOpened() => ResetShortcutState();

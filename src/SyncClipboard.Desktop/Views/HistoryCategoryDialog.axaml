@@ -157,9 +157,9 @@
                 </ItemsControl>
             </ScrollViewer>
         </StackPanel>
-        <TextBlock x:Name="_Error"
-                   IsVisible="False"
+        <TextBlock Text="{Binding Error}"
                    TextWrapping="Wrap"
-                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
     </StackPanel>
 </ui:FAContentDialog>

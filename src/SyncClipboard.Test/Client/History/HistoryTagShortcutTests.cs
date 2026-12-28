@@ -3,6 +3,7 @@ using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.Keyboard;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using Fixture = SyncClipboard.Test.Client.History.HistoryViewModelPagingTests.Fixture;
 
@@ -83,15 +84,43 @@ public class HistoryTagShortcutTests
     }
 
     [TestMethod]
+    public async Task Navigation_UsesFirstSelectedColumnAndWrapsThroughAllTags()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        await fixture.AddTagsAsync();
+        var model = fixture.ViewModel;
+        await model.RefreshTagOptionsAsync();
+        var tags = model.TagOptions.ToArray();
+        Assert.HasCount(4, tags);
+        var layout = new HistoryTagLayout();
+        layout.Begin(0, 200, 30, 40);
+        layout.Add(tags[0], 0, 0, 70, 30);
+        layout.Add(tags[1], 80, 0, 70, 30);
+        layout.Add(tags[2], 0, 40, 70, 70);
+        layout.Add(tags[3], 80, 40, 70, 70);
+        model.SelectedTags = [tags[2].Name!, tags[1].Name!];
+        await fixture.ReloadAsync();
+
+        Assert.AreEqual(40d, model.NavigateTag(layout, forward: true, vertical: true));
+        Assert.AreEqual(tags[3].Name, model.SelectedTags.Single());
+        await fixture.ReloadAsync();
+        model.NavigateTag(layout, forward: true, vertical: false);
+        Assert.IsEmpty(model.SelectedTags);
+        await fixture.ReloadAsync();
+        model.NavigateTag(layout, forward: false, vertical: false);
+        Assert.AreEqual(tags[3].Name, model.SelectedTags.Single());
+        await fixture.ReloadAsync();
+    }
+
+    [TestMethod]
     public async Task EmptyCandidates_PreserveCurrentFilter()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         await fixture.ViewModel.RefreshTagOptionsAsync();
         var model = fixture.ViewModel;
         model.SelectedTags = ["Red"];
-        Assert.IsNull(model.SelectAdjacentTag([], true));
+        Assert.IsNull(model.NavigateTag(new HistoryTagLayout(), forward: true, vertical: false));
         Assert.AreEqual("Red", model.SelectedTags.Single());
         await fixture.ReloadAsync();
     }
@@ -112,6 +141,11 @@ public class HistoryTagShortcutTests
             Fixture.SetField(model, "_configManager", config);
             Fixture.SetField(model, "window", window.Object);
             model.HandleKeyPress(Key.Ctrl, isCtrlPressed: true);
+            await model.RefreshTagOptionsAsync();
+            Assert.IsFalse(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
+            window.VerifyNoOtherCalls();
+
+            await model.SetPinnedTagsAsync(["Work"]);
             Assert.IsTrue(model.HandleKeyPress(Key.Right, isCtrlPressed: true));
             window.Verify(value => value.NavigateTagFilter(true), Times.Once);
             window.Invocations.Clear();

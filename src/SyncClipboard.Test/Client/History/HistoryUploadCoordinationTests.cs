@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using ObservableCollections;
+using System.Collections.ObjectModel;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using System.Threading.Channels;
@@ -1111,7 +1111,7 @@ public class HistoryUploadCoordinationTests
         var record = await fixture.Manager.GetHistoryRecord(await profile.GetHash(Token), profile.Type, Token);
         Assert.IsNotNull(record);
         var item = new HistoryRecordVM(record);
-        SetObjectField(viewModel, "allHistoryItems", new ObservableList<HistoryRecordVM> { item });
+        SetObjectField(viewModel, "allHistoryItems", new ObservableCollection<HistoryRecordVM> { item });
         using var feed = new HistoryTransferFeed(fixture.Queue, dispatcher.Object, viewModel.ApplyTransferAsync, Mock.Of<ILogger>());
         await foreach (var change in notifications.Reader.ReadAllAsync(Token))
             await feed.DispatchAsync(change, Token).WaitAsync(TimeSpan.FromSeconds(5), Token);

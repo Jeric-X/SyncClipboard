@@ -14,7 +14,6 @@ public class HistoryTagContextMenuTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         var model = fixture.ViewModel;
         await model.RefreshTagOptionsAsync();
         await model.SetPinnedTagsAsync(["Red", "empty"]);
@@ -42,7 +41,6 @@ public class HistoryTagContextMenuTests
     public async Task MergeIntoEmptyPin_RequiresConfirmationAndPreservesDestinationPosition()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        fixture.InitializeTags();
         var model = fixture.ViewModel;
         await model.SetPinnedTagsAsync(["source", "middle", "target"]);
         model.MultiTagFilter = true;

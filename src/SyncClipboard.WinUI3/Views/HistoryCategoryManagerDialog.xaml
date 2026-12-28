@@ -7,6 +7,7 @@
                xmlns:i18n="using:SyncClipboard.Core.I18n"
                CloseButtonText="{x:Bind i18n:Strings.HistoryCategoryDone}">
     <ContentDialog.Resources>
+        <vc:StringToVisibilityConverter x:Key="StringToVisibility" />
         <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
         <x:Double x:Key="ContentDialogMaxWidth">396</x:Double>
         <Style TargetType="local:HistoryCategoryManagerDialog" BasedOn="{StaticResource DefaultContentDialogStyle}" />
@@ -20,7 +21,7 @@
                        Text="{x:Bind i18n:Strings.HistoryCategoryManage}" />
             <Button Grid.Column="1"
                     Click="Action_Click"
-                    Tag="New"
+                    CommandParameter="{x:Bind vm:HistoryCategoryRequest.Create}"
                     CornerRadius="7"
                     Padding="10,5"
                     AutomationProperties.Name="{x:Bind i18n:Strings.HistoryCategoryNew}">
@@ -38,6 +39,7 @@
                 Padding="4">
             <Grid>
                 <ListView x:Name="_Rows"
+                          ItemsSource="{Binding Rows}"
                           Background="Transparent"
                           MaxHeight="284"
                           BorderThickness="0"
@@ -67,7 +69,7 @@
                                           HorizontalAlignment="Stretch"
                                           HorizontalContentAlignment="Stretch"
                                           MinWidth="0"
-                                          IsChecked="{Binding IsShown, Mode=OneWay}"
+                                          IsChecked="{Binding IsShown, Mode=TwoWay}"
                                           Click="Visibility_Click"
                                           AutomationProperties.Name="{Binding Option.Name}">
                                     <TextBlock Text="{Binding Option.Name}"
@@ -80,7 +82,7 @@
                                             Spacing="2"
                                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(Option.IsCustom)}">
                                     <Button Click="Action_Click"
-                                            Tag="Edit"
+                                            CommandParameter="{Binding Edit}"
                                             Width="30"
                                             Height="30"
                                             Padding="0"
@@ -90,7 +92,7 @@
                                         <FontIcon Glyph="&#xE70F;" FontSize="14" />
                                     </Button>
                                     <Button Click="Action_Click"
-                                            Tag="Delete"
+                                            CommandParameter="{Binding Delete}"
                                             Width="30"
                                             Height="30"
                                             Padding="0"
@@ -108,19 +110,19 @@
             </Grid>
         </Border>
         <CheckBox x:Name="_Transfers"
+                  IsChecked="{Binding ShowTransfers, Mode=TwoWay}"
                   HorizontalAlignment="Stretch"
                   Margin="40,0,0,0"
                   Click="Visibility_Click"
                   Content="{x:Bind i18n:Strings.HistoryFilterTransferring}" />
-        <TextBlock x:Name="_Fallback"
-                   Text="{x:Bind i18n:Strings.HistoryCategoryFallback}"
+        <TextBlock Text="{x:Bind i18n:Strings.HistoryCategoryFallback}"
                    FontSize="12"
                    Opacity="0.7"
                    TextWrapping="Wrap"
-                   Visibility="Collapsed" />
-        <TextBlock x:Name="_Error"
-                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                   Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(Model.ShowFallback), Mode=OneWay}" />
+        <TextBlock Text="{Binding Error}"
                    TextWrapping="Wrap"
-                   Visibility="Collapsed" />
+                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                   Visibility="{Binding Error, Converter={StaticResource StringToVisibility}}" />
     </StackPanel>
 </ContentDialog>

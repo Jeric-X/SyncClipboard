@@ -4,8 +4,10 @@ namespace SyncClipboard.Core.Models.UserConfigs;
 
 public sealed record HistoryCategory(Guid Id, string Name, ProfileTypeFilter Types, string[] Tags, bool MatchAllTags, bool IncludeLinks = false)
 {
-    public bool Matches(HistoryCategory other) => Id == other.Id && Name == other.Name && Types == other.Types
+    internal bool HasSameFilter(HistoryCategory other) => Id == other.Id && Types == other.Types
         && IncludeLinks == other.IncludeLinks && MatchAllTags == other.MatchAllTags && Tags.SequenceEqual(other.Tags);
+
+    internal bool Matches(HistoryCategory other) => Name == other.Name && HasSameFilter(other);
 }
 
 [ConfigKey(ConfigKey, ConfigStorage.Runtime)]

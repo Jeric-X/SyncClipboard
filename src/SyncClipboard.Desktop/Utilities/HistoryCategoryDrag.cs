@@ -82,40 +82,45 @@ internal sealed class HistoryCategoryDrag
         var height = list.Bounds.Height;
         labelPosition.X = category is HistoryCategoryRow ? 30 : list.Bounds.Right;
         labelPosition.Y = Math.Clamp(position.Y - 14, 0, Math.Max(0, height - 28));
-        marker.IsVisible = false;
-        if (!new Rect(list.Bounds.Size).Contains(position))
-        {
-            scrollTimer.Stop();
-            return;
-        }
+        var inside = new Rect(list.Bounds.Size).Contains(position);
+        scrollStep = !inside ? 0 : position.Y < 20 ? -10 : position.Y > height - 20 ? 10 : 0;
+        scrollTimer.IsEnabled = scrollStep != 0;
+        marker.IsVisible = inside && TryPositionMarker(height);
+    }
 
-        scrollStep = position.Y < 20 ? -10 : position.Y > height - 20 ? 10 : 0;
-        if (scrollStep != 0)
-            scrollTimer.Start();
-        else
-            scrollTimer.Stop();
-
+    private bool TryPositionMarker(double height)
+    {
         var from = list.Items.IndexOf(category);
-        if (from < 0)
-            return;
+        if (from < 0 || ClosestRow() is not { } closest)
+            return false;
+        var (row, top) = closest;
+        var index = list.IndexFromContainer(row);
+        var middle = top + row.Bounds.Height / 2;
+        // Dropping on the exact midpoint moves the source into the hovered row's slot.
+        var after = index > from ? position.Y >= middle : position.Y > middle;
+        var edge = after ? top + row.Bounds.Height + row.Margin.Bottom : top - row.Margin.Top;
+        var gap = after ? index + 1 : index;
+        target = gap > from ? gap - 1 : gap;
+        markerPosition.Y = Math.Clamp(edge - 1, 0, Math.Max(0, height - 2));
+        return target != from;
+    }
+
+    private (Control Row, double Top)? ClosestRow()
+    {
+        (Control Row, double Top)? closest = null;
         var distance = double.MaxValue;
         foreach (var row in list.GetRealizedContainers())
         {
             if (row.TranslatePoint(default, list) is not { } point)
                 continue;
-            var index = list.IndexFromContainer(row);
             var middle = point.Y + row.Bounds.Height / 2;
             var delta = Math.Abs(middle - position.Y);
             if (delta >= distance)
                 continue;
             distance = delta;
-            var after = index > from ? position.Y >= middle : position.Y > middle;
-            var edge = after ? point.Y + row.Bounds.Height + row.Margin.Bottom : point.Y - row.Margin.Top;
-            var gap = after ? index + 1 : index;
-            target = gap > from ? gap - 1 : gap;
-            markerPosition.Y = Math.Clamp(edge - 1, 0, Math.Max(0, height - 2));
-            marker.IsVisible = target != from;
+            closest = (row, point.Y);
         }
+        return closest;
     }
 
     private void Scroll()

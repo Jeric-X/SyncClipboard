@@ -4,6 +4,7 @@
                     xmlns:ui="using:FluentAvalonia.UI.Controls"
                     xmlns:vm="using:SyncClipboard.Core.ViewModels"
                     xmlns:i18n="using:SyncClipboard.Core.I18n"
+                    x:DataType="vm:HistoryCategoryManagerViewModel"
                     CloseButtonText="{x:Static i18n:Strings.HistoryCategoryDone}">
     <ui:FAContentDialog.Resources>
         <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
@@ -29,7 +30,7 @@
                        Text="{x:Static i18n:Strings.HistoryCategoryManage}" />
             <Button Grid.Column="1"
                     Click="Action_Click"
-                    Tag="New"
+                    CommandParameter="{x:Static vm:HistoryCategoryRequest.Create}"
                     CornerRadius="7"
                     Padding="10,5"
                     AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryNew}">
@@ -50,6 +51,7 @@
                 Padding="4">
             <Grid>
                 <ListBox x:Name="_Rows"
+                         ItemsSource="{Binding Rows}"
                          Background="Transparent"
                          MaxHeight="284"
                          BorderThickness="0"
@@ -70,7 +72,7 @@
                                           HorizontalAlignment="Stretch"
                                           HorizontalContentAlignment="Stretch"
                                           MinWidth="0"
-                                          IsChecked="{Binding IsShown, Mode=OneWay}"
+                                          IsChecked="{Binding IsShown, Mode=TwoWay}"
                                           Click="Visibility_Click"
                                           AutomationProperties.Name="{Binding Option.Name}">
                                     <TextBlock Text="{Binding Option.Name}"
@@ -83,7 +85,7 @@
                                             Spacing="2"
                                             IsVisible="{Binding Option.IsCustom}">
                                     <Button Click="Action_Click"
-                                            Tag="Edit"
+                                            CommandParameter="{Binding Edit}"
                                             Width="30"
                                             Height="30"
                                             Padding="0"
@@ -93,7 +95,7 @@
                                         <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE70F;" FontSize="14" />
                                     </Button>
                                     <Button Click="Action_Click"
-                                            Tag="Delete"
+                                            CommandParameter="{Binding Delete}"
                                             Width="30"
                                             Height="30"
                                             Padding="0"
@@ -130,19 +132,19 @@
             </Grid>
         </Border>
         <CheckBox x:Name="_Transfers"
+                  IsChecked="{Binding ShowTransfers, Mode=TwoWay}"
                   HorizontalAlignment="Stretch"
                   Margin="40,0,0,0"
                   Click="Visibility_Click"
                   Content="{x:Static i18n:Strings.HistoryFilterTransferring}" />
-        <TextBlock x:Name="_Fallback"
-                   Text="{x:Static i18n:Strings.HistoryCategoryFallback}"
+        <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryFallback}"
                    FontSize="12"
                    Opacity="0.7"
                    TextWrapping="Wrap"
-                   IsVisible="False" />
-        <TextBlock x:Name="_Error"
-                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   IsVisible="{Binding ShowFallback}" />
+        <TextBlock Text="{Binding Error}"
                    TextWrapping="Wrap"
-                   IsVisible="False" />
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
     </StackPanel>
 </ui:FAContentDialog>

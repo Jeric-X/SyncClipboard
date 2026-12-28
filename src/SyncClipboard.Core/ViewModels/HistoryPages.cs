@@ -1,69 +1,116 @@
-using ObservableCollections;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.ViewModels.Sub;
+using System.Collections.ObjectModel;
 
 namespace SyncClipboard.Core.ViewModels;
 
-internal sealed class HistoryPages(ObservableList<HistoryRecordVM> items)
+/// <summary>One ordered result set. The cursor and live updates use the same query until the next reload.</summary>
+internal sealed class HistoryPages(ObservableCollection<HistoryRecordVM> items, HistoryQueryPara query,
+    bool byAccess, Action<HistoryRecordVM> initialize, Action<HistoryRecordVM> remove)
 {
+    private const int PageSize = 20;
     private DateTime? cursor;
+    private Dictionary<HistoryRecordKey, HistoryRecordVM?>? pending;
     public bool End { get; private set; }
 
-    public void Reset()
+    public async Task LoadAsync(HistoryManager manager, CancellationToken token)
     {
-        cursor = null;
-        End = false;
-        items.Clear();
+        // A row may change after SQLite reads it and before this page reaches the UI.
+        // Keep the latest event per key so a late page cannot restore stale content or a deleted row.
+        var changes = pending = [];
+        try
+        {
+            var records = await manager.GetHistoryAsync(query, cursor, PageSize, byAccess, token);
+            token.ThrowIfCancellationRequested();
+            var page = await Task.Run(() => records.Select(CreateRow).ToArray(), token);
+            token.ThrowIfCancellationRequested();
+            if (page.Length > 0)
+                cursor = Time(page[^1]);
+            End = page.Length < PageSize;
+
+            // SQLite already applied the filters, stable ordering and exclusive cursor.
+            foreach (var row in page)
+            {
+                if (!changes.ContainsKey(row.Key))
+                {
+                    initialize(row);
+                    items.Add(row);
+                }
+            }
+        }
+        finally
+        {
+            pending = null;
+            if (!token.IsCancellationRequested)
+            {
+                foreach (var row in changes.Values.OfType<HistoryRecordVM>())
+                    Update(row);
+            }
+        }
     }
 
-    public async Task LoadAsync(HistoryManager manager, HistoryQueryPara query, bool sortByLastAccessed,
-        int size, Action<HistoryRecordVM> initialize, Action<HistoryRecordVM> update, CancellationToken token)
+    private HistoryRecordVM CreateRow(HistoryRecord record) => new(record) { SortByLastAccessed = byAccess };
+
+    public void MarkDeleted(HistoryRecordKey key) => pending?[key] = null;
+
+    public void Update(HistoryRecordVM row)
     {
-        var records = await manager.GetHistoryAsync(query, cursor, size, sortByLastAccessed, token);
-        token.ThrowIfCancellationRequested();
-        if (records.Count == 0)
+        if (pending is not null)
         {
-            End = true;
+            pending[row.Key] = row;
             return;
         }
 
-        var page = await Task.Run(() => records.Select(record =>
+        row.SortByLastAccessed = byAccess;
+        var index = items.IndexOf(row);
+        if (!BelongsToLoadedPage(row, index >= 0))
         {
-            var vm = new HistoryRecordVM(record) { SortByLastAccessed = sortByLastAccessed };
-            initialize(vm);
-            return vm;
-        }).ToArray(), token);
-        token.ThrowIfCancellationRequested();
-        cursor = Time(page[^1], sortByLastAccessed);
-        foreach (var vm in page)
-            update(vm);
-        End = page.Length < size;
+            if (index >= 0)
+                remove(items[index]);
+            return;
+        }
+
+        if (index < 0)
+        {
+            initialize(row);
+            items.Insert(InsertionIndex(row), row);
+            return;
+        }
+
+        var existing = items[index];
+        var target = Time(existing) == Time(row) ? index : InsertionIndex(row);
+        existing.Update(row);
+        if (target > index)
+            target--;
+        if (target != index)
+            items.Move(index, target);
     }
 
-    public bool Contains(HistoryRecordVM item, bool byAccess) => End || cursor is null || Time(item, byAccess) >= cursor;
-
-    private static DateTime Time(HistoryRecordVM item, bool byAccess) => byAccess ? item.LastAccessed : item.Timestamp;
-
-    public bool HasMoved(HistoryRecordVM item, int index, bool byAccess)
+    private bool BelongsToLoadedPage(HistoryRecordVM row, bool visible)
     {
-        var time = Time(item, byAccess);
-        return (index > 0 && Time(items[index - 1], byAccess) < time)
-            || (index + 1 < items.Count && Time(items[index + 1], byAccess) > time);
+        if (!End && Time(row) < cursor)
+            return false;
+
+        // An unstarred row stays in the favorites view until reload, unless it fails another filter.
+        return query.Matches(row.Type, row.Stared, row.Text, row.Title, row.Tags ?? [],
+            ignoreStarred: visible && query.Starred == true);
     }
 
-    public void Insert(HistoryRecordVM item, bool byAccess)
+    private DateTime Time(HistoryRecordVM row) => byAccess ? row.LastAccessed : row.Timestamp;
+
+    private int InsertionIndex(HistoryRecordVM row)
     {
-        var time = Time(item, byAccess);
         int low = 0, high = items.Count;
         while (low < high)
         {
-            var mid = low + ((high - low) / 2);
-            if (Time(items[mid], byAccess) <= time)
+            var mid = low + (high - low) / 2;
+            var order = Time(items[mid]).CompareTo(Time(row));
+            if (order < 0 || (order == 0 && items[mid].Id <= row.Id))
                 high = mid;
             else
                 low = mid + 1;
         }
-        items.Insert(low, item);
+        return low;
     }
 }

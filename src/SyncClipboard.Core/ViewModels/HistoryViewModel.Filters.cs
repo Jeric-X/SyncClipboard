@@ -1,4 +1,3 @@
-using ObservableCollections;
 using CommunityToolkit.Mvvm.ComponentModel;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -8,22 +7,6 @@ namespace SyncClipboard.Core.ViewModels;
 
 public partial class HistoryViewModel
 {
-    private void ApplyFilter()
-    {
-        viewController.AttachFilter(IsMatchUiFilter);
-        window?.ScrollToTop();
-    }
-
-    private bool IsMatchUiFilter(HistoryRecordVM record)
-    {
-        if (SelectedFilter == HistoryFilterType.Transferring)
-        {
-            return record.IsDownloading || record.IsUploading;
-        }
-
-        return true;
-    }
-
     private bool IsStarredScopeActive => OnlyShowStarred || SelectedFilter == HistoryFilterType.Starred;
 
     private HistoryCategoriesViewModel? categories;
@@ -45,19 +28,13 @@ public partial class HistoryViewModel
     {
         OnPropertyChanged(nameof(SelectedFilter));
         OnPropertyChanged(nameof(ShowImageGallery));
-        OnPropertyChanged(nameof(IsTagBarVisible));
         OnPropertyChanged(nameof(HasTagFilters));
         _ = Reload();
-        RequestSelectionSummaryRefresh(SelectionSummaryPart.Counts);
     }
 
     [ObservableProperty]
     private string searchText = string.Empty;
-    partial void OnSearchTextChanged(string value)
-    {
-        _ = Reload();
-        RequestSelectionSummaryRefresh(SelectionSummaryPart.Counts);
-    }
+    partial void OnSearchTextChanged(string value) => _ = Reload();
 
     private string[] _selectedTags = [];
 
@@ -73,7 +50,6 @@ public partial class HistoryViewModel
             OnPropertyChanged(nameof(SelectedTags));
             UpdateTagSelection();
             _ = Reload();
-            RequestSelectionSummaryRefresh(SelectionSummaryPart.Counts);
         }
     }
 
@@ -88,7 +64,6 @@ public partial class HistoryViewModel
             runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { OnlyShowStarred = value });
             OnPropertyChanged(nameof(OnlyShowStarred));
             _ = Reload();
-            RequestSelectionSummaryRefresh(SelectionSummaryPart.Counts);
         }
     }
 
@@ -106,26 +81,25 @@ public partial class HistoryViewModel
         }
     }
 
-    private HistoryQueryPara BuildQueryParameters()
+    private HistoryPages CreatePages()
+    {
+        var settings = runtimeConfig.GetConfig<HistoryWindowConfig>();
+        return new(allHistoryItems, BuildQueryParameters(settings), settings.SortByLastAccessed, InitializeRow, RemoveVisibleRecord);
+    }
+
+    private HistoryQueryPara BuildQueryParameters(HistoryWindowConfig? settings = null)
     {
         var option = Categories.Selected;
         return new HistoryQueryPara
         {
             TypeFilter = option.IncludeLinks ? option.Types | ProfileTypeFilter.Text : option.Types,
             LinksOnlyForText = option.IncludeLinks && !option.Types.HasFlag(ProfileTypeFilter.Text),
-            Starred = IsStarredScopeActive ? true : null,
+            Starred = (settings?.OnlyShowStarred ?? OnlyShowStarred) || option.Kind == HistoryFilterType.Starred ? true : null,
             SearchText = string.IsNullOrEmpty(SearchText) ? null : SearchText,
             SearchTitles = true,
             Tags = SelectedTags,
             CategoryTags = option.Custom?.Tags ?? [],
             MatchAllCategoryTags = option.Custom?.MatchAllTags ?? false
         };
-    }
-
-    private bool IsMatchDbFilter(HistoryRecordVM vm, bool ignoreStarredFilter = false)
-    {
-        var query = BuildQueryParameters();
-        return query.Matches(vm.Type, vm.Stared, vm.Text, vm.Title, vm.Tags ?? [], ignoreStarredFilter)
-            && Pages.Contains(vm, SortByLastAccessed);
     }
 }
