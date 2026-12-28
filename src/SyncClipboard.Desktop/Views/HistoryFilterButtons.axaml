@@ -6,7 +6,7 @@
             <Setter Property="Transitions" Value="{x:Null}" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
-        <Style Selector="^:unchecked:not(:pointerover):not(:pressed):not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="^:unchecked:not(:pressed):not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
         </Style>
     </Style>

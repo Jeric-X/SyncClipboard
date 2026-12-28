@@ -1,6 +1,6 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
-    <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="Transparent" />
+    <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="ToggleButtonBorderBrush" />
     <SolidColorBrush x:Key="ToggleButtonBorderBrushPressed" Color="Transparent" />
     <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="Transparent" />
     <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="Transparent" />
