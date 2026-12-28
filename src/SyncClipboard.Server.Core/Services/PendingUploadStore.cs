@@ -15,8 +15,10 @@ public sealed class PendingUploadStore(
 {
     private sealed record UploadInfo(string FileName, string TransferDataHash, DateTimeOffset CompletedAt)
     {
+        public bool IsExpired(DateTimeOffset cutoff) => CompletedAt <= cutoff;
+
         public bool Matches(string name, string? expectedHash, DateTimeOffset cutoff) =>
-            FileName == name && CompletedAt > cutoff
+            FileName == name && !IsExpired(cutoff)
             && (expectedHash is null || Utility.SHA256Same(TransferDataHash, expectedHash));
     }
 
@@ -282,14 +284,7 @@ public sealed class PendingUploadStore(
     {
         var root = Root(userId);
         var state = _states.GetOrAdd(root, static _ => new());
-        lock (state)
-        {
-            foreach (var directory in state.PendingDeletion.Keys)
-            {
-                token.ThrowIfCancellationRequested();
-                DeleteDirectory(directory, state);
-            }
-        }
+        RetryPendingDeletions(state, token);
 
         if (!Directory.Exists(root))
             return;
@@ -305,11 +300,7 @@ public sealed class PendingUploadStore(
                     if (state.Active.Contains(directory) || state.PendingDeletion.ContainsKey(directory))
                         continue;
 
-                    // An interrupted upload has no completion time. Its writer is no longer active.
-                    var interrupted = directory.EndsWith(".tmp", StringComparison.Ordinal)
-                        && Guid.TryParseExact(Path.GetFileNameWithoutExtension(directory), "N", out _);
-                    if (interrupted || (Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
-                        && TryReadInfo(directory, out var info) && (info is null || info.CompletedAt <= cutoff)))
+                    if (IsExpiredUpload(directory, cutoff))
                         Discard(userId, directory, state);
                 }
             }
@@ -318,6 +309,28 @@ public sealed class PendingUploadStore(
         {
             logger?.LogWarning(ex, "Cannot enumerate pending uploads under {Root}.", root);
         }
+    }
+
+    private void RetryPendingDeletions(UploadState state, CancellationToken token)
+    {
+        lock (state)
+        {
+            foreach (var directory in state.PendingDeletion.Keys)
+            {
+                token.ThrowIfCancellationRequested();
+                DeleteDirectory(directory, state);
+            }
+        }
+    }
+
+    private bool IsExpiredUpload(string directory, DateTimeOffset cutoff)
+    {
+        // An interrupted upload has no completion time. Its writer is no longer active.
+        if (directory.EndsWith(".tmp", StringComparison.Ordinal))
+            return Guid.TryParseExact(Path.GetFileNameWithoutExtension(directory), "N", out _);
+
+        return Guid.TryParseExact(Path.GetFileName(directory), "N", out _)
+            && TryReadInfo(directory, out var info) && (info is null || info.IsExpired(cutoff));
     }
 
     private void Discard(string userId, string directory, UploadState state)
