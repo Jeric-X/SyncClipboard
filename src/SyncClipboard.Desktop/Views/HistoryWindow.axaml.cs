@@ -141,6 +141,7 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         InitializeScrollWatcher();
         MinWidth = 512;
         MinHeight = 300;
+        _PreviewSplitter.PointerCaptureLost += (_, e) => FinishSplitterDrag(e.Pointer.Id);
         _MainContentGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
         _ListBox.SizeChanged += (_, e) => _ListBox.Classes.Set("NarrowList", e.NewSize.Width < 240);
         _viewModel.Filters.Categories.PropertyChanged += (_, args) =>
@@ -253,7 +254,7 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         _DragArea.Width = narrow ? 88 : 144;
         var available = _MainContentGrid.Bounds.Width;
         if (_viewModel.ShowPreviewPanel && available > 0)
-            _ListBox.Width = Math.Clamp(_viewModel.ListViewWidth, 150, Math.Max(150, available - 300));
+            _ListBox.Width = _viewModel.GetListViewWidth(available);
     }
 
     private void UpdateBrowserMode()
@@ -721,11 +722,6 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         }
     }
 
-    // 分隔条拖动相关
-    private bool _isDraggingSplitter = false;
-    private double _splitterStartX = 0;
-    private int _splitterStartWidth = 0;
-
     private void ResetPointerInteractionState()
     {
         _categoryDrag.Cancel();
@@ -737,50 +733,44 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
 
     private void PreviewSplitter_PointerExited(object sender, PointerEventArgs e)
     {
-        if (!_isDraggingSplitter)
+        if (!_viewModel.IsDraggingSplitter)
             _SplitterGrip.Opacity = 0.22;
     }
 
     private void PreviewSplitter_PointerPressed(object sender, PointerPressedEventArgs e)
     {
-        if (sender is Border border)
-        {
-            _isDraggingSplitter = true;
-            _splitterStartX = e.GetPosition(_MainContentGrid).X;
-            _splitterStartWidth = (int)_ListBox.Bounds.Width;
-            e.Pointer.Capture(border);
-            e.Handled = true;
-        }
+        if (_viewModel.IsDraggingSplitter)
+            return;
+
+        e.Pointer.Capture(_PreviewSplitter);
+        _viewModel.BeginSplitterDrag(e.Pointer.Id, e.GetPosition(_MainContentGrid).X, _ListBox.Bounds.Width);
+        e.Handled = true;
     }
 
     private void PreviewSplitter_PointerMoved(object sender, PointerEventArgs e)
     {
-        if (!_isDraggingSplitter)
+        var x = e.GetPosition(_MainContentGrid).X;
+        if (_viewModel.MoveSplitter(e.Pointer.Id, x, _MainContentGrid.Bounds.Width) is not { } width)
             return;
 
-        var currentX = e.GetPosition(_MainContentGrid).X;
-        var delta = currentX - _splitterStartX;
-        var newWidth = _splitterStartWidth + (int)delta;
-
-        var maxWidth = (int)_MainContentGrid.Bounds.Width - 300;
-        if (maxWidth < 150)
-            maxWidth = 150;
-
-        // 限制宽度范围
-        newWidth = Math.Clamp(newWidth, 150, maxWidth);
-
-        _viewModel.ListViewWidth = newWidth;
-        _ListBox.Width = newWidth;
+        _ListBox.Width = width;
         e.Handled = true;
     }
 
     private void PreviewSplitter_PointerReleased(object sender, PointerReleasedEventArgs e)
     {
-        if (sender is Border)
-        {
-            _isDraggingSplitter = false;
-            e.Pointer.Capture(null);
-            _SplitterGrip.Opacity = 0.22;
-        }
+        if (!FinishSplitterDrag(e.Pointer.Id))
+            return;
+
+        e.Pointer.Capture(null);
+    }
+
+    private bool FinishSplitterDrag(long pointerId)
+    {
+        if (!_viewModel.EndSplitterDrag(pointerId))
+            return false;
+
+        _SplitterGrip.Opacity = 0.22;
+        return true;
     }
 }

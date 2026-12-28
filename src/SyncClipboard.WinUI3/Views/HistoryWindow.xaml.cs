@@ -175,6 +175,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             }
         };
 
+        _PreviewSplitter.PointerCaptureLost += (_, e) => FinishSplitterDrag(e.Pointer.PointerId);
         _MainContentGrid.SizeChanged += (_, _) => UpdateBrowserLayout();
         _ListView.SizeChanged += (_, e) =>
         {
@@ -222,21 +223,12 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             case nameof(HistoryViewModel.ShowImageGallery):
                 UpdateBrowserMode();
                 break;
-            case nameof(HistoryViewModel.ListViewWidth):
-                ApplyListViewWidth();
-                break;
             case nameof(HistoryViewModel.IsCompactListMode):
                 ApplyCompactListMode(_viewModel.IsCompactListMode);
                 break;
             default:
                 break;
         }
-    }
-
-    private void ApplyListViewWidth()
-    {
-        if (_viewModel.ShowPreviewPanel)
-            UpdateBrowserLayout();
     }
 
     private void ApplyCompactListMode(bool isCompactListMode)
@@ -619,7 +611,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _DragArea.Width = narrow ? 88 : 144;
         var available = _MainContentGrid.ActualWidth;
         if (_viewModel.ShowPreviewPanel && available > 0)
-            _ListView.Width = Math.Clamp(_viewModel.ListViewWidth, 150, Math.Max(150, available - 300));
+            _ListView.Width = _viewModel.GetListViewWidth(available);
     }
 
     private void UpdateBrowserMode()
@@ -990,59 +982,48 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         control.SetBinding(UIElement.VisibilityProperty, visibilityBinding);
     }
 
-    private bool _isDraggingSplitter = false;
-    private double _splitterStartX = 0;
-    private int _splitterStartWidth = 0;
-
     private void PreviewSplitter_PointerEntered(object _, PointerRoutedEventArgs _1) => _SplitterGrip.Opacity = 0.6;
 
     private void PreviewSplitter_PointerExited(object _, PointerRoutedEventArgs _1)
     {
-        if (!_isDraggingSplitter)
+        if (!_viewModel.IsDraggingSplitter)
             _SplitterGrip.Opacity = 0.22;
     }
 
     private void PreviewSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is Border border)
-        {
-            _isDraggingSplitter = true;
-            _splitterStartX = e.GetCurrentPoint(_MainContentGrid).Position.X;
-            _splitterStartWidth = (int)_ListView.ActualWidth;
-            border.CapturePointer(e.Pointer);
-            e.Handled = true;
-        }
+        if (_viewModel.IsDraggingSplitter || !_PreviewSplitter.CapturePointer(e.Pointer))
+            return;
+
+        _viewModel.BeginSplitterDrag(e.Pointer.PointerId, e.GetCurrentPoint(_MainContentGrid).Position.X, _ListView.ActualWidth);
+        e.Handled = true;
     }
 
     private void PreviewSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isDraggingSplitter)
+        var x = e.GetCurrentPoint(_MainContentGrid).Position.X;
+        if (_viewModel.MoveSplitter(e.Pointer.PointerId, x, _MainContentGrid.ActualWidth) is not { } width)
             return;
 
-        var currentX = e.GetCurrentPoint(_MainContentGrid).Position.X;
-        var delta = currentX - _splitterStartX;
-        var newWidth = _splitterStartWidth + (int)delta;
-
-        var maxWidth = (int)_MainContentGrid.ActualWidth - 300;
-        if (maxWidth < 150)
-            maxWidth = 150;
-
-        // 限制宽度范围
-        newWidth = Math.Clamp(newWidth, 150, maxWidth);
-
-        _viewModel.ListViewWidth = newWidth;
-        _ListView.Width = newWidth;
+        _ListView.Width = width;
         e.Handled = true;
     }
 
     private void PreviewSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is Border border)
-        {
-            _isDraggingSplitter = false;
-            border.ReleasePointerCapture(e.Pointer);
-            _SplitterGrip.Opacity = 0.22;
-            e.Handled = true;
-        }
+        if (!FinishSplitterDrag(e.Pointer.PointerId))
+            return;
+
+        _PreviewSplitter.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+    }
+
+    private bool FinishSplitterDrag(long pointerId)
+    {
+        if (!_viewModel.EndSplitterDrag(pointerId))
+            return false;
+
+        _SplitterGrip.Opacity = 0.22;
+        return true;
     }
 }

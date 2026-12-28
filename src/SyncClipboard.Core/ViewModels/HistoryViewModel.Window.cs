@@ -101,18 +101,42 @@ public partial class HistoryViewModel
         }
     }
 
-    public int ListViewWidth
+    private (long PointerId, double StartX, int StartWidth, int Width)? _splitterDrag;
+    public bool IsDraggingSplitter => _splitterDrag is not null;
+
+    private static int ClampListWidth(int width, double available) =>
+        Math.Clamp(width, 150, Math.Max(150, (int)available - 300));
+
+    public int GetListViewWidth(double available) =>
+        ClampListWidth(_splitterDrag?.Width ?? runtimeConfig.GetConfig<HistoryWindowConfig>().ListViewWidth, available);
+
+    public void BeginSplitterDrag(long pointerId, double x, double width) =>
+        _splitterDrag = (pointerId, x, (int)width, (int)width);
+
+    public int? MoveSplitter(long pointerId, double x, double available)
     {
-        get => runtimeConfig.GetConfig<HistoryWindowConfig>().ListViewWidth;
-        set
+        if (_splitterDrag is not { } drag || drag.PointerId != pointerId)
+            return null;
+
+        drag.Width = ClampListWidth(drag.StartWidth + (int)(x - drag.StartX), available);
+        _splitterDrag = drag;
+        return drag.Width;
+    }
+
+    public bool EndSplitterDrag(long pointerId)
+    {
+        if (_splitterDrag is not { } drag || drag.PointerId != pointerId)
+            return false;
+
+        _splitterDrag = null;
+        // A click on a narrow window's clamped divider must preserve the wider saved preference.
+        if (drag.Width != drag.StartWidth)
         {
-            if (value < 150)
-                value = 150;
-            if (value == ListViewWidth)
-                return;
-            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { ListViewWidth = value });
-            OnPropertyChanged(nameof(ListViewWidth));
+            var settings = runtimeConfig.GetConfig<HistoryWindowConfig>();
+            if (settings.ListViewWidth != drag.Width)
+                runtimeConfig.SetConfig(settings with { ListViewWidth = drag.Width });
         }
+        return true;
     }
 
     public bool CompactListWhenPreview
