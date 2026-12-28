@@ -128,8 +128,9 @@ public class HistoryLocalTitleTests
         fixture.Db.Add(image);
         await fixture.Db.SaveChangesAsync(Token);
 
+        var imageKey = HistoryRecordKey.From(image);
         await manager.SetTitleAsync(key, "Checklist", Token);
-        await manager.SetTitleAsync(HistoryRecordKey.From(image), "Checklist", Token);
+        await manager.SetTitleAsync(imageKey, "Checklist", Token);
         await manager.AddLocalProfile(profile, token: Token);
 
         var contentOnly = new HistoryQueryPara { SearchText = "CHECKLIST" };
@@ -145,9 +146,11 @@ public class HistoryLocalTitleTests
 
         await manager.SetTitleAsync(key, "", Token);
         Assert.AreEqual(image.ID, (await manager.GetHistoryAsync(titles, token: Token)).Single().ID);
-        await manager.DeleteHistory(image, Token);
-        Assert.IsFalse(await manager.SetTitleAsync(HistoryRecordKey.From(image), "deleted", Token));
+        await manager.DeleteHistory(imageKey, Token);
+        Assert.IsFalse(await manager.SetTitleAsync(imageKey, "deleted", Token));
         Assert.IsEmpty(await manager.GetHistoryAsync(titles, token: Token));
+        var remaining = await manager.GetHistoryAsync(new HistoryQueryPara(), token: Token);
+        Assert.AreEqual(key, HistoryRecordKey.From(remaining.Single()));
     }
 
     [TestMethod]

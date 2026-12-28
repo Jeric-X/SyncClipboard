@@ -13,6 +13,8 @@ internal sealed class HistorySelection
     private readonly Dictionary<HistoryRecordKey, bool> starredByKey = [];
     private readonly ObservableCollection<HistoryRecordVM> visible = [];
     private HistoryRecordKey? anchor;
+    // A live update overrides a late query result. A null value means the record was deleted.
+    private Dictionary<HistoryRecordKey, bool?>? pendingChanges;
 
     public HistorySelection() => Visible = new(visible);
 
@@ -68,6 +70,12 @@ internal sealed class HistorySelection
 
     public void Remove(HistoryRecordKey key)
     {
+        pendingChanges?[key] = null;
+        Deselect(key);
+    }
+
+    private void Deselect(HistoryRecordKey key)
+    {
         if (starredByKey.Remove(key, out var starred) && starred)
             StarredCount--;
         if (anchor == key)
@@ -84,6 +92,7 @@ internal sealed class HistorySelection
 
     public void UpdateStarred(HistoryRecordKey key, bool starred)
     {
+        pendingChanges?[key] = starred;
         if (starredByKey.ContainsKey(key))
             Select(key, starred);
     }
@@ -99,7 +108,7 @@ internal sealed class HistorySelection
     {
         if (Contains(row))
         {
-            Remove(row.Key);
+            Deselect(row.Key);
             Detach(row);
         }
         else
@@ -130,17 +139,37 @@ internal sealed class HistorySelection
         return true;
     }
 
-    public void SetFilterSelection(IEnumerable<HistorySelectionEntry> matching, bool select, IEnumerable<HistoryRecordVM> rows)
-    {
-        foreach (var entry in matching)
-        {
-            if (select)
-                Select(entry.Key, entry.Starred);
-            else
-                Remove(entry.Key);
-        }
+    public void CancelFilterSelection() => pendingChanges = null;
 
-        RefreshVisible(rows);
+    public async Task<int?> SetFilterSelectionAsync(bool select, Func<Task<List<HistorySelectionEntry>>> getTargets,
+        IEnumerable<HistoryRecordVM> rows)
+    {
+        var changes = pendingChanges = [];
+        try
+        {
+            if (!select && starredByKey.Count == 0)
+                return null;
+
+            var matches = await getTargets();
+            // User input supersedes this request. Background events only amend its result.
+            if (pendingChanges != changes)
+                return null;
+
+            foreach (var entry in matches)
+            {
+                if (!select)
+                    Deselect(entry.Key);
+                else if (changes.GetValueOrDefault(entry.Key, entry.Starred) is bool starred)
+                    Select(entry.Key, starred);
+            }
+            RefreshVisible(rows);
+            return matches.Count;
+        }
+        finally
+        {
+            if (pendingChanges == changes)
+                pendingChanges = null;
+        }
     }
 
     public void RefreshVisible(IEnumerable<HistoryRecordVM> rows)

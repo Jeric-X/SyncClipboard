@@ -354,7 +354,7 @@ public class HistoryQuickActionTests
         dialog.Setup(d => d.ShowConfirmationAsync(Strings.HistoryShortcutReassignTitle, It.IsAny<string>()))
             .Returns(async () =>
             {
-                await fixture.Manager.DeleteHistory(target.ToHistoryRecord(), TestContext.CancellationTokenSource.Token);
+                await fixture.Manager.DeleteHistory(target.Key, TestContext.CancellationTokenSource.Token);
                 return true;
             });
 
@@ -370,9 +370,8 @@ public class HistoryQuickActionTests
         var owner = new HistoryRecordKey(ProfileType.Text, "missing");
         if (softDeleted)
         {
-            var deleted = visible[1];
-            await fixture.Manager.DeleteHistory(deleted.ToHistoryRecord(), TestContext.CancellationTokenSource.Token);
-            owner = deleted.Key;
+            owner = visible[1].Key;
+            await fixture.Manager.DeleteHistory(owner, TestContext.CancellationTokenSource.Token);
         }
         var shortcut = new Hotkey(Key.F8);
         Config.SetConfig(Config.GetConfig<HistoryShortcutConfig>().SetRecordShortcut(owner, shortcut));

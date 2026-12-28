@@ -1,5 +1,7 @@
 using Moq;
+using SyncClipboard.Core.Models;
 using SyncClipboard.Core.ViewModels.Sub;
+using SyncClipboard.Shared.Profiles;
 using Fixture = SyncClipboard.Test.Client.History.HistoryViewModelPagingTests.Fixture;
 
 namespace SyncClipboard.Test.Client.History;
@@ -95,6 +97,69 @@ public class HistoryMultiSelectionTests
         fixture.Logger.VerifyNoOtherCalls();
     }
 
+    private async Task InterleaveWithSelectAllAsync(Fixture fixture, Action whilePending)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        var selection = fixture.ViewModel.Selection;
+        selection.EnterMultiSelect(fixture.Records[0]);
+        await fixture.DatabaseLock.WaitAsync(token);
+        var pending = selection.SetCurrentFilterSelectionAsync(true);
+        try
+        {
+            whilePending();
+        }
+        finally
+        {
+            fixture.DatabaseLock.Release();
+        }
+        await pending.WaitAsync(TimeSpan.FromSeconds(5), token);
+    }
+
+    [TestMethod]
+    public async Task UnrelatedDeletionDoesNotCancelSelectAll()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        fixture.SetFilterWithoutReload(HistoryFilterType.Text);
+        await fixture.LoadAsync();
+        var image = new HistoryRecord { Type = ProfileType.Image, Hash = new string('F', 64) };
+        await InterleaveWithSelectAllAsync(fixture, () => fixture.ViewModel.Browser.OnHistoryRemoved(image));
+
+        Assert.AreEqual(100, fixture.ViewModel.Selection.SelectedHistoryCount);
+        Assert.IsTrue(fixture.ViewModel.Selection.IsCurrentFilterFullySelected);
+    }
+
+    [TestMethod]
+    public async Task LateSelectAllKeepsLiveDeletionsAndStarChanges()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        await fixture.LoadAsync();
+        var removed = fixture.Records[1];
+        var updated = fixture.Records[2].ToHistoryRecord();
+        updated.Stared = true;
+        await InterleaveWithSelectAllAsync(fixture, () =>
+        {
+            // Keep SQLite at its old snapshot to simulate a result arriving after the UI received newer events.
+            fixture.ViewModel.Browser.OnHistoryRemoved(removed.ToHistoryRecord());
+            fixture.Publish(new HistoryRecordVM(updated));
+        });
+
+        var selection = fixture.ViewModel.Selection;
+        Assert.AreEqual(99, selection.SelectedHistoryCount);
+        Assert.AreEqual(1, selection.SelectedStarredHistoryCount);
+        CollectionAssert.DoesNotContain(selection.GetTagEditSelection(), removed.Key);
+    }
+
+    [TestMethod]
+    public async Task ManualSelectionSupersedesPendingSelectAll()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        await fixture.LoadAsync();
+        var selection = fixture.ViewModel.Selection;
+        await InterleaveWithSelectAllAsync(fixture, () => selection.ToggleRecordSelection(fixture.Records[1]));
+
+        CollectionAssert.AreEquivalent(new[] { fixture.Records[0].Key, fixture.Records[1].Key }, selection.GetTagEditSelection());
+    }
+
     [TestMethod]
     public async Task ExitDoesNotWaitForDatabaseOrLetPendingSelectAllRestoreSelections()
     {
@@ -151,6 +216,25 @@ public class HistoryMultiSelectionTests
 
         Assert.AreEqual(20, model.Selection.SelectedInCurrentFilterCount);
         Assert.IsTrue(model.Selection.IsCurrentFilterFullySelected);
+        fixture.Logger.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    public async Task BatchStarTracksSelectedRecordsBeyondTheLoadedPage()
+    {
+        await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+        fixture.ObserveHistoryUpdates();
+        await fixture.LoadAsync();
+        var selection = fixture.ViewModel.Selection;
+        selection.EnterMultiSelect(fixture.Records[0]);
+        await selection.SetCurrentFilterSelectionAsync(true);
+        await selection.ConfirmToggleSelectedStarredCommand.ExecuteAsync(null);
+        await fixture.RefreshCountsAsync();
+
+        Assert.AreEqual(100, selection.SelectedStarredHistoryCount);
+        Assert.IsTrue(selection.AreSelectedRecordsStarred);
+        Assert.HasCount(20, selection.VisibleSelectedItems);
+        Assert.IsTrue(selection.VisibleSelectedItems.All(row => row.Stared));
         fixture.Logger.VerifyNoOtherCalls();
     }
 

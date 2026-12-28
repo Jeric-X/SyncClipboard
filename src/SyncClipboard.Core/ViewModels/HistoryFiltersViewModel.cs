@@ -32,7 +32,6 @@ public sealed partial class HistoryFiltersViewModel : ObservableObject
     internal event Action? QueryChanged;
 
     private HistoryWindowConfig Settings => runtimeConfig.GetConfig<HistoryWindowConfig>();
-    internal bool IsStarredScopeActive => IncludesOnlyStarred(Settings);
     private bool IncludesOnlyStarred(HistoryWindowConfig settings) =>
         SelectedFilter == HistoryFilterType.Starred || settings.OnlyShowStarred;
 

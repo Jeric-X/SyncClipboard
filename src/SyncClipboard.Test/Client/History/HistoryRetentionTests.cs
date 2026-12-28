@@ -563,7 +563,7 @@ public class HistoryRetentionTests
                     if (deletedDuringUpload)
                     {
                         accepted.Version = local.Version;
-                        await f.Manager.DeleteHistory(local, token);
+                        await f.Manager.DeleteHistory(HistoryRecordKey.From(local), token);
                     }
                     return accepted;
                 });

@@ -406,17 +406,15 @@ public partial class HistoryManager
         entity.SyncStatus = record.SyncStatus; // 期望为 Synced
     }
 
-    public async Task DeleteHistory(HistoryRecord record, CancellationToken token = default)
+    public async Task DeleteHistory(HistoryRecordKey key, CancellationToken token = default)
     {
         await _dbSemaphore.WaitAsync(token);
         using var guard = new ScopeGuard(() => _dbSemaphore.Release());
         using var dbContext = _dbContextFactory();
 
-        var entity = await Query(dbContext, record.Type, record.Hash, token);
+        var entity = await Query(dbContext, key.Type, key.Hash, token);
         if (entity is null)
-        {
             return;
-        }
 
         entity.IsDeleted = true;
         entity.LastModified = DateTime.UtcNow;
@@ -431,13 +429,8 @@ public partial class HistoryManager
         }
         await DeleteWorkingDirAsync(entity, token);
 
-        if (_runtimeHistoryConfig.EnableSyncHistory)
-        {
-            if (entity.SyncStatus != HistorySyncStatus.LocalOnly)
-            {
-                entity.SyncStatus = HistorySyncStatus.NeedSync;
-            }
-        }
+        if (_runtimeHistoryConfig.EnableSyncHistory && entity.SyncStatus != HistorySyncStatus.LocalOnly)
+            entity.SyncStatus = HistorySyncStatus.NeedSync;
 
         await dbContext.SaveChangesAsync(token);
         HistoryRemoved?.Invoke(entity);

@@ -25,7 +25,6 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     private readonly HistorySelection selectedHistoryRecords = new();
     private readonly CoalescingTask<int> selectionSummaryRefreshTask;
     private int summaryVersion;
-    private int filterSelectionRequest;
     private CancellationTokenSource? multiSelectLongPressCancellation;
     private static readonly TimeSpan MultiSelectLongPressDelay = TimeSpan.FromMilliseconds(600);
     private HistoryRecordVM? selectedItem;
@@ -145,7 +144,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
         var rangeSelected = shiftPressed && selectedHistoryRecords.TrySelectRange(items, record);
         if (!rangeSelected && initial?.Key != record.Key)
             selectedHistoryRecords.Toggle(record);
-        SelectionChanged();
+        UserSelectionChanged();
     }
 
     /// <summary>Sets the preview and keyboard focus to one visible history record.</summary>
@@ -176,7 +175,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     internal void ClearSelectedItem() => SelectedItem = null;
 
     [RelayCommand]
-    public Task DeleteItem(HistoryRecordVM record) => historyManager.DeleteHistory(record.ToHistoryRecord());
+    public Task DeleteItem(HistoryRecordVM record) => historyManager.DeleteHistory(record.Key);
 
     [RelayCommand]
     public void EnterMultiSelect(HistoryRecordVM record)
@@ -187,7 +186,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
             return;
         IsMultiSelecting = true;
         selectedHistoryRecords.Select(items[index]);
-        SelectionChanged();
+        UserSelectionChanged();
     }
 
     public void BeginMultiSelectLongPress(HistoryRecordVM record)
@@ -233,21 +232,16 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     public void ToggleRecordSelection(HistoryRecordVM record)
     {
         selectedHistoryRecords.Toggle(record);
-        SelectionChanged();
+        UserSelectionChanged();
     }
 
     public async Task SetCurrentFilterSelectionAsync(bool select)
     {
-        var request = ++filterSelectionRequest;
-        if (!select && !HasSelectedRecords)
-            return;
-
         var version = summaryVersion;
-        var matches = await GetSelectionTargetsAsync();
-        if (request != filterSelectionRequest)
+        var count = await selectedHistoryRecords.SetFilterSelectionAsync(select, GetSelectionTargetsAsync, items);
+        if (count is not int total)
             return;
 
-        selectedHistoryRecords.SetFilterSelection(matches, select, items);
         PublishSelectionTotals();
         if (version != summaryVersion)
         {
@@ -258,7 +252,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
 
         // This query covered the entire filter. Reuse its result instead of counting it again.
         summaryVersion++;
-        SetFilterCounts(matches.Count, select ? matches.Count : 0);
+        SetFilterCounts(total, select ? total : 0);
     }
 
     private Task<List<HistorySelectionEntry>> GetSelectionTargetsAsync()
@@ -274,7 +268,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     {
         selectedHistoryRecords.Clear();
         IsMultiSelecting = false;
-        SelectionChanged();
+        UserSelectionChanged();
     }
 
     [RelayCommand]
@@ -311,9 +305,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
             {
                 foreach (var key in keys)
                 {
-                    var record = await historyManager.GetHistoryRecord(key.Hash, key.Type, token);
-                    if (record is not null)
-                        await historyManager.DeleteHistory(record, token);
+                    await historyManager.DeleteHistory(key, token);
                     selectedHistoryRecords.Remove(key);
                 }
             });
@@ -321,7 +313,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
         finally
         {
             selectedHistoryRecords.RefreshVisible(items);
-            SelectionChanged();
+            RefreshSelection();
         }
     }
 
@@ -337,12 +329,8 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
         if (!await ConfirmBatchAsync(SelectionStarLabel, message, keys.Length))
             return;
 
+        // HistoryUpdated reports only the records that still existed when the change was saved.
         await historyManager.SetStarredAsync(keys, !isUnstar);
-        foreach (var key in keys)
-            selectedHistoryRecords.UpdateStarred(key, !isUnstar);
-        SelectedStarredHistoryCount = selectedHistoryRecords.StarredCount;
-        if (filters.IsStarredScopeActive)
-            RequestSelectionSummaryRefresh();
     }
 
     internal void ApplySelectionToRecord(HistoryRecordVM record)
@@ -354,7 +342,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     internal void RemoveKey(HistoryRecordKey key)
     {
         selectedHistoryRecords.Remove(key);
-        SelectionChanged();
+        RefreshSelection();
     }
 
     private void PublishSelectionTotals()
@@ -363,9 +351,14 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
         SelectedStarredHistoryCount = selectedHistoryRecords.StarredCount;
     }
 
-    private void SelectionChanged()
+    private void UserSelectionChanged()
     {
-        filterSelectionRequest++;
+        selectedHistoryRecords.CancelFilterSelection();
+        RefreshSelection();
+    }
+
+    private void RefreshSelection()
+    {
         PublishSelectionTotals();
         RequestSelectionSummaryRefresh();
     }
