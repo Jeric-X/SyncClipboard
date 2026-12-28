@@ -37,7 +37,7 @@ public class Converter
         return label.Length == 0 ? size : $"{label} · {size}";
     }
 
-    private static string FormatFileSize(long size)
+    internal static string FormatFileSize(long size)
     {
         string[] units = ["B", "KB", "MB", "GB", "TB"];
         double len = size;

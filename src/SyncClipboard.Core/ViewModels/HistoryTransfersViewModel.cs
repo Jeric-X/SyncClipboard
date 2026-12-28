@@ -22,6 +22,13 @@ public sealed partial class HistoryTransfersViewModel(
     private bool enableSyncHistory;
     private bool CanTransfer => EnableSyncHistory && remoteServerFactory.Current is IOfficialSyncServer;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveTransfers))]
+    private int activeCount;
+    public bool HasActiveTransfers => ActiveCount > 0;
+
+    internal void RefreshActiveCount() => ActiveCount = queue.ActiveTaskCount;
+
     internal event Action? SourceChanged;
 
     internal void Start()

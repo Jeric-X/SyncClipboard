@@ -13,7 +13,7 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
 {
     public const double TileHeight = 150;
     public const double CaptionHeight = 28;
-    // Each side has the tile margin (3) and ListBoxItem padding, margin and border (4).
+    // Each side has the tile margin (3) and ListBoxItem margin (4).
     private const double RowHeight = TileHeight + 2 * (3 + 4);
     private const double MinimumColumnWidth = 164;
 

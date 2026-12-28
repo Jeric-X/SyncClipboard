@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
@@ -10,6 +11,7 @@ using Avalonia.VisualTree;
 using FluentAvalonia.Styling;
 using FluentAvalonia.UI.Controls;
 using SkiaSharp;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.ViewModels;
@@ -188,7 +190,7 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
-    public async Task TransfersStaysAtBottomWhenSwitchingCustomCategoriesAndResizing()
+    public async Task TransfersStaysAboveCategoryManagementWhenSwitchingCustomCategoriesAndResizing()
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -205,20 +207,29 @@ public class HistoryBrowserTests
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
             var window = new HistoryWindow(model, fixture.Logger.Object);
             var transfers = window.FindControl<Button>("_Transfers")!;
+            var manage = window.FindControl<Button>("_ManageCategories")!;
             try
             {
                 window.Show();
+                var badge = window.GetVisualDescendants().OfType<FAInfoBadge>().Single();
                 for (var i = 0; i < 16; i++)
                 {
                     window.Height = i % 4 < 2 ? 622 : 300;
                     model.ShowPreviewPanel = i % 6 < 3;
                     model.Filters.Categories.Selected = i % 2 == 0 ? model.Filters.Categories.Options[0] : model.Filters.Categories.Options[^1];
                     await fixture.ReloadAsync();
+                    model.Transfers.ActiveCount = i;
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
                     var center = transfers.TranslatePoint(new Rect(transfers.Bounds.Size).Center, window)!.Value;
                     Assert.IsTrue(transfers.IsEffectivelyVisible);
-                    Assert.IsTrue(center.Y >= window.Bounds.Height - 40 && center.Y < window.Bounds.Height);
+                    Assert.AreEqual(i > 0, badge.IsEffectivelyVisible);
+                    Assert.AreEqual(i, badge.Value);
+                    var manageTop = manage.TranslatePoint(default, window)!.Value.Y;
+                    Assert.IsTrue(manage.IsEffectivelyVisible);
+                    Assert.IsTrue(manageTop >= window.Bounds.Height - 48 && manageTop < window.Bounds.Height);
+                    var gap = manageTop - (center.Y + transfers.Bounds.Height / 2);
+                    Assert.IsTrue(gap is >= 0 and <= 8, $"Unexpected gap between sidebar buttons: {gap}.");
                     // Hit testing uses the last rendered frame, which can predate the resize.
                     var rendered = false;
                     window.RequestAnimationFrame(_ => rendered = true);
@@ -663,6 +674,75 @@ public class HistoryBrowserTests
                 window.Content = null;
                 window.Close();
                 File.Delete(path);
+            }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task GalleryOffersCopyOnHoverAndShowsProgressInPlaceOfTransferActions()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        fixture.SetFilterWithoutReload(HistoryFilterType.Image);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(() =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var model = fixture.ViewModel;
+            model.Transfers.EnableSyncHistory = true;
+            var window = new HistoryWindow(model, fixture.Logger.Object);
+            try
+            {
+                window.Show();
+                var record = new HistoryRecordVM(new HistoryRecord { Type = ProfileType.Image, Hash = new string('A', 64) });
+                fixture.Publish(record);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var list = window.FindControl<ListBox>("_ListBox")!;
+                var tile = list.ContainerFromItem(record)!;
+                var buttons = tile.GetVisualDescendants().OfType<Button>().ToArray();
+                Button Action(string name) => buttons.Single(button => AutomationProperties.GetName(button) == name);
+                Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
+
+                var copy = Action(Strings.Copy);
+                var upload = Action(Strings.Upload);
+                Assert.IsFalse(copy.IsEffectivelyVisible);
+                Assert.IsTrue(upload.IsEffectivelyVisible);
+                var transferPosition = Center(upload);
+                window.MouseMove(Center(tile));
+                window.UpdateLayout();
+                Assert.IsTrue(copy.IsEffectivelyVisible);
+                Assert.IsTrue(transferPosition.X < Center(tile).X && Center(copy).X > Center(tile).X);
+                Assert.IsTrue(transferPosition.Y > Center(tile).Y && Center(copy).Y > Center(tile).Y);
+                window.MouseMove(Center(copy));
+                Assert.IsTrue(copy.IsEffectivelyVisible);
+                window.MouseMove(default);
+                Assert.IsFalse(copy.IsEffectivelyVisible);
+
+                record.IsUploading = true;
+                record.UploadProgress = 42;
+                window.UpdateLayout();
+                Assert.IsFalse(upload.IsEffectivelyVisible);
+                var cancel = Action(Strings.CancelUpload);
+                Assert.IsTrue(cancel.IsEffectivelyVisible);
+                Assert.AreEqual(transferPosition, Center(cancel));
+                Assert.AreEqual(42d, cancel.GetVisualDescendants().OfType<FAProgressRing>().Single().Value);
+
+                record.IsUploading = false;
+                record.SyncState = SyncStatus.ServerOnly;
+                record.IsLocalFileReady = false;
+                window.MouseMove(Center(tile));
+                window.UpdateLayout();
+                Assert.IsFalse(copy.IsEffectivelyVisible);
+                Assert.IsTrue(Action(Strings.Download).IsEffectivelyVisible);
+                Assert.AreEqual(transferPosition, Center(Action(Strings.Download)));
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
             }
         }, token);
     }

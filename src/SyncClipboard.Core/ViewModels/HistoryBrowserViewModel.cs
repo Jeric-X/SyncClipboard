@@ -289,6 +289,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         try
         {
             await transferFeed.StartAsync(transfersOnly, token);
+            Transfers.RefreshActiveCount();
         }
         catch
         {
@@ -303,6 +304,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
 
     internal async Task ApplyTransferAsync(TransferTask task, CancellationToken token)
     {
+        Transfers.RefreshActiveCount();
         var row = rows.UpdateTransfer(task, out var key);
         if (Filters.SelectedFilter != HistoryFilterType.Transferring)
             return;

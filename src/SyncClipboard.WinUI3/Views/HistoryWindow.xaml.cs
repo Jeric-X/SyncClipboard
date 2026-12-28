@@ -591,10 +591,16 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             editor => ShowDialogAsync(new HistoryCategoryDialog(editor)));
     }
 
-    private void GalleryDownload_Click(object sender, RoutedEventArgs _)
+    private void GalleryTransfers_Loaded(object sender, RoutedEventArgs _)
+    {
+        // Commands belong to Transfers. The template's x:Bind parameters still refer to the current record.
+        ((Grid)sender).DataContext = _viewModel.Transfers;
+    }
+
+    private async void GalleryCopy_Click(object sender, RoutedEventArgs _)
     {
         if (sender is Button { DataContext: HistoryRecordVM record })
-            _viewModel.Transfers.DownloadRemoteProfileCommand.Execute(record);
+            await _viewModel.HandleCopyButtonAsync(record, false);
     }
 
     private void GalleryStar_Click(object sender, RoutedEventArgs _)
@@ -608,7 +614,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         var narrow = _HistoryWindowGrid.ActualWidth < 720 || _viewModel.ShowPreviewPanel;
         HistoryListModeProxy.Current.ShowLabels = !narrow;
         _Sidebar.Width = narrow ? 58 : 144;
-        _DragArea.Width = narrow ? 88 : 144;
         var available = _MainContentGrid.ActualWidth;
         if (_viewModel.ShowPreviewPanel && available > 0)
             _ListView.Width = _viewModel.GetListViewWidth(available);
@@ -621,6 +626,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         if (_ListView.ItemsPanel == panel)
             return;
         _ListView.ItemsPanel = panel;
+        _ListView.ItemContainerStyle = (Style)_HistoryWindowGrid.Resources[gallery ? "GalleryContainer" : "RowContainer"];
         _ListView.ItemTemplate = (DataTemplate)_HistoryWindowGrid.Resources[gallery ? "GalleryTemplate" : "RowTemplate"];
         DispatcherQueue.TryEnqueue(UpdateGalleryColumns);
     }
@@ -764,19 +770,59 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         }
     }
 
+    private (uint Id, Point Start)? _windowPress;
+
     private void WindowSpace_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (e.Pointer.PointerDeviceType != PointerDeviceType.Mouse || !e.GetCurrentPoint((UIElement)sender).Properties.IsLeftButtonPressed)
+        if (_windowPress is not null || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
             return;
 
-        for (var node = e.OriginalSource as DependencyObject; node != null && node != sender; node = VisualTreeHelper.GetParent(node))
+        var point = e.GetCurrentPoint(_HistoryWindowGrid);
+        if (!point.Properties.IsLeftButtonPressed)
+            return;
+
+        for (var node = e.OriginalSource as DependencyObject;
+            node != null && !ReferenceEquals(node, sender);
+            node = VisualTreeHelper.GetParent(node))
         {
             if (node is ButtonBase or ListViewItem or ScrollBar)
                 return;
         }
 
+        if (!_HistoryWindowGrid.CapturePointer(e.Pointer))
+            return;
+
+        _windowPress = (e.Pointer.PointerId, point.Position);
+        e.Handled = true;
+    }
+
+    private void WindowSpace_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_windowPress is not { } press || press.Id != e.Pointer.PointerId)
+            return;
+
+        var point = e.GetCurrentPoint(_HistoryWindowGrid);
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            WindowSpace_EndPress(sender, e);
+            return;
+        }
+
+        if (Math.Abs(point.Position.X - press.Start.X) < 4 && Math.Abs(point.Position.Y - press.Start.Y) < 4)
+            return;
+
+        WindowSpace_EndPress(sender, e);
         e.Handled = true;
         this.BeginWindowMove();
+    }
+
+    private void WindowSpace_EndPress(object sender, PointerRoutedEventArgs e)
+    {
+        if (_windowPress?.Id != e.Pointer.PointerId)
+            return;
+
+        _windowPress = null;
+        _HistoryWindowGrid.ReleasePointerCapture(e.Pointer);
     }
 
     private void SetNonClientPointerSource()
@@ -960,6 +1006,12 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         });
         BindVisibilityOutsidePreview(tags);
     }
+
+    private void RowActions_Loaded(object sender, RoutedEventArgs _) =>
+        Controls.HistoryListViewItem.AttachActions((FrameworkElement)sender, showWhenSelected: true);
+
+    private void GalleryCopy_Loaded(object sender, RoutedEventArgs _) =>
+        Controls.HistoryListViewItem.AttachActions((FrameworkElement)sender, showWhenSelected: false);
 
     private void RecordControlBarLoaded(object sender, RoutedEventArgs _)
     {

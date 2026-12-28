@@ -42,11 +42,10 @@ public partial class HistoryRecordVM : ObservableObject
     private string text;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTitle), nameof(GalleryCaption))]
-    [NotifyPropertyChangedFor(nameof(TitleActionText), nameof(PreviewHeading))]
+    [NotifyPropertyChangedFor(nameof(HasTitle), nameof(TitleActionText), nameof(PreviewHeading))]
     private string? title;
 
-    public string GalleryCaption => HasTitle ? Title! : RelativeTime;
+    public string GallerySize => Size < 0 ? string.Empty : Converter.FormatFileSize(Size);
     public string PreviewHeading => HasTitle ? Title! : Converter.ProfileTypeToLocalizedString(Type);
     public string PreviewDetails => $"{Converter.GetPreviewDetails(this)} · {RelativeTime}";
     public bool HasTitle => !string.IsNullOrEmpty(Title);
@@ -74,7 +73,7 @@ public partial class HistoryRecordVM : ObservableObject
     [ObservableProperty]
     private bool isSelected;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails), nameof(GallerySize))]
     private long size;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FullDateTime))]
@@ -92,7 +91,7 @@ public partial class HistoryRecordVM : ObservableObject
     partial void OnSortByLastAccessedChanged(bool oldValue, bool newValue) => UpdateRelativeTime();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GalleryCaption), nameof(PreviewDetails))]
+    [NotifyPropertyChangedFor(nameof(PreviewDetails))]
     private string relativeTime = string.Empty;
 
     [ObservableProperty]

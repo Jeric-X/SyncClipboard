@@ -234,16 +234,10 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
             editor => new HistoryCategoryDialog(editor).ShowAsync(this));
     }
 
-    private void GalleryDownload_Click(object? sender, RoutedEventArgs _)
+    private async void GalleryCopy_Click(object? sender, RoutedEventArgs _)
     {
         if (sender is Button { DataContext: HistoryRecordVM record })
-            _viewModel.Transfers.DownloadRemoteProfileCommand.Execute(record);
-    }
-
-    private void GalleryStar_Click(object? sender, RoutedEventArgs _)
-    {
-        if (sender is Button { DataContext: HistoryRecordVM record })
-            _viewModel.Actions.ChangeStarStatusCommand.Execute(record);
+            await _viewModel.HandleCopyButtonAsync(record, false);
     }
 
     private void UpdateBrowserLayout()

@@ -237,7 +237,8 @@
                 </Grid>
             </DataTemplate>
             <DataTemplate x:Key="GalleryTemplate" x:DataType="vms:HistoryRecordVM">
-                <Grid RowDefinitions="*,Auto"
+                <Grid x:Name="GalleryTile"
+                      RowDefinitions="*,Auto"
                       Height="{x:Static controls:HistoryGalleryPanel.TileHeight}"
                       Margin="3"
                       Background="Transparent">
@@ -259,44 +260,108 @@
                                                    ScaleWithRenderScaling="True"
                                                    Stretch="UniformToFill"
                                                    DoubleTapped="Image_DoubleTapped" />
-                            <Button Classes="HistoryAction"
-                                    Click="GalleryDownload_Click"
-                                    IsVisible="{Binding ShowDownloadButton}"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    ToolTip.Tip="{x:Static i18n:Strings.Download}">
-                                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE896;" FontSize="18" />
+                            <Button Classes="GalleryAction"
+                                    Command="{Binding #_HistoryWindow.ViewModel.Actions.ChangeStarStatusCommand}"
+                                    CommandParameter="{Binding .}"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    ToolTip.Tip="{x:Static i18n:Strings.HistoryMultiSelectStar}"
+                                    AutomationProperties.Name="{x:Static i18n:Strings.HistoryMultiSelectStar}">
+                                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="{Binding Stared, Converter={x:Static vc:FuncConverter.ToStarIcon}}" FontSize="13" />
                             </Button>
                             <Border Margin="5"
                                     Padding="4,0"
                                     Background="{DynamicResource ControlFillColorDefaultBrush}"
                                     CornerRadius="6"
-                                    HorizontalAlignment="Left"
+                                    HorizontalAlignment="Right"
                                     VerticalAlignment="Top"
                                     IsVisible="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}">
                                 <CheckBox Margin="0"
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
-                                          IsVisible="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}"
                                           IsChecked="{Binding IsSelected, Mode=OneWay}"
                                           Click="RecordSelectionCheckBox_Click" />
-
                             </Border>
+                            <Grid HorizontalAlignment="Left" VerticalAlignment="Bottom" IsVisible="{Binding #_HistoryWindow.ViewModel.Transfers.EnableSyncHistory}">
+                                <Button Classes="GalleryAction"
+                                        Command="{Binding #_HistoryWindow.ViewModel.Transfers.DownloadRemoteProfileCommand}"
+                                        CommandParameter="{Binding .}"
+                                        IsVisible="{Binding ShowDownloadButton}"
+                                        ToolTip.Tip="{x:Static i18n:Strings.Download}"
+                                        AutomationProperties.Name="{x:Static i18n:Strings.Download}">
+                                    <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE896;" FontSize="14" />
+                                </Button>
+                                <Button Classes="GalleryAction"
+                                        Command="{Binding #_HistoryWindow.ViewModel.Transfers.UploadLocalHistoryCommand}"
+                                        CommandParameter="{Binding .}"
+                                        IsVisible="{Binding ShowUploadButton}"
+                                        ToolTip.Tip="{x:Static i18n:Strings.Upload}"
+                                        AutomationProperties.Name="{x:Static i18n:Strings.Upload}">
+                                    <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE898;" FontSize="14" />
+                                </Button>
+                                <Button Classes="GalleryAction"
+                                        Command="{Binding #_HistoryWindow.ViewModel.Transfers.CancelDownloadCommand}"
+                                        CommandParameter="{Binding .}"
+                                        IsVisible="{Binding ShowDownloadProgress}"
+                                        ToolTip.Tip="{x:Static i18n:Strings.CancelDownload}"
+                                        AutomationProperties.Name="{x:Static i18n:Strings.CancelDownload}">
+                                    <ui:FAProgressRing Width="16"
+                                                       Height="16"
+                                                       Foreground="White"
+                                                       IsActive="{Binding ShowDownloadProgress}"
+                                                       IsIndeterminate="{Binding IsDownloadPending}"
+                                                       Value="{Binding DownloadProgress}" />
+                                </Button>
+                                <Button Classes="GalleryAction"
+                                        Command="{Binding #_HistoryWindow.ViewModel.Transfers.CancelUploadCommand}"
+                                        CommandParameter="{Binding .}"
+                                        IsVisible="{Binding ShowUploadProgress}"
+                                        ToolTip.Tip="{x:Static i18n:Strings.CancelUpload}"
+                                        AutomationProperties.Name="{x:Static i18n:Strings.CancelUpload}">
+                                    <ui:FAProgressRing Width="16"
+                                                       Height="16"
+                                                       Foreground="White"
+                                                       IsActive="{Binding ShowUploadProgress}"
+                                                       IsIndeterminate="{Binding IsUploadPending}"
+                                                       Value="{Binding UploadProgress}" />
+                                </Button>
+                            </Grid>
+                            <Button Classes="GalleryAction"
+                                    Click="GalleryCopy_Click"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    ToolTip.Tip="{x:Static i18n:Strings.Copy}"
+                                    AutomationProperties.Name="{x:Static i18n:Strings.Copy}">
+                                <Button.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="#GalleryTile.IsPointerOver" />
+                                        <Binding Path="IsLocalFileReady" />
+                                    </MultiBinding>
+                                </Button.IsVisible>
+                                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE8C8;" FontSize="14" />
+                            </Button>
                         </Grid>
                     </Border>
                     <Grid Grid.Row="1"
                           ColumnDefinitions="*,Auto"
                           Height="{x:Static controls:HistoryGalleryPanel.CaptionHeight}"
-                          Margin="6,0,2,0">
-                        <TextBlock Text="{Binding GalleryCaption}"
+                          Margin="6,0">
+                        <TextBlock Text="{Binding GallerySize}"
+                                   Margin="0,0,4,0"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   ToolTip.Tip="{Binding Title}" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding RelativeTime}"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center"
                                    FontSize="12"
                                    ToolTip.Tip="{Binding FullDateTime}"
                                    IsVisible="{Binding !HasQuickActionKeys}" />
-                        <ItemsControl ItemsSource="{Binding QuickActionKeys}"
+                        <ItemsControl Grid.Column="1"
+                                      ItemsSource="{Binding QuickActionKeys}"
                                       ItemTemplate="{StaticResource HistoryKeycapTemplate}"
-                                      Margin="0,0,8,0"
                                       VerticalAlignment="Center"
                                       IsVisible="{Binding HasQuickActionKeys}"
                                       AutomationProperties.Name="{Binding QuickActionShortcutName}"
@@ -307,13 +372,6 @@
                                 </ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                         </ItemsControl>
-
-                        <Button Classes="HistoryAction"
-                                Grid.Column="1"
-                                Click="GalleryStar_Click"
-                                ToolTip.Tip="{x:Static i18n:Strings.HistoryMultiSelectStar}">
-                            <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="{Binding Stared, Converter={x:Static vc:FuncConverter.ToStarIcon}}" />
-                        </Button>
                     </Grid>
                 </Grid>
             </DataTemplate>
@@ -408,8 +466,41 @@
                 <Setter Property="Background" Value="Transparent" />
             </Style>
             <Style Selector="ListBox#_ListBox.gallery ListBoxItem">
-                <Setter Property="Padding" Value="1" />
-                <Setter Property="Margin" Value="1" />
+                <Setter Property="Margin" Value="4" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <ContentPresenter Background="Transparent"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalContentAlignment="Stretch"
+                                          VerticalContentAlignment="Center" />
+                    </ControlTemplate>
+                </Setter>
+            </Style>
+            <Style Selector="Button.GalleryAction">
+                <Setter Property="Width" Value="26" />
+                <Setter Property="Height" Value="26" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Margin" Value="5" />
+                <Setter Property="Background" Value="#99000000" />
+                <Setter Property="Foreground" Value="White" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <ContentPresenter Background="{TemplateBinding Background}"
+                                          CornerRadius="6"
+                                          Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </ControlTemplate>
+                </Setter>
+            </Style>
+            <Style Selector="Button.GalleryAction:pointerover">
+                <Setter Property="Background" Value="#C0000000" />
+            </Style>
+            <Style Selector="Button.GalleryAction:pressed">
+                <Setter Property="Background" Value="#DF000000" />
             </Style>
             <Style Selector="ListBox#_Categories ListBoxItem:pointerover">
                 <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
@@ -425,20 +516,16 @@
                 Background="Transparent" />
         <Grid Grid.ColumnSpan="2" Height="54" ColumnDefinitions="Auto,*,Auto">
             <Border x:Name="_DragArea"
+                    IsVisible="{OnPlatform Default=False,
+                                           macOS=True}"
                     Width="144"
                     Background="Transparent"
-                    WindowDecorationProperties.ElementRole="TitleBar">
-                <TextBlock IsVisible="{OnPlatform Default=True,
-                                                  macOS=False}"
-                           Text="{x:Static i18n:Strings.ClipboardHistory}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           FontSize="14"
-                           FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis"
-                           Margin="8,0" />
-            </Border>
-            <Grid Grid.Column="1" x:Name="_SearchArea" VerticalAlignment="Center">
+                    WindowDecorationProperties.ElementRole="TitleBar" />
+            <Grid Grid.Column="1"
+                  x:Name="_SearchArea"
+                  VerticalAlignment="Center"
+                  Margin="{OnPlatform Default='10,0,0,0',
+                                      macOS=0}">
                 <TextBox x:Name="_SearchTextBox"
                          Padding="34,6,8,6"
                          CornerRadius="10"
@@ -573,7 +660,7 @@
               Grid.Row="1"
               Grid.RowSpan="2"
               Width="144"
-              RowDefinitions="*,38,Auto"
+              RowDefinitions="*,Auto,Auto"
               Margin="0,0,0,8">
             <ListBox x:Name="_Categories"
                      ItemsSource="{Binding Filters.Categories.Options}"
@@ -656,7 +743,49 @@
                 </Border>
             </Canvas>
 
-            <Button Grid.Row="1"
+            <Grid Grid.Row="1" Margin="9,4,9,0" IsVisible="{Binding Filters.Categories.ShowTransfersButton}">
+                <Border CornerRadius="8" Background="{DynamicResource HistoryActiveCategory}" IsVisible="{Binding Filters.Categories.IsTransferring}" />
+                <Button Classes="HistoryAction"
+                        HorizontalAlignment="Stretch"
+                        Width="NaN"
+                        Height="34"
+                        Padding="9,0"
+                        HorizontalContentAlignment="Stretch"
+                        Command="{Binding Filters.Categories.ShowTransfersCommand}"
+                        x:Name="_Transfers"
+                        ToolTip.Tip="{x:Static i18n:Strings.HistoryFilterTransferring}"
+                        AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterTransferring}">
+                    <Grid ColumnDefinitions="20,*">
+                        <Viewbox Width="16" Height="16">
+                            <Path Width="24"
+                                  Height="24"
+                                  Stretch="None"
+                                  Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                                  StrokeLineCap="Round"
+                                  StrokeJoin="Round"
+                                  StrokeThickness="1.8"
+                                  Data="{Binding Filters.Categories.Transfers.IconPath}" />
+                        </Viewbox>
+                        <TextBlock Grid.Column="1"
+                                   Classes="CategoryLabel"
+                                   Text="{x:Static i18n:Strings.HistoryFilterTransferring}"
+                                   Margin="8,0,0,0"
+                                   FontSize="13"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Button>
+                <Viewbox Margin="0,-4,-6,0"
+                         MaxWidth="26"
+                         MaxHeight="16"
+                         IsHitTestVisible="False"
+                         HorizontalAlignment="Right"
+                         VerticalAlignment="Top"
+                         IsVisible="{Binding Transfers.HasActiveTransfers}">
+                    <ui:FAInfoBadge Value="{Binding Transfers.ActiveCount}" />
+                </Viewbox>
+            </Grid>
+            <Button Grid.Row="2"
                     Margin="9,4,9,0"
                     Classes="HistoryAction"
                     HorizontalAlignment="Stretch"
@@ -683,34 +812,6 @@
                                TextTrimming="CharacterEllipsis" />
                 </Grid>
             </Button>
-            <Grid Grid.Row="2" Margin="9,4,9,0" IsVisible="{Binding Filters.Categories.ShowTransfersButton}">
-                <Border CornerRadius="8" Background="{DynamicResource HistoryActiveCategory}" IsVisible="{Binding Filters.Categories.IsTransferring}" />
-                <Button Classes="HistoryAction"
-                        HorizontalAlignment="Stretch"
-                        Width="NaN"
-                        Height="34"
-                        Padding="9,0"
-                        HorizontalContentAlignment="Stretch"
-                        Command="{Binding Filters.Categories.ShowTransfersCommand}"
-                        x:Name="_Transfers"
-                        ToolTip.Tip="{x:Static i18n:Strings.HistoryFilterTransferring}"
-                        AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterTransferring}">
-                    <Grid ColumnDefinitions="20,*">
-                        <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                       Glyph="{Binding Filters.Categories.Transfers.Glyph}"
-                                       FontSize="15"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1"
-                                   Classes="CategoryLabel"
-                                   Text="{x:Static i18n:Strings.HistoryFilterTransferring}"
-                                   Margin="8,0,0,0"
-                                   FontSize="13"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                    </Grid>
-                </Button>
-            </Grid>
         </Grid>
         <Grid x:Name="_TagBar"
               Grid.Row="1"

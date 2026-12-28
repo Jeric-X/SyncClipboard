@@ -20,6 +20,7 @@ public sealed record HistoryCategoryOption(HistoryFilterType Kind, string Name, 
     {
         HistoryFilterType.Text => HugeiconsEmbeddedIconProvider.GetPathData(EmbeddedIconCategory.Text),
         HistoryFilterType.Image => HugeiconsEmbeddedIconProvider.GetPathData(EmbeddedIconCategory.Image),
+        HistoryFilterType.Transferring => "M7,21 V3 M2,8 L7,3 L12,8 M17,3 V21 M12,16 L17,21 L22,16",
         _ => null
     };
     public bool HasGlyph => Glyph.Length > 0;
@@ -61,7 +62,7 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     }
 
     public ObservableCollection<HistoryCategoryOption> Options { get; private set; }
-    public HistoryCategoryOption Transfers { get; } = new(HistoryFilterType.Transferring, Strings.HistoryFilterTransferring, "\uE895");
+    public HistoryCategoryOption Transfers { get; } = new(HistoryFilterType.Transferring, Strings.HistoryFilterTransferring, "");
 
     [ObservableProperty]
     private bool showTransfersButton;

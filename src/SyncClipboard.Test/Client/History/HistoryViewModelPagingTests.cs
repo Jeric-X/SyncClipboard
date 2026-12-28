@@ -577,6 +577,41 @@ public class HistoryViewModelPagingTests
     }
 
     [TestMethod]
+    public async Task TransferBadgeCountsDistinctQueuedTasksOutsideTheCurrentCategoryAndClearsOnCancellation()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        fixture.SetFilterWithoutReload(HistoryFilterType.Image);
+        var queue = fixture.PauseTransfers();
+        var transfers = fixture.ViewModel.Transfers;
+        var upload = new TextProfile("upload");
+        await queue.EnqueueUpload(upload, ct: token);
+        await queue.EnqueueUpload(upload, ct: token);
+        await fixture.ReloadAsync();
+        Assert.IsEmpty(fixture.Records);
+        Assert.AreEqual(1, transfers.ActiveCount);
+        Assert.IsTrue(transfers.HasActiveTransfers);
+
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var empty = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transfers.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(transfers.ActiveCount))
+                return;
+            if (transfers.ActiveCount == 2)
+                both.TrySetResult();
+            if (transfers.ActiveCount == 0)
+                empty.TrySetResult();
+        };
+        await queue.EnqueueDownload(new TextProfile("download"), ct: token);
+        await both.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        queue.ClearQueue();
+        await empty.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        Assert.IsFalse(transfers.HasActiveTransfers);
+        Assert.IsEmpty(fixture.Records);
+    }
+
+    [TestMethod]
     public async Task FilePreviewUsesOriginalExtensionBeforeDownloadAndIgnoresTitleAndGroupSuffixes()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
@@ -699,6 +734,15 @@ public class HistoryViewModelPagingTests
         }
 
         public void ObserveHistoryUpdates() => Manager.HistoryUpdated += ViewModel.Browser.RecordEntityUpdated;
+
+        public HistoryTransferQueue PauseTransfers()
+        {
+            var queue = services.GetRequiredService<HistoryTransferQueue>();
+            SetField(queue, "_isQueueStopped", true);
+            Dispatcher.Setup(value => value.RunOnMainThreadAsync(It.IsAny<Func<Task>>()))
+                .Returns<Func<Task>>(action => action());
+            return queue;
+        }
 
         public void SetServer(IRemoteClipboardServer server)
         {
