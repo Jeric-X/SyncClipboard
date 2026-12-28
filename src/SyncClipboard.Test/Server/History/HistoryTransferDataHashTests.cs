@@ -636,16 +636,12 @@ public class HistoryTransferDataHashTests
         var second = await UploadFile(controller, "second", token);
 
         const string userId = HistoryService.HARD_CODED_USER_ID;
-        using (var lease = fixture.Uploads.Acquire(userId, "same.bin", first.TransferDataHash, token))
-        {
-            Assert.IsNotNull(lease);
-            var legacy = second with { TransferDataHash = null };
-            Assert.IsInstanceOfType<ConflictObjectResult>(await controller.PutSyncProfile(legacy, token));
-            Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.PutSyncProfile(first, token));
-            Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(second, token));
-        }
-
-        Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(first, token));
+        using var lease = fixture.Uploads.Acquire(userId, "same.bin", first.TransferDataHash, token);
+        Assert.IsNotNull(lease);
+        var legacy = second with { TransferDataHash = null };
+        Assert.IsInstanceOfType<ConflictObjectResult>(await controller.PutSyncProfile(legacy, token));
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.PutSyncProfile(first, token));
+        Assert.IsInstanceOfType<OkResult>(await controller.PutSyncProfile(second, token));
     }
 
     [TestMethod]
@@ -749,8 +745,10 @@ public class HistoryTransferDataHashTests
         var first = fixture.CreateController(new TestHubContext(), cache, token);
         var second = fixture.CreateController(new TestHubContext(), cache, token);
         var dto = await UploadFile(first, "original", token);
-        var invalid = dto with { Hash = new string('B', 64) };
+        var rejected = await UploadFile(second, "rejected", token);
+        var invalid = rejected with { Hash = new string('B', 64) };
         Assert.IsInstanceOfType<BadRequestObjectResult>(await second.PutSyncProfile(invalid, token));
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await second.PutSyncProfile(rejected, token));
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var body = new PausedUpload("partial"u8.ToArray());
         second.Request.Body = body;
@@ -764,7 +762,7 @@ public class HistoryTransferDataHashTests
     }
 
     [TestMethod]
-    public async Task PendingFiles_ExpireFiveMinutesAfterReceiptEvenAfterFailedValidation()
+    public async Task PendingFiles_ExpireFiveMinutesAfterReceipt()
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await TestFixture.CreateAsync(token);
@@ -775,8 +773,6 @@ public class HistoryTransferDataHashTests
         var current = await UploadFile(controller, "current", token);
         var legacy = current with { TransferDataHash = null };
         Assert.IsInstanceOfType<ConflictObjectResult>(await controller.PutSyncProfile(legacy, token));
-        var wrongProfile = old with { Hash = new string('A', 64) };
-        Assert.IsInstanceOfType<BadRequestObjectResult>(await controller.PutSyncProfile(wrongProfile, token));
 
         fixture.Clock.Now = fixture.Clock.Now.AddTicks(1);
         Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.PutSyncProfile(old, token));

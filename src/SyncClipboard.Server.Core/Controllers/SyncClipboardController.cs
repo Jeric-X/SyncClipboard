@@ -104,8 +104,15 @@ public class SyncClipboardController(
             return BadRequest();
         }
 
-        await _uploads.UploadAsync(User.GetUserId(), fileName, Request.Body, token);
-        return Ok();
+        try
+        {
+            await _uploads.UploadAsync(User.GetUserId(), fileName, Request.Body, token, _historyService.UploadUsage);
+            return Ok();
+        }
+        catch (HistoryQuotaException ex)
+        {
+            return ex.ToResult();
+        }
     }
 
     [SkipRequestLogging]
@@ -149,6 +156,9 @@ public class SyncClipboardController(
 
             if (profile != null)
             {
+                if (dto is { HasData: true, DataName: { } name, TransferDataHash: { } hash } && !InvalidFileName(name))
+                    _uploads.DiscardDuplicate(User.GetUserId(), name, hash, token);
+
                 await SaveAndNotifyCurrentProfile(profile, token);
                 return Ok();
             }
