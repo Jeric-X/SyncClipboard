@@ -131,12 +131,6 @@
                 </Canvas>
             </Grid>
         </Border>
-        <CheckBox x:Name="_Transfers"
-                  IsChecked="{Binding ShowTransfers, Mode=TwoWay}"
-                  HorizontalAlignment="Stretch"
-                  Margin="40,0,0,0"
-                  Click="Visibility_Click"
-                  Content="{x:Static i18n:Strings.HistoryFilterTransferring}" />
         <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryFallback}"
                    FontSize="12"
                    Opacity="0.7"

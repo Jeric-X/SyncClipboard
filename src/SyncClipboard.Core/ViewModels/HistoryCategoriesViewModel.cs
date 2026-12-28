@@ -55,17 +55,12 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     {
         this.config = config;
         this.changed = changed;
-        var settings = config.GetConfig<HistoryWindowConfig>();
-        Options = VisibleOptions(settings);
+        Options = VisibleOptions(config.GetConfig<HistoryWindowConfig>());
         selected = DefaultOption;
-        showTransfersButton = IsShown(Transfers, settings);
     }
 
     public ObservableCollection<HistoryCategoryOption> Options { get; private set; }
     public HistoryCategoryOption Transfers { get; } = new(HistoryFilterType.Transferring, Strings.HistoryFilterTransferring, "");
-
-    [ObservableProperty]
-    private bool showTransfersButton;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsImageOnly))]
@@ -135,7 +130,6 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     {
         var previous = Options;
         Options = VisibleOptions(settings);
-        ShowTransfersButton = IsShown(Transfers, settings);
         var current = ResolveSelection(previous, preferNeighbor);
         OnPropertyChanged(nameof(Options));
         if (Selected == current)
@@ -146,7 +140,7 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
 
     private HistoryCategoryOption ResolveSelection(ObservableCollection<HistoryCategoryOption> previous, bool preferNeighbor)
     {
-        if (IsTransferring && ShowTransfersButton)
+        if (IsTransferring)
             return Transfers;
 
         var visible = Options.ToDictionary(item => item.OrderKey);
@@ -175,12 +169,10 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
         Persist(settings with { CategoryOrder = order });
     }
 
-    internal void SaveLayout(IReadOnlyList<HistoryCategoryRow> rows, bool showTransfers)
+    internal void SaveLayout(IReadOnlyList<HistoryCategoryRow> rows)
     {
         var hidden = rows.Where(row => !row.IsShown && row.Option.Kind != HistoryFilterType.Starred)
-            .Select(row => row.Option.OrderKey).ToList();
-        if (!showTransfers)
-            hidden.Add(Transfers.OrderKey);
+            .Select(row => row.Option.OrderKey);
         var settings = config.GetConfig<HistoryWindowConfig>() with
         {
             CategoryOrder = [.. rows.Select(row => row.Option.OrderKey)],

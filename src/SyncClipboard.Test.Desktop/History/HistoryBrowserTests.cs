@@ -96,7 +96,7 @@ public class HistoryBrowserTests
     [TestMethod]
     [DataRow(512)]
     [DataRow(850)]
-    public async Task RowActionsAppearToTheLeftWithoutMovingTheTime(int width)
+    public async Task RowActionsOnlyAppearOnHoverWithoutMovingTheTime(int width)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -123,12 +123,21 @@ public class HistoryBrowserTests
 
                 list.SelectedItem = record;
                 window.UpdateLayout();
+                Assert.IsFalse(actions.IsEffectivelyVisible);
+                window.MouseMove(row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value);
+                window.UpdateLayout();
                 Assert.IsTrue(actions.IsEffectivelyVisible);
                 Assert.IsLessThan(position.X, actions.TranslatePoint(new Point(actions.Bounds.Width, 0), list)!.Value.X);
                 Assert.AreEqual(position, time.TranslatePoint(default, list)!.Value);
-                list.SelectedIndex = 0;
+                window.MouseMove(default);
                 window.UpdateLayout();
                 Assert.IsFalse(actions.IsEffectivelyVisible);
+                Assert.AreSame(record, list.SelectedItem);
+
+                list.SelectedIndex = 0;
+                window.MouseMove(row.TranslatePoint(new Rect(row.Bounds.Size).Center, window)!.Value);
+                window.UpdateLayout();
+                Assert.IsTrue(actions.IsEffectivelyVisible);
                 Assert.AreEqual(position, time.TranslatePoint(default, list)!.Value);
             }
             finally
@@ -256,6 +265,61 @@ public class HistoryBrowserTests
                 window.Close();
             }
             return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task SidebarKeepsIconsAndInitialsOnTheSameAxisWhenExpandingAndCollapsing()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        var model = fixture.ViewModel;
+        var editor = model.Filters.CreateCategoryEditor();
+        editor.Name = "Project";
+        Assert.IsTrue(editor.TrySave(), editor.Error);
+        await fixture.ReloadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(() =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(model, fixture.Logger.Object) { Width = 600, Height = 530 };
+            try
+            {
+                window.Show();
+                var sidebar = window.FindControl<Grid>("_Sidebar")!;
+                var list = window.FindControl<ListBox>("_Categories")!;
+                var transfers = window.FindControl<Button>("_Transfers")!;
+                var manage = window.FindControl<Button>("_ManageCategories")!;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var axis = sidebar.Bounds.Width / 2;
+                foreach (var width in new[] { 600, 850, 600 })
+                {
+                    window.Width = width;
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    var compact = width == 600;
+                    var categories = list.GetRealizedContainers().ToArray();
+                    Assert.IsTrue(categories.Any(item => item.DataContext is HistoryCategoryOption { IsCustom: true }));
+                    Assert.IsTrue(categories.Any(item => item.DataContext is HistoryCategoryOption { IsCustom: false }));
+                    foreach (var item in categories.Append(transfers).Append(manage))
+                    {
+                        var icon = item.GetVisualDescendants().OfType<Control>()
+                            .Single(child => (child is FAFontIcon or Viewbox) && child.IsEffectivelyVisible);
+                        var x = icon.TranslatePoint(new Rect(icon.Bounds.Size).Center, sidebar)!.Value.X;
+                        Assert.AreEqual(axis, x, 0.5, $"Off-center icon in {item.DataContext} at width {width}.");
+                        var label = item.GetVisualDescendants().OfType<TextBlock>()
+                            .Single(text => text.Classes.Contains("CategoryLabel"));
+                        Assert.AreEqual(!compact, label.IsEffectivelyVisible);
+                    }
+                }
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
         }, token);
     }
 
@@ -418,8 +482,6 @@ public class HistoryBrowserTests
                 Assert.IsFalse(model.Filters.Categories.Options.Any(option => option.IsCustom));
                 Click(checks.Single(check => check.DataContext is HistoryCategoryRow { Option.Kind: HistoryFilterType.Image }));
                 Assert.IsFalse(model.Filters.Categories.Options.Any(option => option.Kind == HistoryFilterType.Image));
-                Click(dialog.FindControl<CheckBox>("_Transfers")!);
-                Assert.IsFalse(model.Filters.Categories.ShowTransfersButton);
                 var from = list.ContainerFromIndex(2)!.TranslatePoint(new Point(15, 20), owner)!.Value;
                 var to = Center(list.ContainerFromIndex(0)!);
                 owner.MouseDown(from, MouseButton.Left);

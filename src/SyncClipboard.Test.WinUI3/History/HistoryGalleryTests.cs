@@ -1,16 +1,19 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Moq;
 using SyncClipboard.Core;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Test.WinUI3.App;
+using SyncClipboard.WinUI3.Controls;
 using SyncClipboard.WinUI3.Views;
 using Windows.Graphics;
 
@@ -32,30 +35,44 @@ public class HistoryGalleryTests
         await UITestProcess.RunAsync(RunGalleryAsync, TestContext.CancellationTokenSource.Token);
     }
 
-    private static async Task RunGalleryAsync()
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task SidebarKeepsIconsAndInitialsOnTheSameAxisWhenExpandingAndCollapsing()
     {
-        using var fixture = new HistoryControlsFixture();
-        var model = fixture.ViewModel;
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunSidebarAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task HistoryUsesSolidCanvasAndSurfacesInBothThemes()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+        if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+            Assert.Inconclusive("High contrast uses system colors.");
+
+        await UITestProcess.RunAsync(RunThemesAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task SelectedRowOnlyShowsControlsWhileHovered()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunRowAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    private static async Task<FrameworkElement> ShowHistoryAsync(HistoryViewModel model)
+    {
         // Attach before constructing the window to keep the browser on in-memory rows.
-        model.Filters.SelectedFilter = HistoryFilterType.Image;
         model.Attach(Mock.Of<IHistoryWindow>());
-        model.Transfers.EnableSyncHistory = true;
-        var record = new HistoryRecordVM(new HistoryRecord
-        {
-            Type = ProfileType.Image,
-            Hash = new string('A', 64),
-            Title = "Image",
-            Size = 1024,
-            Timestamp = DateTime.UtcNow
-        });
         var services = AppCore.Current.Services;
-        var resources = Application.Current.Resources;
-        resources["IconToggleButtonStyle"] = new Style(typeof(ToggleButton));
-        foreach (var theme in new[] { "Light", "Dark" })
-            resources.ThemeDictionaries[theme] = new ResourceDictionary
-            {
-                ["TitleBarButtonForegroundColor"] = Microsoft.UI.Colors.Black
-            };
+        Application.Current.Resources["IconToggleButtonStyle"] = new Style(typeof(ToggleButton));
 
         var window = (HistoryWindow)services.GetRequiredService<IHistoryWindow>();
         window.AppWindow.Move(new PointInt32(-32000, -32000));
@@ -66,15 +83,120 @@ public class HistoryGalleryTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (!list.IsLoaded || model.Browser.IsReloading)
             await Task.Delay(10, timeout.Token);
-        Assert.IsTrue(model.ShowImageGallery);
-        services.GetRequiredService<HistoryRows>().Mutable.Add(record);
+        return root;
+    }
+
+    private static async Task RunThemesAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        fixture.ViewModel.ShowPreviewPanel = true;
+        var root = (Grid)await ShowHistoryAsync(fixture.ViewModel);
+        var list = (ListView)root.FindName("_ListView");
+        var preview = (PreviewPanel)root.FindName("_PreviewPanel");
+        foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+        {
+            root.RequestedTheme = theme;
+            await Task.Yield();
+            root.UpdateLayout();
+            var light = theme == ElementTheme.Light;
+            AssertSolid(root.Background, light ? (byte)0xF3 : (byte)0x1C);
+            var surface = light ? (byte)0xFF : (byte)0x29;
+            AssertSolid(list.Background, surface);
+            AssertSolid(((Border)preview.Content).Background, surface);
+        }
+
+        static void AssertSolid(Brush brush, byte shade)
+        {
+            Assert.IsInstanceOfType<SolidColorBrush>(brush);
+            Assert.AreEqual(1d, brush.Opacity);
+            Assert.AreEqual(Windows.UI.Color.FromArgb(255, shade, shade, shade), ((SolidColorBrush)brush).Color);
+        }
+    }
+
+    private static async Task RunSidebarAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var model = fixture.ViewModel;
+        var editor = model.Filters.CreateCategoryEditor();
+        editor.Name = "Sample";
+        Assert.IsTrue(editor.TrySave(), editor.Error);
+        var root = await ShowHistoryAsync(model);
+        var sidebar = (Grid)root.FindName("_Sidebar");
+        var categories = (ListView)root.FindName("_Categories");
+        double? compactCenter = null;
+        foreach (var compact in new[] { true, false, true })
+        {
+            model.ShowPreviewPanel = compact;
+            root.UpdateLayout();
+            compactCenter ??= sidebar.ActualWidth / 2;
+            Assert.AreEqual(compact, sidebar.ActualWidth / 2 == compactCenter);
+            var items = categories.Items.Cast<object>().Select(item => (FrameworkElement)categories.ContainerFromItem(item))
+                .Append((Button)root.FindName("_Transfers")).Append((Button)root.FindName("_ManageCategories"));
+            foreach (var item in items)
+            {
+                var icon = Descendants<FrameworkElement>(item).Single(child => (child is FontIcon or Viewbox) && IsVisible(child));
+                var center = icon.TransformToVisual(sidebar).TransformPoint(new Windows.Foundation.Point(icon.ActualWidth / 2, 0));
+                Assert.AreEqual(compactCenter.Value, center.X, 0.5, $"Off-center icon in {item.Name} {item.DataContext}, compact={compact}.");
+            }
+        }
+    }
+
+    private static async Task<HistoryListViewItem> AddSelectedItemAsync(FrameworkElement root, HistoryRecordVM record)
+    {
+        var list = (ListView)root.FindName("_ListView");
+        AppCore.Current.Services.GetRequiredService<HistoryRows>().Mutable.Add(record);
         root.UpdateLayout();
         Assert.AreEqual(1, list.Items.Count);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (list.ContainerFromIndex(0) is not ListViewItem { IsLoaded: true })
             await Task.Delay(10, timeout.Token);
-        var tile = (ListViewItem)list.ContainerFromIndex(0);
         list.SelectedIndex = 0;
         list.UpdateLayout();
+        return (HistoryListViewItem)list.ContainerFromIndex(0);
+    }
+
+    private static async Task RunRowAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var root = await ShowHistoryAsync(fixture.ViewModel);
+        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        {
+            Type = ProfileType.Text, Hash = new string('B', 64), Text = "Sample", Timestamp = DateTime.UtcNow
+        }));
+        var actions = Descendants<RecordControlBar>(row).Single();
+        Assert.IsTrue(row.IsSelected);
+        Assert.IsFalse(IsVisible(actions));
+        row.ShowActions(true);
+        root.UpdateLayout();
+        Assert.IsTrue(IsVisible(actions));
+        row.ShowActions(false);
+        Assert.IsTrue(row.IsSelected);
+        Assert.IsFalse(IsVisible(actions));
+    }
+
+    private static async Task RunGalleryAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var model = fixture.ViewModel;
+        model.Filters.SelectedFilter = HistoryFilterType.Image;
+        model.Transfers.EnableSyncHistory = true;
+        var root = await ShowHistoryAsync(model);
+        var record = new HistoryRecordVM(new HistoryRecord
+        {
+            Type = ProfileType.Image,
+            Hash = new string('A', 64),
+            Title = "Image",
+            Size = 1024,
+            Timestamp = DateTime.UtcNow
+        });
+        Assert.IsTrue(model.ShowImageGallery);
+        var tile = await AddSelectedItemAsync(root, record);
+        var copy = Descendants<Button>(tile).Single(button => AutomationProperties.GetName(button) == Strings.Copy);
+        Assert.IsFalse(IsVisible(copy));
+        tile.ShowActions(true);
+        Assert.IsTrue(IsVisible(copy));
+        tile.ShowActions(false);
+        Assert.IsFalse(IsVisible(copy));
         var labels = Descendants<TextBlock>(tile).ToArray();
         var size = labels.Single(label => label.Text == "1 KB");
         var time = labels.Single(label => label.Text == record.RelativeTime);
@@ -86,7 +208,7 @@ public class HistoryGalleryTests
         Assert.AreSame(record, upload.CommandParameter);
         record.IsUploading = true;
         record.UploadProgress = 42;
-        list.UpdateLayout();
+        root.UpdateLayout();
         var cancel = Descendants<Button>(tile).Single(button => button.Command == model.Transfers.CancelUploadCommand);
         Assert.AreSame(record, cancel.CommandParameter);
         var ring = (ProgressRing)cancel.Content;

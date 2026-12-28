@@ -15,10 +15,8 @@
         x:Name="_HistoryWindow"
         Title="HistoryWindow"
         mc:Ignorable="d">
-    <Window.SystemBackdrop>
-        <DesktopAcrylicBackdrop />
-    </Window.SystemBackdrop>
     <Grid x:Name="_HistoryWindowGrid"
+          Background="{ThemeResource HistoryCanvas}"
           PreviewKeyDown="Grid_KeyDown"
           PreviewKeyUp="Grid_KeyUp"
           PointerMoved="WindowSpace_PointerMoved"
@@ -174,16 +172,67 @@
                 </Setter>
             </Style>
             <Style x:Key="GalleryButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-                <Setter Property="Width" Value="26" />
-                <Setter Property="Height" Value="26" />
+                <Setter Property="Width" Value="24" />
+                <Setter Property="Height" Value="24" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="Background" Value="#99000000" />
-                <Setter Property="Foreground" Value="White" />
-                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Background" Value="{ThemeResource GalleryButtonFill}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource GalleryButtonStroke}" />
+                <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="IsTabStop" Value="False" />
                 <Setter Property="AllowFocusOnInteraction" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Surface"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}">
+                                <ContentPresenter x:Name="Icon"
+                                                  Content="{TemplateBinding Content}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                                  HorizontalContentAlignment="Center"
+                                                  VerticalContentAlignment="Center">
+                                    <ContentPresenter.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.08" />
+                                    </ContentPresenter.BackgroundTransition>
+                                </ContentPresenter>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Surface.BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                <Setter Target="Icon.Background" Value="#22FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Icon.Background" Value="#24000000" />
+                                                <Setter Target="Icon.Opacity" Value="0.78" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Surface.Opacity" Value="0.55" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
+            <Style x:Key="GalleryStarredButton" TargetType="Button" BasedOn="{StaticResource GalleryButton}">
+                <Setter Property="Background" Value="#352809" />
+                <Setter Property="Foreground" Value="#FFCC4D" />
+                <Setter Property="BorderBrush" Value="#59FFCC4D" />
+            </Style>
+            <converters:BoolToObjectConverter x:Key="GalleryStarStyle" TrueValue="{StaticResource GalleryStarredButton}" FalseValue="{StaticResource GalleryButton}" />
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
             <DataTemplate x:Key="RowTemplate" x:DataType="vms:HistoryRecordVM">
                 <Grid x:Name="HistoryItemContent"
@@ -228,7 +277,7 @@
                             VerticalAlignment="Center"
                             Padding="6,0,0,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Grid Loaded="RowActions_Loaded">
+                            <Grid x:Name="HoverActions" Visibility="Collapsed">
                                 <Grid Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(local:HistoryListModeProxy.Current.IsMultiSelecting), Mode=OneWay}">
                                     <local:RecordControlBar Margin="0,0,8,0" Record="{x:Bind}" Loaded="RecordControlBarLoaded" />
                                 </Grid>
@@ -268,7 +317,7 @@
                 <Grid RowDefinitions="*,28"
                       Height="150"
                       Margin="3"
-                      Background="{ThemeResource ControlFillColorDefaultBrush}"
+                      Background="Transparent"
                       CornerRadius="9"
                       x:Name="HistoryItemContent"
                       DragStarting="Item_DragStarting"
@@ -287,20 +336,20 @@
                                    controls:PreviewImageLoader.FilePath="{x:Bind PreviewImage, Mode=OneWay}"
                                    DragStarting="Item_DragStarting"
                                    CanDrag="True" />
-                            <Grid Margin="5">
+                            <Grid Margin="6">
                                 <Grid.Resources>
-                                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#C0000000" />
-                                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#DD000000" />
-                                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
-                                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+                                    <Style TargetType="FontIcon">
+                                        <Setter Property="FontSize" Value="13" />
+                                        <Setter Property="IsTextScaleFactorEnabled" Value="False" />
+                                    </Style>
                                 </Grid.Resources>
-                                <Button Style="{StaticResource GalleryButton}"
+                                <Button Style="{Binding Stared, Converter={StaticResource GalleryStarStyle}}"
                                         Click="GalleryStar_Click"
                                         HorizontalAlignment="Left"
                                         VerticalAlignment="Top"
                                         AutomationProperties.Name="{x:Bind i18n:Strings.HistoryMultiSelectStar}"
                                         ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryMultiSelectStar}">
-                                    <FontIcon Glyph="{x:Bind vc:ConvertMethod.ToStarIcon(Stared), Mode=OneWay}" FontSize="13" />
+                                    <FontIcon Glyph="{x:Bind vc:ConvertMethod.ToStarIcon(Stared), Mode=OneWay}" />
                                 </Button>
                                 <Border Padding="3,0"
                                         Background="{ThemeResource ControlSolidFillColorDefaultBrush}"
@@ -326,7 +375,7 @@
                                             CommandParameter="{x:Bind}"
                                             AutomationProperties.Name="{x:Bind i18n:Strings.Download}"
                                             ToolTipService.ToolTip="{x:Bind i18n:Strings.Download}">
-                                        <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                        <FontIcon Glyph="&#xE896;" />
                                     </Button>
                                     <Button x:Name="GalleryUpload"
                                             x:Load="{x:Bind ShowUploadButton, Mode=OneWay}"
@@ -335,7 +384,7 @@
                                             CommandParameter="{x:Bind}"
                                             AutomationProperties.Name="{x:Bind i18n:Strings.Upload}"
                                             ToolTipService.ToolTip="{x:Bind i18n:Strings.Upload}">
-                                        <FontIcon Glyph="&#xE898;" FontSize="14" />
+                                        <FontIcon Glyph="&#xE898;" />
                                     </Button>
                                     <Button x:Name="GalleryDownloadProgress"
                                             x:Load="{x:Bind ShowDownloadProgress, Mode=OneWay}"
@@ -346,7 +395,7 @@
                                             ToolTipService.ToolTip="{x:Bind i18n:Strings.CancelDownload}">
                                         <ProgressRing Width="16"
                                                       Height="16"
-                                                      Foreground="White"
+                                                      Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                       IsIndeterminate="{x:Bind IsDownloadPending, Mode=OneWay}"
                                                       Value="{x:Bind DownloadProgress, Mode=OneWay}" />
                                     </Button>
@@ -359,18 +408,21 @@
                                             ToolTipService.ToolTip="{x:Bind i18n:Strings.CancelUpload}">
                                         <ProgressRing Width="16"
                                                       Height="16"
-                                                      Foreground="White"
+                                                      Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                                       IsIndeterminate="{x:Bind IsUploadPending, Mode=OneWay}"
                                                       Value="{x:Bind UploadProgress, Mode=OneWay}" />
                                     </Button>
                                 </Grid>
-                                <Grid HorizontalAlignment="Right" VerticalAlignment="Bottom" Loaded="GalleryCopy_Loaded">
+                                <Grid x:Name="HoverActions"
+                                      HorizontalAlignment="Right"
+                                      VerticalAlignment="Bottom"
+                                      Visibility="Collapsed">
                                     <Button Style="{StaticResource GalleryButton}"
                                             Click="GalleryCopy_Click"
                                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(IsLocalFileReady), Mode=OneWay}"
                                             AutomationProperties.Name="{x:Bind i18n:Strings.Copy}"
                                             ToolTipService.ToolTip="{x:Bind i18n:Strings.Copy}">
-                                        <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                                        <FontIcon Glyph="&#xE8C8;" />
                                     </Button>
                                 </Grid>
                             </Grid>
@@ -439,6 +491,12 @@
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
                         Spacing="3">
+                <StackPanel.Resources>
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{ThemeResource HistoryActiveCategoryColor}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="{ThemeResource HistoryActiveCategoryColor}" />
+                    <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="{ThemeResource TextFillColorPrimary}" />
+                    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="{ThemeResource TextFillColorPrimary}" />
+                </StackPanel.Resources>
                 <Button Width="32"
                         Height="32"
                         Command="{x:Bind _viewModel.Browser.RefreshCommand}"
@@ -510,7 +568,6 @@
         </Grid>
         <Grid x:Name="_Sidebar"
               Background="Transparent"
-              PointerPressed="WindowSpace_PointerPressed"
               Grid.Row="1"
               Grid.RowSpan="2"
               Width="144"
@@ -532,11 +589,16 @@
                 <ListView.Resources>
                     <!--  The native indicator can stick to a reordered item. Use the selection background as on Avalonia.  -->
                     <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="{ThemeResource HistoryActiveCategoryColor}" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="{ThemeResource HistoryActiveCategoryColor}" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="{ThemeResource HistoryActiveCategoryColor}" />
+                    <StaticResource x:Key="ListViewItemForegroundSelected" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ListViewItemForegroundSelectedPointerOver" ResourceKey="AccentTextFillColorPrimaryBrush" />
                 </ListView.Resources>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                         <Setter Property="MinWidth" Value="0" />
-                        <Setter Property="Padding" Value="10,0" />
+                        <Setter Property="Padding" Value="12,0" />
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                         <Setter Property="AllowFocusOnInteraction" Value="False" />
                     </Style>
@@ -550,7 +612,7 @@
                             <Border CornerRadius="6"
                                     Width="20"
                                     Height="20"
-                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    Background="{ThemeResource HistoryActiveCategory}"
                                     Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(IsCustom)}">
                                 <Viewbox MaxWidth="17"
                                          MaxHeight="18"
@@ -563,7 +625,7 @@
                                 <Path Width="24"
                                       Height="24"
                                       Stretch="None"
-                                      Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                      Stroke="{Binding Foreground, ElementName=CategoryLabel}"
                                       StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round"
                                       StrokeStartLineCap="Round"
@@ -575,7 +637,8 @@
                                       FontSize="16"
                                       VerticalAlignment="Center"
                                       HorizontalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
+                            <TextBlock x:Name="CategoryLabel"
+                                       Grid.Column="1"
                                        Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(local:HistoryListModeProxy.Current.ShowLabels), Mode=OneWay}"
                                        Text="{x:Bind Name, Mode=OneWay}"
                                        Margin="9,0,0,0"
@@ -588,12 +651,12 @@
                 </ListView.ItemTemplate>
             </ListView>
 
-            <Grid Grid.Row="1" Margin="9,4,9,0" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.Categories.ShowTransfersButton), Mode=OneWay}">
-                <Border CornerRadius="8" Background="{ThemeResource SubtleFillColorTertiaryBrush}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.Categories.IsTransferring), Mode=OneWay}" />
+            <Grid Grid.Row="1" Margin="7,4,7,0">
+                <Border CornerRadius="8" Background="{ThemeResource HistoryActiveCategory}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.Categories.IsTransferring), Mode=OneWay}" />
                 <Button HorizontalAlignment="Stretch"
                         Width="Auto"
                         Height="34"
-                        Padding="9,0"
+                        Padding="12,0"
                         HorizontalContentAlignment="Stretch"
                         Command="{x:Bind _viewModel.Filters.Categories.ShowTransfersCommand}"
                         x:Name="_Transfers"
@@ -631,11 +694,11 @@
                 </Viewbox>
             </Grid>
             <Button Grid.Row="2"
-                    Margin="9,4,9,0"
+                    Margin="7,4,7,0"
                     HorizontalAlignment="Stretch"
                     Width="Auto"
                     Height="34"
-                    Padding="9,0"
+                    Padding="12,0"
                     HorizontalContentAlignment="Stretch"
                     Click="Category_Click"
                     x:Name="_ManageCategories"
@@ -656,10 +719,10 @@
                 </Grid>
             </Button>
         </Grid>
-        <Grid Grid.Row="1"
+        <Grid x:Name="_TagBar"
+              Grid.Row="1"
               Grid.Column="1"
               Padding="0,0,12,8"
-              PointerPressed="WindowSpace_PointerPressed"
               ColumnDefinitions="*,Auto"
               Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.HasTagFilters), Mode=OneWay}"
               Background="Transparent">
@@ -747,7 +810,7 @@
                                       ItemsPanel="{StaticResource RowsPanel}"
                                       ItemTemplate="{StaticResource RowTemplate}"
                                       ItemContainerStyle="{StaticResource RowContainer}"
-                                      Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                      Background="{ThemeResource HistorySurface}"
                                       CornerRadius="12"
                                       Padding="4"
                                       ItemsSource="{x:Bind _viewModel.Browser.HistoryItems, Mode=OneWay}"
@@ -794,7 +857,7 @@
                     Margin="0,8,0,0"
                     Padding="8,3"
                     CornerRadius="12"
-                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    Background="{ThemeResource HistorySurface}"
                     Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Selection.IsMultiSelecting), Mode=OneWay}">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="40">
                     <Button Width="Auto"

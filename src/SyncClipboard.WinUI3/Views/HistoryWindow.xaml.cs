@@ -139,6 +139,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _LoadingProgressRing.IsActive = false;
 
         _PreviewPanel.TitleEditRequested += async record => await EditTitleAsync(record);
+        _Sidebar.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(WindowSpace_PointerPressed), true);
+        _TagBar.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(WindowSpace_PointerPressed), true);
         _TagFilterItems.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(TagFilterScroll_PointerWheelChanged), true);
         _TagFilterScroll.ViewChanged += (_, e) =>
         {
@@ -164,6 +166,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             if (args.WindowActivationState == WindowActivationState.Deactivated)
             {
                 _isActive = false;
+                EndWindowDrag();
                 _listInteraction.CancelPointer();
                 _viewModel.OnLostFocus();
             }
@@ -300,8 +303,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
     private void OnHistoryWindowClosed(object sender, WindowEventArgs args)
     {
-        _listInteraction.CancelPointer();
-        this.AppWindow.Hide();
+        Hide();
         args.Handled = true;
     }
 
@@ -319,6 +321,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         }
 
         _disposed = true;
+        EndWindowDrag();
         _viewModel.Selection.PropertyChanged -= SelectionChanged;
         _listInteraction.Detach();
         Destroy();
@@ -364,6 +367,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             return;
         }
 
+        EndWindowDrag();
         _listInteraction.CancelPointer();
         AppWindow.Hide();
     }
@@ -770,11 +774,11 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         }
     }
 
-    private (uint Id, Point Start)? _windowPress;
+    private (Pointer Pointer, System.Drawing.Point Start, PointInt32 Origin, bool Moving)? _windowDrag;
 
     private void WindowSpace_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_windowPress is not null || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
+        if (_windowDrag is not null || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
             return;
 
         var point = e.GetCurrentPoint(_HistoryWindowGrid);
@@ -789,40 +793,59 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
                 return;
         }
 
-        if (!_HistoryWindowGrid.CapturePointer(e.Pointer))
+        // The cursor may already have moved by the time the queued press is dispatched.
+        var scale = _HistoryWindowGrid.XamlRoot.RasterizationScale;
+        var cursor = new System.Drawing.Point((int)Math.Round(point.Position.X * scale), (int)Math.Round(point.Position.Y * scale));
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (!User32Interop.ClientToScreen(hwnd, ref cursor) || !_HistoryWindowGrid.CapturePointer(e.Pointer))
             return;
 
-        _windowPress = (e.Pointer.PointerId, point.Position);
+        _windowDrag = (e.Pointer, cursor, AppWindow.Position, false);
         e.Handled = true;
     }
 
     private void WindowSpace_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_windowPress is not { } press || press.Id != e.Pointer.PointerId)
+        if (_windowDrag is not { } drag || drag.Pointer.PointerId != e.Pointer.PointerId)
             return;
 
-        var point = e.GetCurrentPoint(_HistoryWindowGrid);
-        if (!point.Properties.IsLeftButtonPressed)
+        if (!e.GetCurrentPoint(_HistoryWindowGrid).Properties.IsLeftButtonPressed || !User32Interop.GetCursorPos(out var cursor))
         {
-            WindowSpace_EndPress(sender, e);
+            EndWindowDrag();
             return;
         }
 
-        if (Math.Abs(point.Position.X - press.Start.X) < 4 && Math.Abs(point.Position.Y - press.Start.Y) < 4)
-            return;
-
-        WindowSpace_EndPress(sender, e);
+        // Keep capture for the entire gesture. Client coordinates change as the window moves.
         e.Handled = true;
-        this.BeginWindowMove();
+        var dx = cursor.X - drag.Start.X;
+        var dy = cursor.Y - drag.Start.Y;
+        if (!drag.Moving)
+        {
+            var threshold = 4 * _HistoryWindowGrid.XamlRoot.RasterizationScale;
+            if (Math.Abs(dx) < threshold && Math.Abs(dy) < threshold)
+                return;
+            drag.Moving = true;
+            _windowDrag = drag;
+        }
+
+        var target = new PointInt32(drag.Origin.X + dx, drag.Origin.Y + dy);
+        if (target != AppWindow.Position)
+            AppWindow.Move(target);
     }
 
     private void WindowSpace_EndPress(object sender, PointerRoutedEventArgs e)
     {
-        if (_windowPress?.Id != e.Pointer.PointerId)
+        if (_windowDrag?.Pointer.PointerId == e.Pointer.PointerId)
+            EndWindowDrag();
+    }
+
+    private void EndWindowDrag()
+    {
+        if (_windowDrag is not { } drag)
             return;
 
-        _windowPress = null;
-        _HistoryWindowGrid.ReleasePointerCapture(e.Pointer);
+        _windowDrag = null;
+        _HistoryWindowGrid.ReleasePointerCapture(drag.Pointer);
     }
 
     private void SetNonClientPointerSource()
@@ -1006,12 +1029,6 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         });
         BindVisibilityOutsidePreview(tags);
     }
-
-    private void RowActions_Loaded(object sender, RoutedEventArgs _) =>
-        Controls.HistoryListViewItem.AttachActions((FrameworkElement)sender, showWhenSelected: true);
-
-    private void GalleryCopy_Loaded(object sender, RoutedEventArgs _) =>
-        Controls.HistoryListViewItem.AttachActions((FrameworkElement)sender, showWhenSelected: false);
 
     private void RecordControlBarLoaded(object sender, RoutedEventArgs _)
     {

@@ -42,10 +42,10 @@ public class HistoryCategoryTests
         Assert.IsTrue(editor.TrySave(), editor.Error);
         var rows = categories.CreateRows();
         rows.Move(rows.Count - 1, 1);
-        categories.SaveLayout(rows, true);
+        categories.SaveLayout(rows);
         rows[1].IsShown = false;
         rows[0].IsShown = false;
-        categories.SaveLayout(rows, false);
+        categories.SaveLayout(rows);
         Assert.AreEqual(HistoryFilterType.Text, categories.Selected.Kind);
         categories.Navigate(-1);
         Assert.AreEqual(HistoryFilterType.File, categories.Selected.Kind);
@@ -53,7 +53,6 @@ public class HistoryCategoryTests
         categories.SaveOrder();
 
         var reopened = new HistoryCategoriesViewModel(new ConfigBase(fixture.RuntimeConfig.Path), () => { });
-        Assert.IsFalse(reopened.ShowTransfersButton);
         Assert.AreEqual(HistoryFilterType.Link, reopened.Selected.Kind);
         rows = reopened.CreateRows();
         Assert.IsFalse(rows[1].IsShown);
@@ -65,11 +64,10 @@ public class HistoryCategoryTests
         rows = reopened.CreateRows();
         foreach (var row in rows)
             row.IsShown = false;
-        reopened.SaveLayout(rows, true);
+        reopened.SaveLayout(rows);
         Assert.AreEqual(HistoryFilterType.All, reopened.Options.Single().Kind);
-        Assert.IsTrue(reopened.ShowTransfersButton);
         rows[1].IsShown = true;
-        reopened.SaveLayout(rows, true);
+        reopened.SaveLayout(rows);
         Assert.AreEqual("Work links", reopened.Options.Single().Name);
         Assert.AreEqual(reopened.Options.Single(), reopened.Selected);
     }
@@ -272,13 +270,12 @@ public class HistoryCategoryTests
         var rule = new HistoryCategory(Guid.NewGuid(), "Projects", ProfileTypeFilter.Text, [], false);
         fixture.RuntimeConfig.SetConfig(new HistoryWindowConfig { Categories = [rule] });
         var categories = new HistoryCategoriesViewModel(new ReadOnlyConfig(fixture.RuntimeConfig.Path), () => { });
-        var manager = new HistoryCategoryManagerViewModel(categories) { ShowTransfers = false };
+        var manager = new HistoryCategoryManagerViewModel(categories);
         foreach (var row in manager.Rows)
             row.IsShown = false;
         manager.Rows.Move(0, 1);
         manager.SaveLayout();
         Assert.IsFalse(string.IsNullOrEmpty(manager.Error));
-        Assert.IsTrue(manager.ShowTransfers);
         Assert.IsFalse(manager.ShowFallback);
         Assert.AreEqual(HistoryFilterType.All, manager.Rows[0].Option.Kind);
         Assert.IsTrue(manager.Rows[0].IsShown);

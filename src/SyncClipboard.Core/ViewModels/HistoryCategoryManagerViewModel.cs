@@ -28,22 +28,18 @@ public sealed partial class HistoryCategoryManagerViewModel(HistoryCategoriesVie
     private ObservableCollection<HistoryCategoryRow> rows = categories.CreateRows();
 
     [ObservableProperty]
-    private bool showTransfers = categories.ShowTransfersButton;
-
-    [ObservableProperty]
     private string error = string.Empty;
 
     public void SaveLayout()
     {
         try
         {
-            categories.SaveLayout(Rows, ShowTransfers);
+            categories.SaveLayout(Rows);
             Error = string.Empty;
         }
         catch (IOException ex)
         {
             Rows = categories.CreateRows();
-            ShowTransfers = categories.ShowTransfersButton;
             Error = ex.Message;
         }
         OnPropertyChanged(nameof(ShowFallback));

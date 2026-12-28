@@ -21,20 +21,6 @@ public static partial class WindowExtention
     [LibraryImport("User32.dll", EntryPoint = "SendMessageW", SetLastError = true)]
     private static partial int SendMessage(nint hWnd, uint msg, nint wParam, nint lParam);
 
-    [LibraryImport("User32.dll")]
-    private static partial int ReleaseCapture();
-
-    internal static void BeginWindowMove(this Window window)
-    {
-        const uint WM_NCLBUTTONDOWN = 0x00A1;
-        const int HTCAPTION = 2;
-        if (!User32Interop.GetCursorPos(out var point))
-            return;
-        var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        _ = ReleaseCapture();
-        _ = SendMessage(handle, WM_NCLBUTTONDOWN, HTCAPTION, (point.X & 0xffff) | (point.Y << 16));
-    }
-
     public const int WM_SETICON = 0x0080;
 
     [LibraryImport("User32.dll", EntryPoint = nameof(MonitorFromPoint), SetLastError = true)]
@@ -146,9 +132,13 @@ public static partial class WindowExtention
     {
         void ChangeTitleBarButtonForegroundColor(FrameworkElement sender, object? _)
         {
+            // Detaching themed content can raise ActualThemeChanged after the native window closes.
+            if (window.AppWindow?.TitleBar is not { } titleBar)
+                return;
+
             var actualTheme = sender.ActualTheme.ToString();
             var themeResource = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[actualTheme];
-            window.AppWindow.TitleBar.ButtonForegroundColor = (Color)themeResource["TitleBarButtonForegroundColor"];
+            titleBar.ButtonForegroundColor = (Color)themeResource["TitleBarButtonForegroundColor"];
         }
 
         ChangeTitleBarButtonForegroundColor((FrameworkElement)window.Content, null);

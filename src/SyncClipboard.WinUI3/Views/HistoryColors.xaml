@@ -1,0 +1,26 @@
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="HistoryCanvas" Color="#F3F3F3" />
+            <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
+            <Color x:Key="HistoryActiveCategoryColor">#E0E0E0</Color>
+            <SolidColorBrush x:Key="GalleryButtonFill" Color="#EEFDFDFD" />
+            <SolidColorBrush x:Key="GalleryButtonStroke" Color="#24000000" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="HistoryCanvas" Color="#1C1C1C" />
+            <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
+            <Color x:Key="HistoryActiveCategoryColor">#404040</Color>
+            <SolidColorBrush x:Key="GalleryButtonFill" Color="#EE252628" />
+            <SolidColorBrush x:Key="GalleryButtonStroke" Color="#33FFFFFF" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="HistoryCanvas" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="HistorySurface" Color="{ThemeResource SystemColorWindowColor}" />
+            <StaticResource x:Key="HistoryActiveCategoryColor" ResourceKey="SystemColorHighlightColor" />
+            <SolidColorBrush x:Key="GalleryButtonFill" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="GalleryButtonStroke" Color="{ThemeResource SystemColorButtonTextColor}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+    <SolidColorBrush x:Key="HistoryActiveCategory" Color="{ThemeResource HistoryActiveCategoryColor}" />
+</ResourceDictionary>

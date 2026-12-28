@@ -11,7 +11,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d">
 
-    <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="12">
+    <Border Background="{ThemeResource HistorySurface}" CornerRadius="12">
         <Grid RowDefinitions="Auto,*,Auto,Auto">
             <Grid ColumnDefinitions="Auto,*,Auto" Margin="16,10,10,4" Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(SelectedItem), Mode=OneWay, FallbackValue=Collapsed}">
                 <Path Width="17"

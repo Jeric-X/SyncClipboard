@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 
 namespace SyncClipboard.WinUI3.Controls;
 
@@ -26,7 +25,7 @@ public sealed class HistoryListView : ListView
         {
             PreviewImageLoader.SetContainerRecycled(args.ItemContainer, args.InRecycleQueue);
             if (args.InRecycleQueue && args.ItemContainer is HistoryListViewItem item)
-                item.ClearHover();
+                item.ShowActions(false);
         };
     }
 
@@ -38,55 +37,19 @@ public sealed class HistoryListView : ListView
 internal sealed class HistoryListViewItem : ListViewItem
 {
     private readonly HistoryListView owner;
-    private FrameworkElement? actions;
-    private bool showWhenSelected;
-    private bool pointerOver;
 
     public HistoryListViewItem(HistoryListView owner)
     {
         this.owner = owner;
         DefaultStyleKey = typeof(ListViewItem);
-        RegisterPropertyChangedCallback(IsSelectedProperty, (_, _) => UpdateActions());
-        PointerEntered += (_, _) =>
-        {
-            pointerOver = true;
-            UpdateActions();
-        };
-        PointerExited += (_, _) => ClearHover();
+        PointerEntered += (_, _) => ShowActions(true);
+        PointerExited += (_, _) => ShowActions(false);
     }
 
-    internal static void AttachActions(FrameworkElement panel, bool showWhenSelected)
+    internal void ShowActions(bool visible)
     {
-        for (var node = VisualTreeHelper.GetParent(panel); node != null; node = VisualTreeHelper.GetParent(node))
-        {
-            if (node is not HistoryListViewItem item)
-                continue;
-
-            item.actions = panel;
-            panel.Unloaded += item.ActionsUnloaded;
-            item.showWhenSelected = showWhenSelected;
-            item.UpdateActions();
-            return;
-        }
-    }
-
-    private void ActionsUnloaded(object sender, RoutedEventArgs _)
-    {
-        ((FrameworkElement)sender).Unloaded -= ActionsUnloaded;
-        if (ReferenceEquals(actions, sender))
-            actions = null;
-    }
-
-    internal void ClearHover()
-    {
-        pointerOver = false;
-        UpdateActions();
-    }
-
-    private void UpdateActions()
-    {
-        if (actions is not null)
-            actions.Visibility = pointerOver || (showWhenSelected && IsSelected) ? Visibility.Visible : Visibility.Collapsed;
+        if (ContentTemplateRoot is FrameworkElement root && root.FindName("HoverActions") is FrameworkElement actions)
+            actions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     protected override void OnPointerPressed(PointerRoutedEventArgs e)
