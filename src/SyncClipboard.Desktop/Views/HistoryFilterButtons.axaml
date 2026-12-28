@@ -1,0 +1,12 @@
+﻿<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{DynamicResource ControlStrokeColorDefault}" />
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="{DynamicResource ControlStrokeColorSecondary}" />
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
+        <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{DynamicResource ControlStrokeColorOnAccentSecondary}" />
+    </Styles.Resources>
+    <Style Selector="ToggleButton.HistoryFilter">
+        <Setter Property="BackgroundSizing" Value="OuterBorderEdge" />
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+</Styles>

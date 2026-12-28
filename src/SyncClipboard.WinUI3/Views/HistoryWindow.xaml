@@ -154,7 +154,7 @@
                 <ItemsWrapGrid Orientation="Horizontal" ItemHeight="162" ItemWidth="160" />
             </ItemsPanelTemplate>
             <Style x:Key="RowContainer" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                <Setter Property="Padding" Value="4,0" />
+                <Setter Property="Padding" Value="12,0,4,0" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             </Style>
             <Style x:Key="GalleryContainer" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -551,7 +551,7 @@
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ShowTagCounts}" IsChecked="{x:Bind _viewModel.Filters.ShowTagCounts, Mode=TwoWay}" />
                             <MenuFlyoutSeparator />
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.SortByLastAccessed}" IsChecked="{x:Bind _viewModel.Filters.SortByLastAccessed, Mode=TwoWay}" />
-                            <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.CompactListWhenPreview}" IsChecked="{x:Bind _viewModel.CompactListWhenPreview, Mode=TwoWay}" />
+                            <MenuFlyoutSubItem x:Name="_ListModeMenu" Text="{x:Bind i18n:Strings.HistoryListMode}" />
                             <MenuFlyoutSeparator />
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.FollowCaretPosition}" IsChecked="{x:Bind _viewModel.Placement.FollowCaretPosition, Mode=TwoWay}" />
                             <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.FollowForegroundWindowScreen}" IsChecked="{x:Bind _viewModel.Placement.FollowForegroundWindowScreen, Mode=TwoWay}" />
@@ -736,10 +736,7 @@
                           VerticalScrollBarVisibility="Auto"
                           VerticalScrollMode="Enabled">
                 <ScrollViewer.Resources>
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorDefault}" />
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{ThemeResource ControlStrokeColorOnAccentDefault}" />
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{ThemeResource ControlStrokeColorOnAccentDefault}" />
+                    <ResourceDictionary Source="ms-appx:///Views/HistoryFilterButtons.xaml" />
                 </ScrollViewer.Resources>
                 <ItemsControl x:Name="_TagFilterItems" ItemsSource="{x:Bind _viewModel.Filters.TagOptions, Mode=OneWay}" LayoutUpdated="TagFilterItems_LayoutUpdated">
                     <ItemsControl.ItemsPanel>
@@ -750,12 +747,11 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:HistoryTagFilter">
                             <ToggleButton Content="{x:Bind Text, Mode=OneWay}"
-                                          Style="{StaticResource DefaultToggleButtonStyle}"
+                                          Style="{StaticResource HistoryFilterButtonStyle}"
                                           IsTabStop="False"
                                           AllowFocusOnInteraction="False"
                                           IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
                                           Command="{x:Bind SelectCommand}"
-                                          CornerRadius="8"
                                           Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                           Padding="10,4"
                                           Margin="0,0,6,0"

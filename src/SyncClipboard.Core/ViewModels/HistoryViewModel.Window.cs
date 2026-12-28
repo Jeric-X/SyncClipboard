@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Models.UserConfigs;
 
 namespace SyncClipboard.Core.ViewModels;
@@ -139,26 +140,30 @@ public partial class HistoryViewModel
         return true;
     }
 
-    public bool CompactListWhenPreview
+    public HistoryListMode ListMode
     {
-        get => runtimeConfig.GetConfig<HistoryWindowConfig>().CompactListWhenPreview;
+        get => runtimeConfig.GetConfig<HistoryWindowConfig>().ListMode;
         set
         {
-            if (CompactListWhenPreview == value)
+            var settings = runtimeConfig.GetConfig<HistoryWindowConfig>();
+            if (settings.ListMode == value)
                 return;
 
-            OnPropertyChanging(nameof(CompactListWhenPreview));
-            runtimeConfig.SetConfig(runtimeConfig.GetConfig<HistoryWindowConfig>() with { CompactListWhenPreview = value });
-            OnPropertyChanged(nameof(CompactListWhenPreview));
+            OnPropertyChanging(nameof(ListMode));
+            runtimeConfig.SetConfig(settings with { ListMode = value });
+            OnPropertyChanged(nameof(ListMode));
             OnPropertyChanged(nameof(IsCompactListMode));
             OnPropertyChanged(nameof(ShowImageGallery));
         }
     }
 
-    /// <summary>
-    /// 是否处于紧凑列表模式（CompactListWhenPreview 且 ShowPreviewPanel 都为 true）
-    /// </summary>
-    public bool IsCompactListMode => CompactListWhenPreview && ShowPreviewPanel;
+    public bool IsCompactListMode => ListMode switch
+    {
+        HistoryListMode.SingleLine => true,
+        HistoryListMode.MultiLine => false,
+        _ => ShowPreviewPanel
+    };
+
     public bool ShowImageGallery => Filters.Categories.IsImageOnly && !IsCompactListMode;
 
     /// <summary>
@@ -167,6 +172,13 @@ public partial class HistoryViewModel
     public bool ShowSyncStateIndicator => ShowSyncState && !ShowPreviewPanel;
 
     public double ListItemFontSize => FontScalePercent / 100.0 * 13.0;
+
+    public IReadOnlyList<(HistoryListMode Mode, string Text)> ListModeOptions { get; } =
+    [
+        (HistoryListMode.MultiLine, Strings.HistoryListMultiLine),
+        (HistoryListMode.SingleLine, Strings.HistoryListSingleLine),
+        (HistoryListMode.SingleLineWhenPreview, Strings.HistoryListSingleLineWhenPreview)
+    ];
 
     [RelayCommand]
     public void TogglePreviewPanel()

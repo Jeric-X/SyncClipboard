@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
@@ -9,6 +10,7 @@ using SyncClipboard.Core;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Shared.Profiles;
@@ -55,6 +57,16 @@ public class HistoryGalleryTests
             Assert.Inconclusive("High contrast uses system colors.");
 
         await UITestProcess.RunAsync(RunThemesAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task ListModeMenuControlsSummaryLinesWithAndWithoutPreview()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunListModeAsync, TestContext.CancellationTokenSource.Token);
     }
 
     [TestMethod]
@@ -153,6 +165,37 @@ public class HistoryGalleryTests
         list.SelectedIndex = 0;
         list.UpdateLayout();
         return (HistoryListViewItem)list.ContainerFromIndex(0);
+    }
+
+    private static async Task RunListModeAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var model = fixture.ViewModel;
+        var root = await ShowHistoryAsync(model);
+        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        {
+            Type = ProfileType.Text, Hash = new string('C', 64), Text = "First\r\nSecond", Timestamp = DateTime.UtcNow
+        }));
+        var flyout = (MenuFlyout)((Button)root.FindName("_MenuButton")).Flyout;
+        var menu = flyout.Items.OfType<MenuFlyoutSubItem>().Single(item => item.Text == Strings.HistoryListMode);
+        var options = menu.Items.OfType<RadioMenuFlyoutItem>().ToArray();
+        var summary = Descendants<TextBlock>(row).Single(label => label.Text.Contains("First"));
+        Assert.AreEqual(Strings.HistoryListSingleLineWhenPreview, options.Single(item => item.IsChecked).Text);
+        foreach (var (mode, text) in model.ListModeOptions)
+        {
+            var option = options.Single(item => item.Text == text);
+            new MenuFlyoutItemAutomationPeer(option).Invoke();
+            await Task.Yield();
+            Assert.AreEqual(mode, model.ListMode);
+            Assert.AreSame(option, options.Single(item => item.IsChecked));
+            foreach (var preview in new[] { true, false })
+            {
+                model.ShowPreviewPanel = preview;
+                root.UpdateLayout();
+                var multiple = mode == HistoryListMode.MultiLine || (mode == HistoryListMode.SingleLineWhenPreview && !preview);
+                Assert.AreEqual(multiple, summary.Text.Contains("Second"));
+            }
+        }
     }
 
     private static async Task RunRowAsync()

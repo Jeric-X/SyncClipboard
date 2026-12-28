@@ -19,9 +19,7 @@
     </ContentDialog.Title>
     <StackPanel Spacing="16">
         <StackPanel.Resources>
-            <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{ThemeResource SystemAccentColor}" Opacity="0.08" />
-            <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="AccentTextFillColorPrimaryBrush" />
-            <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{ThemeResource SystemAccentColor}" Opacity="0.6" />
+            <ResourceDictionary Source="ms-appx:///Views/HistoryFilterButtons.xaml" />
         </StackPanel.Resources>
         <TextBox x:Name="_Name"
                  CornerRadius="7"
@@ -33,12 +31,11 @@
         <StackPanel Spacing="8">
             <TextBlock Text="{x:Bind i18n:Strings.HistoryCategoryTypes}" FontWeight="SemiBold" FontSize="13" />
             <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
-                <ToggleButton Style="{StaticResource DefaultToggleButtonStyle}"
+                <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"
                               IsChecked="{Binding Text, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Bind i18n:Strings.HistoryFilterText}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -55,13 +52,12 @@
                         <TextBlock x:Name="TextLabel" Text="{x:Bind i18n:Strings.HistoryFilterText}" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Style="{StaticResource DefaultToggleButtonStyle}"
+                <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"
                               Grid.Column="1"
                               IsChecked="{Binding Link, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Bind i18n:Strings.HistoryFilterLink}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -69,13 +65,12 @@
                         <TextBlock Text="{x:Bind i18n:Strings.HistoryFilterLink}" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Style="{StaticResource DefaultToggleButtonStyle}"
+                <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"
                               Grid.Column="2"
                               IsChecked="{Binding Image, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Bind i18n:Strings.HistoryFilterImage}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -92,13 +87,12 @@
                         <TextBlock x:Name="ImageLabel" Text="{x:Bind i18n:Strings.HistoryFilterImage}" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Style="{StaticResource DefaultToggleButtonStyle}"
+                <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"
                               Grid.Column="3"
                               IsChecked="{Binding File, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Bind i18n:Strings.HistoryFilterFile}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -135,9 +129,8 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <ToggleButton Style="{StaticResource DefaultToggleButtonStyle}"
+                            <ToggleButton Style="{StaticResource HistoryFilterButtonStyle}"
                                           IsChecked="{Binding Selected, Mode=TwoWay}"
-                                          CornerRadius="15"
                                           MinWidth="36"
                                           MaxWidth="220"
                                           Height="30"

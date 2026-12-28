@@ -20,14 +20,7 @@
         <Style Selector="ui|FAContentDialog /template/ Grid#CommandSpace Button">
             <Setter Property="CornerRadius" Value="7" />
         </Style>
-        <Style Selector="ToggleButton:checked:not(:pressed) /template/ ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-        </Style>
-        <Style Selector="ToggleButton:checked:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
-        </Style>
+        <StyleInclude Source="/Views/HistoryFilterButtons.axaml" />
     </ui:FAContentDialog.Styles>
     <ui:FAContentDialog.Title>
         <TextBlock x:Name="_Heading" FontWeight="SemiBold" FontSize="19" />
@@ -43,11 +36,11 @@
         <StackPanel Spacing="8">
             <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryTypes}" FontWeight="SemiBold" FontSize="13" />
             <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
-                <ToggleButton IsChecked="{Binding Text, Mode=TwoWay}"
+                <ToggleButton Classes="HistoryFilter"
+                              IsChecked="{Binding Text, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterText}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -63,12 +56,12 @@
                         <TextBlock Text="{x:Static i18n:Strings.HistoryFilterText}" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Grid.Column="1"
+                <ToggleButton Classes="HistoryFilter"
+                              Grid.Column="1"
                               IsChecked="{Binding Link, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterLink}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -76,12 +69,12 @@
                         <TextBlock Text="{x:Static i18n:Strings.HistoryFilterLink}" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Grid.Column="2"
+                <ToggleButton Classes="HistoryFilter"
+                              Grid.Column="2"
                               IsChecked="{Binding Image, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterImage}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -97,12 +90,12 @@
                         <TextBlock Text="{x:Static i18n:Strings.HistoryFilterImage}" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Grid.Column="3"
+                <ToggleButton Classes="HistoryFilter"
+                              Grid.Column="3"
                               IsChecked="{Binding File, Mode=TwoWay}"
                               AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterFile}"
                               HorizontalAlignment="Stretch"
                               HorizontalContentAlignment="Center"
-                              CornerRadius="8"
                               Height="36"
                               Padding="0">
                     <StackPanel Orientation="Horizontal" Spacing="4">
@@ -139,8 +132,8 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:HistoryCategoryEditorViewModel+Choice">
-                            <ToggleButton IsChecked="{Binding Selected, Mode=TwoWay}"
-                                          CornerRadius="15"
+                            <ToggleButton Classes="HistoryFilter"
+                                          IsChecked="{Binding Selected, Mode=TwoWay}"
                                           MinWidth="36"
                                           MaxWidth="220"
                                           Height="30"

@@ -392,9 +392,6 @@
           ColumnDefinitions="Auto,*"
           Background="{DynamicResource HistoryCanvas}">
         <Grid.Styles>
-            <Style Selector="ToggleButton.HistoryTagPill:not(:checked):not(:pointerover):not(:pressed):not(:disabled)">
-                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-            </Style>
             <Style Selector="Button.HistoryTagOverflow">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
@@ -426,7 +423,7 @@
             </Style>
             <Style Selector="ListBoxItem">
                 <Setter Property="Focusable" Value="False" />
-                <Setter Property="Padding" Value="6,0" />
+                <Setter Property="Padding" Value="8,0,6,0" />
                 <Setter Property="Margin" Value="1,1" />
                 <Setter Property="CornerRadius" Value="9" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -643,7 +640,7 @@
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.ShowTagCounts}" IsChecked="{Binding Filters.ShowTagCounts, Mode=TwoWay}" />
                             <ui:FAMenuFlyoutSeparator />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.SortByLastAccessed}" IsChecked="{Binding Filters.SortByLastAccessed, Mode=TwoWay}" />
-                            <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.CompactListWhenPreview}" IsChecked="{Binding CompactListWhenPreview, Mode=TwoWay}" />
+                            <ui:FAMenuFlyoutSubItem x:Name="_ListModeMenu" Text="{x:Static i18n:Strings.HistoryListMode}" />
                             <ui:FAMenuFlyoutSeparator />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowCaretPosition}" IsChecked="{Binding Placement.FollowCaretPosition, Mode=TwoWay}" />
                             <ui:FAToggleMenuFlyoutItem Text="{x:Static i18n:Strings.FollowForegroundWindowScreen}" IsChecked="{Binding Placement.FollowForegroundWindowScreen, Mode=TwoWay}" />
@@ -840,12 +837,12 @@
                 </ui:FAMenuFlyout>
             </Grid.ContextFlyout>
             <ScrollViewer x:Name="_TagFilterScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <ScrollViewer.Resources>
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{DynamicResource ControlStrokeColorDefault}" />
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="{DynamicResource ControlStrokeColorDefault}" />
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
-                    <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="{DynamicResource ControlStrokeColorOnAccentDefault}" />
-                </ScrollViewer.Resources>
+                <ScrollViewer.Styles>
+                    <StyleInclude Source="/Views/HistoryFilterButtons.axaml" />
+                    <Style Selector="ToggleButton.HistoryFilter:not(:checked):not(:pointerover):not(:pressed):not(:disabled)">
+                        <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    </Style>
+                </ScrollViewer.Styles>
                 <ItemsControl x:Name="_TagFilterItems" ItemsSource="{Binding Filters.TagOptions}" LayoutUpdated="TagFilterItems_LayoutUpdated">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -854,11 +851,10 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:HistoryTagFilter">
-                            <ToggleButton Classes="HistoryTagPill"
+                            <ToggleButton Classes="HistoryFilter"
                                           Content="{Binding Text}"
                                           IsChecked="{Binding IsSelected, Mode=TwoWay}"
                                           Command="{Binding SelectCommand}"
-                                          CornerRadius="8"
                                           Padding="10,4"
                                           Margin="0,0,6,0"
                                           MinHeight="28"

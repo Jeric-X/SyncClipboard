@@ -1,6 +1,14 @@
 using SyncClipboard.Shared.Attributes;
+using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Core.Models.UserConfigs;
+
+public enum HistoryListMode
+{
+    MultiLine,
+    SingleLine,
+    SingleLineWhenPreview
+}
 
 public sealed record HistoryCategory(Guid Id, string Name, ProfileTypeFilter Types, string[] Tags, bool MatchAllTags, bool IncludeLinks = false)
 {
@@ -38,6 +46,19 @@ public record class HistoryWindowConfig
     public bool FollowMousePosition { get; set; } = false;
     public bool ShowPreviewPanel { get; set; } = false;
     public int ListViewWidth { get; set; } = 352;
-    public bool CompactListWhenPreview { get; set; } = true;
     public int PasteDelayAfterWindowHiddenMilliseconds { get; set; } = 200;
+
+    private readonly HistoryListMode? listMode;
+    public HistoryListMode ListMode
+    {
+        get => listMode ?? HistoryListMode.SingleLineWhenPreview;
+        init => listMode = Enum.IsDefined(value) ? value : HistoryListMode.SingleLineWhenPreview;
+    }
+
+    // 兼容旧配置，ListMode 优先级与 JSON 属性顺序无关。
+    [JsonInclude]
+    private bool CompactListWhenPreview
+    {
+        init => listMode ??= value ? HistoryListMode.SingleLineWhenPreview : HistoryListMode.MultiLine;
+    }
 }

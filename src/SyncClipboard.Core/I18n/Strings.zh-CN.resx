@@ -1094,8 +1094,17 @@ Shift + 左键：选中连续范围</value>
   <data name="ShowPreviewPanel" xml:space="preserve">
     <value>显示预览面板</value>
   </data>
-  <data name="CompactListWhenPreview" xml:space="preserve">
-    <value>预览时紧凑列表</value>
+  <data name="HistoryListMode" xml:space="preserve">
+    <value>列表模式</value>
+  </data>
+  <data name="HistoryListMultiLine" xml:space="preserve">
+    <value>多行</value>
+  </data>
+  <data name="HistoryListSingleLine" xml:space="preserve">
+    <value>单行</value>
+  </data>
+  <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
+    <value>预览时单行</value>
   </data>
   <data name="FontScale" xml:space="preserve">
     <value>字体缩放</value>

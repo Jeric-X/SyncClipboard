@@ -134,6 +134,19 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         this.ResizeDip(_viewModel.Width, _viewModel.Height);
 
         InitializeComponent();
+        foreach (var (mode, text) in _viewModel.ListModeOptions)
+        {
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = text,
+                Tag = mode,
+                GroupName = nameof(HistoryListMode),
+                IsChecked = _viewModel.ListMode == mode
+            };
+            item.Click += (_, _) => _viewModel.ListMode = mode;
+            _ListModeMenu.Items.Add(item);
+        }
+
         _listInteraction = new(_ListView, _viewModel, logger, ListViewItem_ContextRequested);
         // 首次激活窗口时 x:Bind 才会初始化，避免隐藏期间加载动画一直运行。
         _LoadingProgressRing.IsActive = false;
@@ -202,7 +215,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         ApplyCompactListMode(_viewModel.IsCompactListMode);
         _viewModel.PropertyChanging += (_, e) =>
         {
-            if (e.PropertyName is nameof(HistoryViewModel.ShowPreviewPanel) or nameof(HistoryViewModel.CompactListWhenPreview))
+            if (e.PropertyName is nameof(HistoryViewModel.ShowPreviewPanel) or nameof(HistoryViewModel.ListMode))
                 HistoryListScrollAnchor.PreserveSelectedItemPosition(_ListView, _scrollViewer);
         };
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -225,6 +238,11 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
                 break;
             case nameof(HistoryViewModel.ShowImageGallery):
                 UpdateBrowserMode();
+                break;
+            case nameof(HistoryViewModel.ListMode):
+                var mode = _viewModel.ListMode;
+                foreach (var item in _ListModeMenu.Items.OfType<RadioMenuFlyoutItem>())
+                    item.IsChecked = mode.Equals(item.Tag);
                 break;
             case nameof(HistoryViewModel.IsCompactListMode):
                 ApplyCompactListMode(_viewModel.IsCompactListMode);

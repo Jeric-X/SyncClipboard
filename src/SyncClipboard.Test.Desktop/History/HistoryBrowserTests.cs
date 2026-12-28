@@ -14,6 +14,7 @@ using SkiaSharp;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Desktop.Controls;
@@ -597,7 +598,7 @@ public class HistoryBrowserTests
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
-            fixture.ViewModel.CompactListWhenPreview = true;
+            fixture.ViewModel.ListMode = HistoryListMode.SingleLineWhenPreview;
             fixture.ViewModel.ShowPreviewPanel = compact;
             var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
             var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.png");
@@ -933,6 +934,73 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
+    public async Task ListModeSubmenuOpensOnHoverAndKeepsExactlyOneSelection()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var model = fixture.ViewModel;
+            var window = new HistoryWindow(model, fixture.Logger.Object);
+            var button = window.FindControl<Button>("_MenuButton")!;
+            var menu = (FAMenuFlyout)button.Flyout!;
+            var submenu = menu.Items.OfType<FAMenuFlyoutSubItem>().Single(item => item.Text == Strings.HistoryListMode);
+            var options = submenu.Items.OfType<FARadioMenuFlyoutItem>().ToArray();
+            async Task<(TopLevel Top, Point Center)> HoverAsync(Control item)
+            {
+                // A newly attached popup can still be at the origin until its first rendered frame.
+                for (var frame = 0; frame < 100; frame++)
+                {
+                    await Task.Delay(20, token);
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                    Dispatcher.UIThread.RunJobs();
+                    if (TopLevel.GetTopLevel(item) is not { } top)
+                        continue;
+                    var center = item.TranslatePoint(new Rect(item.Bounds.Size).Center, top)!.Value;
+                    if (top.InputHitTest(center) is Visual hit && hit.GetSelfAndVisualAncestors().Contains(item))
+                    {
+                        top.MouseMove(center);
+                        return (top, center);
+                    }
+                }
+                throw new TimeoutException($"Menu item {item} did not become clickable.");
+            }
+
+            try
+            {
+                window.Show();
+                model.ListMode = HistoryListMode.MultiLine;
+                Assert.AreEqual(Strings.HistoryListMultiLine, options.Single(item => item.IsChecked).Text);
+                var target = options.Single(item => item.Text == Strings.HistoryListSingleLine);
+                for (var click = 0; click < 2; click++)
+                {
+                    menu.ShowAt(button);
+                    await HoverAsync(submenu);
+                    var (popup, point) = await HoverAsync(target);
+                    popup.MouseDown(point, MouseButton.Left);
+                    popup.MouseUp(point, MouseButton.Left);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.AreEqual(HistoryListMode.SingleLine, model.ListMode);
+                    Assert.AreSame(target, options.Single(item => item.IsChecked));
+                }
+                model.ListMode = HistoryListMode.SingleLineWhenPreview;
+                Assert.AreEqual(Strings.HistoryListSingleLineWhenPreview, options.Single(item => item.IsChecked).Text);
+            }
+            finally
+            {
+                menu.Hide();
+                window.Hide();
+                window.Content = null;
+                window.Close();
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
     public async Task ImageCategoryTilesResizeAndSwitchBackToRows()
     {
         var token = TestContext.CancellationTokenSource.Token;
@@ -1007,7 +1075,7 @@ public class HistoryBrowserTests
                 var width = first.Bounds.Width;
                 window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
                 window.Width = 590;
-                model.CompactListWhenPreview = false;
+                model.ListMode = HistoryListMode.MultiLine;
                 model.ShowPreviewPanel = true;
                 Layout();
                 Assert.IsGreaterThan(0, window.FindControl<PreviewPanel>("_PreviewPanel")!.Bounds.Width);
@@ -1017,21 +1085,28 @@ public class HistoryBrowserTests
                 Assert.AreEqual(122d, ThumbnailAt(list, 0).Bounds.Height);
 
                 var selected = model.Selection.SelectedItem;
-                model.CompactListWhenPreview = true;
+                model.ListMode = HistoryListMode.SingleLineWhenPreview;
                 Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
                 Assert.IsNull(((IHistoryWindow)window).GetPrefetchItemCount(0, list.Bounds.Height));
                 var compactRow = list.ContainerFromIndex(0)!;
                 Assert.IsGreaterThan(compactRow.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
                 Assert.AreSame(selected, model.Selection.SelectedItem);
 
-                model.CompactListWhenPreview = false;
+                model.ListMode = HistoryListMode.MultiLine;
                 Assert.AreEqual(122d, (await FirstThumbnailSizeAsync()).Height);
-                model.CompactListWhenPreview = true;
+                model.ListMode = HistoryListMode.SingleLineWhenPreview;
                 Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
                 model.ShowPreviewPanel = false;
                 Layout();
                 Assert.AreEqual(list.ContainerFromIndex(0)!.Bounds.Y, list.ContainerFromIndex(1)!.Bounds.Y);
                 Assert.AreSame(selected, model.Selection.SelectedItem);
+                model.ListMode = HistoryListMode.SingleLine;
+                Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
+                model.ShowPreviewPanel = true;
+                Assert.AreEqual(new Size(30, 30), await FirstThumbnailSizeAsync());
+                model.ShowPreviewPanel = false;
+                model.ListMode = HistoryListMode.MultiLine;
+                Assert.AreEqual(122d, (await FirstThumbnailSizeAsync()).Height);
                 model.Filters.SelectedFilter = HistoryFilterType.All;
                 await fixture.ReloadAsync();
                 Layout();
@@ -1058,7 +1133,7 @@ public class HistoryBrowserTests
                 Assert.IsNotNull(thumbnail.Source);
                 Assert.IsTrue(thumbnail.IsEffectivelyVisible);
                 Assert.IsFalse(placeholder.IsEffectivelyVisible);
-                model.CompactListWhenPreview = true;
+                model.ListMode = HistoryListMode.SingleLineWhenPreview;
                 model.ShowPreviewPanel = true;
                 Layout();
                 Assert.IsTrue(thumbnail.IsEffectivelyVisible);

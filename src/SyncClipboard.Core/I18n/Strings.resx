@@ -1094,8 +1094,17 @@ This operation cannot be undone.</value>
   <data name="ShowPreviewPanel" xml:space="preserve">
     <value>Show Preview Panel</value>
   </data>
-  <data name="CompactListWhenPreview" xml:space="preserve">
-    <value>Compact List When Preview</value>
+  <data name="HistoryListMode" xml:space="preserve">
+    <value>List mode</value>
+  </data>
+  <data name="HistoryListMultiLine" xml:space="preserve">
+    <value>Multiple lines</value>
+  </data>
+  <data name="HistoryListSingleLine" xml:space="preserve">
+    <value>Single line</value>
+  </data>
+  <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
+    <value>Single line when preview is open</value>
   </data>
   <data name="FontScale" xml:space="preserve">
     <value>Font Scale</value>

@@ -13,6 +13,7 @@ using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using Hotkey = SyncClipboard.Core.Models.Keyboard.Hotkey;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
@@ -123,6 +124,9 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
             this.WindowDecorations = WindowDecorations.BorderOnly;
 
         InitializeComponent();
+        foreach (var (mode, text) in model.ListModeOptions)
+            _ListModeMenu.Items.Add(new ListModeMenuItem(model, mode) { Text = text, IsChecked = mode == model.ListMode });
+
         // Start the native move before the list or scroll viewer can capture the press.
         _Sidebar.AddHandler(PointerPressedEvent, WindowSpace_PointerPressed, RoutingStrategies.Tunnel);
         _TagBar.AddHandler(PointerPressedEvent, WindowSpace_PointerPressed, RoutingStrategies.Tunnel);
@@ -189,7 +193,7 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         // 监听ViewModel属性变化
         _viewModel.PropertyChanging += (_, e) =>
         {
-            if (e.PropertyName is nameof(HistoryViewModel.ShowPreviewPanel) or nameof(HistoryViewModel.CompactListWhenPreview))
+            if (e.PropertyName is nameof(HistoryViewModel.ShowPreviewPanel) or nameof(HistoryViewModel.ListMode))
                 HistoryListScrollAnchor.PreserveSelectedItemPosition(_ListBox);
         };
         _viewModel.PropertyChanged += (_, e) =>
@@ -201,6 +205,11 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
             else if (e.PropertyName == nameof(HistoryViewModel.ShowImageGallery))
             {
                 UpdateBrowserMode();
+            }
+            else if (e.PropertyName == nameof(HistoryViewModel.ListMode))
+            {
+                foreach (var item in _ListModeMenu.Items.OfType<ListModeMenuItem>())
+                    item.UpdateSelection();
             }
         };
     }
@@ -450,6 +459,20 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
             return true;
         }
         return false;
+    }
+
+    private sealed class ListModeMenuItem(HistoryViewModel model, HistoryListMode mode) : FARadioMenuFlyoutItem
+    {
+        public void UpdateSelection() => IsChecked = mode == model.ListMode;
+
+        protected override void OnClick()
+        {
+            // FluentAvalonia toggles even the checked radio item, so leave the active mode selected.
+            if (IsChecked)
+                return;
+            base.OnClick();
+            model.ListMode = mode;
+        }
     }
 
     private void HistoryFlyout_Opening(object? sender, EventArgs e) => _viewModel.OnPopupOpened();
