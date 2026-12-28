@@ -586,6 +586,59 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
+    [DataRow(2432, 140, 128, 88)]
+    [DataRow(140, 2432, 128, 88)]
+    [DataRow(5120, 128, 2560, 64)]
+    public async Task RowThumbnailFillsTheDisplayWithinTheDecodeLimit(int width, int height, int minWidth, int minHeight)
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryListImageLoadingTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.png");
+            try
+            {
+                using (var bitmap = new SKBitmap(width, height))
+                using (var data = bitmap.Encode(SKEncodedImageFormat.Png, 100))
+                    File.WriteAllBytes(path, data.ToArray());
+
+                window.Show();
+                window.SetRenderScaling(2);
+                Dispatcher.UIThread.RunJobs();
+                fixture.Publish(new HistoryRecordVM(new HistoryRecord
+                {
+                    Hash = new string('A', 64),
+                    Type = ProfileType.Image,
+                    FilePath = [path]
+                }));
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var row = window.FindControl<ListBox>("_ListBox")!.ContainerFromIndex(0)!;
+                var thumbnail = row.GetVisualDescendants().OfType<PreviewImage>().Single();
+                await thumbnail.PendingLoad;
+                Assert.IsNotNull(thumbnail.Source);
+                var pixels = thumbnail.Source.Frames.Single().PixelSize;
+                TestContext.WriteLine($"Decoded {width}x{height} to {pixels.Width}x{pixels.Height} at 2x.");
+                Assert.IsGreaterThanOrEqualTo(minWidth, pixels.Width);
+                Assert.IsGreaterThanOrEqualTo(minHeight, pixels.Height);
+                Assert.IsLessThanOrEqualTo(2560, Math.Max(pixels.Width, pixels.Height));
+                return true;
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+                window.Close();
+                File.Delete(path);
+            }
+        }, token);
+    }
+
+    [TestMethod]
     public async Task ImageCategoryTilesResizeAndSwitchBackToRows()
     {
         var token = TestContext.CancellationTokenSource.Token;

@@ -32,6 +32,7 @@ public sealed class PreviewImage : AnimatedImage
 
     // Fixed-size grid cells can release their images without changing the scroll extent.
     public bool LoadInViewportOnly { get; set; }
+    public bool IsThumbnail { get; set; }
     private (string Path, PixelSize Dimensions)? _cachedSize;
 
     public static readonly StyledProperty<string?> FilePathProperty =
@@ -97,8 +98,7 @@ public sealed class PreviewImage : AnimatedImage
     internal PreviewImage(Func<string, DecodeOptions, CancellationToken, Task<DecodedImage>> load)
     {
         _cache = CreateUncached((key, token) => load(key.Path,
-            new DecodeOptions(new Size(key.Width, key.Height), key.Scale, key.MaxPixelWidth, key.SizeOnly,
-                _cachedSize?.Path == key.Path ? _cachedSize?.Dimensions : null), token));
+            DecodeOptions.FromKey(key, _cachedSize?.Path == key.Path ? _cachedSize?.Dimensions : null), token));
         Stretch = Stretch.Uniform;
     }
 
@@ -173,7 +173,7 @@ public sealed class PreviewImage : AnimatedImage
     private DecodeOptions CreateDecodeOptions()
     {
         var scale = ScaleWithRenderScaling ? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1 : 1;
-        return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions);
+        return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions, IsThumbnail: IsThumbnail);
     }
 
     private void ResetImage()
@@ -242,9 +242,9 @@ public sealed class PreviewImage : AnimatedImage
         {
             var key = _checkFileVersion
                 ? await Task.Run(() => PreviewImageKey.Create(path, options.Bounds.Width, options.Bounds.Height,
-                    options.Scale, options.MaxPixelWidth, options.SizeOnly), token)
+                    options.Scale, options.MaxPixelWidth, options.SizeOnly, options.IsThumbnail), token)
                 : new PreviewImageKey(path, 0, 0, options.Bounds.Width, options.Bounds.Height, options.Scale,
-                    options.MaxPixelWidth, options.SizeOnly);
+                    options.MaxPixelWidth, options.SizeOnly, options.IsThumbnail);
             token.ThrowIfCancellationRequested();
             _cache.Invalidate(old => old.IsOlderVersionOf(key));
             lease = await _cache.AcquireAsync(key, token);

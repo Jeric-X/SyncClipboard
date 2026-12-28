@@ -128,9 +128,10 @@
                             Margin="0,4"
                             IsVisible="{Binding PreviewImage, Converter={x:Static vc:FuncConverter.NotNullToVisible}}">
                         <controls:PreviewImage x:Name="RowThumbnail"
-                                               DecodeBounds="160,96"
+                                               DecodeBounds="64,44"
                                                FilePath="{Binding PreviewImage}"
-                                               MaxPixelWidth="320"
+                                               IsThumbnail="True"
+                                               MaxPixelWidth="2560"
                                                ScaleWithRenderScaling="True"
                                                Stretch="UniformToFill"
                                                ClipToBounds="True"

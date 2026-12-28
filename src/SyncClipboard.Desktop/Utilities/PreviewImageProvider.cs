@@ -21,8 +21,7 @@ internal static class PreviewImageProvider
         config?.GetAndListenConfig<PerformanceConfig>(value => limiter.SetLimit(Math.Max(1, value.HistoryImageLoadConcurrency)));
         var cache = new PreviewImageCache<PreviewImageKey, DecodedImage>(0, async (key, token) =>
         {
-            var image = await LoadAsync(key.Path, new DecodeOptions(new Size(key.Width, key.Height),
-                key.Scale, key.MaxPixelWidth, key.SizeOnly, dimensions.Get(key)), limiter, token);
+            var image = await LoadAsync(key.Path, DecodeOptions.FromKey(key, dimensions.Get(key)), limiter, token);
             dimensions.Set(key, image.Dimensions);
             return image;
         }, Measure, image => image.Source?.Dispose());
@@ -112,8 +111,19 @@ internal static class PreviewImageProvider
 
     internal static (Size DisplaySize, PixelSize PixelSize) GetSizes(PixelSize size, DecodeOptions options)
     {
-        var displayRatio = Math.Min(1, Math.Min(options.Bounds.Width / size.Width, options.Bounds.Height / size.Height));
+        var widthRatio = options.Bounds.Width / size.Width;
+        var heightRatio = options.Bounds.Height / size.Height;
+        var displayRatio = Math.Min(1, Math.Min(widthRatio, heightRatio));
         var displaySize = new Size(size.Width * displayRatio, size.Height * displayRatio);
+        if (options.IsThumbnail)
+        {
+            // UniformToFill crops the long edge. Preserve enough pixels on the other axis, even for narrow screenshots.
+            var fill = Math.Max(widthRatio, heightRatio) * options.Scale;
+            var limit = (double)options.MaxPixelWidth / Math.Max(size.Width, size.Height);
+            var ratio = Math.Min(1, Math.Min(fill, limit));
+            return (displaySize, new PixelSize((int)Math.Ceiling(size.Width * ratio), (int)Math.Ceiling(size.Height * ratio)));
+        }
+
         var pixelRatio = Math.Min(Math.Min(1, displayRatio * options.Scale), (double)options.MaxPixelWidth / size.Width);
         if (size.Width * pixelRatio < 1 || size.Height * pixelRatio < 1)
             throw new InvalidDataException("Scaled image dimensions are smaller than one pixel.");
@@ -122,7 +132,11 @@ internal static class PreviewImageProvider
         return (displaySize, pixelSize);
     }
 
-    internal readonly record struct DecodeOptions(
-        Size Bounds, double Scale = 1, int MaxPixelWidth = int.MaxValue, bool SizeOnly = false, PixelSize? Dimensions = null);
+    internal readonly record struct DecodeOptions(Size Bounds, double Scale = 1, int MaxPixelWidth = int.MaxValue,
+        bool SizeOnly = false, PixelSize? Dimensions = null, bool IsThumbnail = false)
+    {
+        public static DecodeOptions FromKey(PreviewImageKey key, PixelSize? dimensions) =>
+            new(new Size(key.Width, key.Height), key.Scale, key.MaxPixelWidth, key.SizeOnly, dimensions, key.IsThumbnail);
+    }
     internal sealed record DecodedImage(IAnimatedBitmap? Source, Size DisplaySize, PixelSize Dimensions);
 }
