@@ -197,11 +197,14 @@
                 </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.LogRemainDays}">
                     <ui:FASettingsExpanderItem.Footer>
-                        <NumericUpDown Minimum="0"
-                                       Maximum="1000"
-                                       Value="{Binding LogRemainDays, Mode=TwoWay}"
-                                       Increment="1"
-                                       ButtonSpinnerLocation="Right" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Command="{Binding OpenLogFolderCommand}" Content="{x:Static i18n:Strings.OpenLogFolder}" />
+                            <NumericUpDown Minimum="0"
+                                           Maximum="1000"
+                                           Value="{Binding LogRemainDays, Mode=TwoWay}"
+                                           Increment="1"
+                                           ButtonSpinnerLocation="Right" />
+                        </StackPanel>
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.DiagnoseMode}">

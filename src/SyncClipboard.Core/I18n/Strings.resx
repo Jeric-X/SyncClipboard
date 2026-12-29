@@ -252,6 +252,9 @@
   <data name="LogRemainDays" xml:space="preserve">
     <value>Log Remain Days</value>
   </data>
+  <data name="OpenLogFolder" xml:space="preserve">
+    <value>Open Log Folder</value>
+  </data>
   <data name="RunAtSystemStartup" xml:space="preserve">
     <value>Run at System Startup</value>
   </data>

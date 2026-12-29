@@ -252,6 +252,9 @@
   <data name="LogRemainDays" xml:space="preserve">
     <value>日志保留时长（日）</value>
   </data>
+  <data name="OpenLogFolder" xml:space="preserve">
+    <value>打开日志文件夹</value>
+  </data>
   <data name="RunAtSystemStartup" xml:space="preserve">
     <value>开机启动</value>
   </data>
