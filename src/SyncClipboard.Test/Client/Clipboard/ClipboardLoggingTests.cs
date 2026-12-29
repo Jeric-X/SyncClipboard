@@ -131,6 +131,19 @@ public class ClipboardLoggingTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ImageConversionErrorsHidePathsInNestedMessages(bool logClipboardContent)
+    {
+        using var logger = new Logger(new LoggerOption { LogClipboardContent = logClipboardContent });
+        var error = new AggregateException(new Exception("Cannot read /user/private.webp"));
+
+        var message = logger.Redact(error);
+        Assert.Contains(nameof(AggregateException), message);
+        Assert.DoesNotContain("private.webp", message);
+    }
+
+    [TestMethod]
     public void RedactionHidesExternalAndInvalidPathsInFull()
     {
         using var logger = new Logger(new LoggerOption());

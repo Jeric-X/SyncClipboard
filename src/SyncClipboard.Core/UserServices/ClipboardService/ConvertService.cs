@@ -6,6 +6,7 @@ using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.UserServices.ClipboardService;
+using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.Utilities.Image;
 
 namespace SyncClipboard.Core.UserServices;
@@ -43,7 +44,7 @@ public class ConvertService : ClipboardHander
         }
         catch (Exception ex)
         {
-            _logger.Write(LOG_TAG, ex.Message);
+            _logger.Write(LOG_TAG, _logger.Redact(ex));
             return;
         }
     }

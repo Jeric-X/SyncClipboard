@@ -26,8 +26,8 @@ public static class LoggerExtensions
     public static string Redact(this ILogger logger, Exception error)
     {
         // File and archive errors can contain excluded paths after the clipboard flags are lost.
-        if (!logger.LogClipboardContent ||
-            error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        if (!logger.LogClipboardContent || error is IOException or UnauthorizedAccessException
+            or InvalidDataException or InvalidOperationException or AggregateException)
             return $"{error.GetType().Name} (0x{error.HResult:X8})";
 
         return error.Message;
