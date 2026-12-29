@@ -789,7 +789,7 @@
                                   VerticalScrollBarVisibility="Auto"
                                   VerticalScrollMode="Enabled">
                         <ScrollViewer.Resources>
-                            <ResourceDictionary Source="ms-appx:///Views/HistoryFilterButtons.xaml" />
+                            <ResourceDictionary Source="ms-appx:///Views/HistoryWindow/HistoryFilterButtons.xaml" />
                         </ScrollViewer.Resources>
                         <ItemsControl x:Name="_TagFilterItems" ItemsSource="{x:Bind _viewModel.Filters.TagOptions, Mode=OneWay}">
                             <ItemsControl.ItemsPanel>

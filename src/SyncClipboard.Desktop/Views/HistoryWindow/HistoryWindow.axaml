@@ -911,7 +911,7 @@
                     </Grid.ContextFlyout>
                     <ScrollViewer x:Name="_TagFilterScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                         <ScrollViewer.Styles>
-                            <StyleInclude Source="/Views/HistoryFilterButtons.axaml" />
+                            <StyleInclude Source="/Views/HistoryWindow/HistoryFilterButtons.axaml" />
                             <Style Selector="ToggleButton.HistoryFilter:not(:checked):not(:pointerover):not(:pressed):not(:disabled)">
                                 <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
                             </Style>

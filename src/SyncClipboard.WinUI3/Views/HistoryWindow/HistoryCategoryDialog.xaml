@@ -20,7 +20,7 @@
     </ContentDialog.Title>
     <StackPanel Spacing="16">
         <StackPanel.Resources>
-            <ResourceDictionary Source="ms-appx:///Views/HistoryFilterButtons.xaml" />
+            <ResourceDictionary Source="ms-appx:///Views/HistoryWindow/HistoryFilterButtons.xaml" />
         </StackPanel.Resources>
         <TextBox x:Name="_Name"
                  CornerRadius="7"

@@ -47,5 +47,9 @@ dotnet_diagnostic.SYSLIB1054.severity = none
 # IDE0130: namespace
 dotnet_diagnostic.IDE0130.severity = none
 
+[{SyncClipboard.Core/ViewModels/HistoryWindow/**,SyncClipboard.*/Views/HistoryWindow/**}]
+# HistoryWindow 仅作目录分组，保留已有类型名，避免 Views.HistoryWindow 与窗口类同名。
+dotnet_style_namespace_match_folder = false
+
 [*.csproj]
 indent_size = 2

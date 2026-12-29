@@ -20,7 +20,7 @@
         <Style Selector="ui|FAContentDialog /template/ Grid#CommandSpace Button">
             <Setter Property="CornerRadius" Value="7" />
         </Style>
-        <StyleInclude Source="/Views/HistoryFilterButtons.axaml" />
+        <StyleInclude Source="/Views/HistoryWindow/HistoryFilterButtons.axaml" />
     </ui:FAContentDialog.Styles>
     <ui:FAContentDialog.Title>
         <TextBlock x:Name="_Heading" FontWeight="SemiBold" FontSize="19" />
