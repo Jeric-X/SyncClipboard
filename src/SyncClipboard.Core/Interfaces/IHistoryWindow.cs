@@ -4,6 +4,8 @@ namespace SyncClipboard.Core.Interfaces;
 
 public interface IHistoryWindow : IWindow
 {
+    bool IsEditingSearch { get; }
+    int GalleryColumnCount { get; }
     void FocusSearch();
     void ShowTagPicker();
     void ShowTitleEditor();

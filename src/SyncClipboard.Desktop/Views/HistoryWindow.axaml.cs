@@ -398,6 +398,10 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
     }
 
+    bool IHistoryWindow.IsEditingSearch => _SearchTextBox.IsKeyboardFocusWithin && !string.IsNullOrEmpty(_SearchTextBox.Text);
+
+    int IHistoryWindow.GalleryColumnCount => (_ListBox.ItemsPanelRoot as HistoryGalleryPanel)?.ColumnCount ?? 1;
+
     public void FocusSearch()
     {
         _SearchTextBox.Focus();

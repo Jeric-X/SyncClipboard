@@ -11,6 +11,7 @@ using SyncClipboard.Core;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.Keyboard;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
@@ -36,6 +37,16 @@ public class HistoryGalleryTests
             Assert.Inconclusive("WinUI history controls require Windows.");
 
         await UITestProcess.RunAsync(RunGalleryAsync, TestContext.CancellationTokenSource.Token);
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    public async Task GalleryOutlineFollowsArrowKeysAcrossRowsWithoutResizingTheThumbnail()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinUI history controls require Windows.");
+
+        await UITestProcess.RunAsync(RunGallerySelectionAsync, TestContext.CancellationTokenSource.Token);
     }
 
     [TestMethod]
@@ -441,6 +452,56 @@ public class HistoryGalleryTests
         row.ShowActions(false);
         Assert.IsTrue(row.IsSelected);
         Assert.IsFalse(IsVisible(actions));
+    }
+
+    private static async Task RunGallerySelectionAsync()
+    {
+        using var fixture = new HistoryControlsFixture();
+        var model = fixture.ViewModel;
+        model.Height = 660;
+        model.Filters.SelectedFilter = HistoryFilterType.Image;
+        var root = await ShowHistoryAsync(model);
+        var window = AppCore.Current.Services.GetRequiredService<IHistoryWindow>();
+        model.Attach(window);
+        var list = (ListView)root.FindName("_ListView");
+        var rows = AppCore.Current.Services.GetRequiredService<HistoryRows>().Mutable;
+        foreach (var id in "0123456789AB")
+        {
+            var record = new HistoryRecord { Type = ProfileType.Image, Hash = new string(id, 64), Text = $"{id}.png" };
+            rows.Add(new HistoryRecordVM(record));
+        }
+
+        root.UpdateLayout();
+        await Task.Yield();
+        var columns = window.GalleryColumnCount;
+        Assert.IsGreaterThan(1, columns);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (list.ContainerFromIndex(columns + 1) is not ListViewItem { IsLoaded: true })
+            await Task.Delay(10, timeout.Token);
+        model.Selection.SelectedItem = rows[0];
+        root.UpdateLayout();
+        var first = (HistoryListViewItem)list.ContainerFromIndex(0);
+        var below = (HistoryListViewItem)list.ContainerFromIndex(columns);
+        var offset = below.TransformToVisual(first).TransformPoint(default);
+        Assert.AreEqual(0d, offset.X, 0.5);
+        Assert.AreEqual(first.ActualHeight, offset.Y, 0.5);
+        var thumbnail = Descendants<Image>(first).Single();
+        var size = thumbnail.ActualSize;
+        first.ShowActions(true);
+        var moves = new[] { (Key.Down, columns), (Key.Right, columns + 1), (Key.Up, 1), (Key.Left, 0) };
+        foreach (var (key, index) in moves)
+        {
+            Assert.IsTrue(model.HandleKeyPress(key));
+            await Task.Yield();
+            root.UpdateLayout();
+            var outlined = Descendants<HistoryListViewItem>(list).Single(HasOutline);
+            Assert.AreSame(rows[index], outlined.Content);
+            Assert.AreEqual(size, thumbnail.ActualSize);
+        }
+
+        static bool HasOutline(HistoryListViewItem tile) => Descendants<Border>(tile).Any(border =>
+            IsVisible(border) && border.BorderBrush is not null && border.BorderThickness.Equals(new Thickness(2)) &&
+            border.ActualSize == tile.ActualSize);
     }
 
     private static async Task RunGalleryAsync()

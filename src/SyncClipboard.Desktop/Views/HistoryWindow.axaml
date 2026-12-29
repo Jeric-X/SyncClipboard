@@ -506,11 +506,20 @@
                     <Setter Property="Margin" Value="4" />
                     <Setter Property="Template">
                         <ControlTemplate>
-                            <ContentPresenter Background="Transparent"
-                                              Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              HorizontalContentAlignment="Stretch"
-                                              VerticalContentAlignment="Center" />
+                            <Grid>
+                                <Border BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="12"
+                                        IsVisible="{TemplateBinding IsSelected}"
+                                        IsHitTestVisible="False">
+                                    <Border Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.12" CornerRadius="10" />
+                                </Border>
+                                <ContentPresenter Background="Transparent"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  HorizontalContentAlignment="Stretch"
+                                                  VerticalAlignment="Center" />
+                            </Grid>
                         </ControlTemplate>
                     </Setter>
                 </Style>

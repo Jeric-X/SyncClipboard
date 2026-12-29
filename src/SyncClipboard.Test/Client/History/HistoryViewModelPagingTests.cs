@@ -789,7 +789,17 @@ public class HistoryViewModelPagingTests
         public Task<HistoryRecord> ReadStoredRecordAsync(HistoryRecordVM record) =>
             db.HistoryRecords.AsNoTracking().SingleAsync(item => item.Hash == record.Hash && item.Type == record.Type);
 
+        public void AttachWindow(IHistoryWindow window) => ViewModel.Attach(window);
+
         public Task LoadAsync() => ViewModel.Browser.LoadPagesAsync(CancellationToken.None);
+
+        public async Task LoadGalleryAsync(int count)
+        {
+            SetFilterWithoutReload(HistoryFilterType.Image);
+            await LoadAsync();
+            for (var i = 0; i < count; i++)
+                Publish(new HistoryRecordVM(new HistoryRecord { Type = ProfileType.Image, Hash = i.ToString("D64") }));
+        }
 
         public async Task SetRecordTextAsync(Func<int, string> text)
         {

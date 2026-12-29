@@ -140,16 +140,24 @@
                     <Setter Property="Padding" Value="12,0,4,0" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 </Style>
+                <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
                 <Style x:Key="GalleryContainer" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                    <Setter Property="Padding" Value="0" />
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ListViewItem">
-                                <ListViewItemPresenter HorizontalContentAlignment="Stretch"
-                                                       VerticalContentAlignment="Center"
-                                                       Control.IsTemplateFocusTarget="True"
-                                                       SelectionCheckMarkVisualEnabled="False"
-                                                       SelectionIndicatorVisualEnabled="False" />
+                                <Grid Background="Transparent" Control.IsTemplateFocusTarget="True">
+                                    <Border CornerRadius="12"
+                                            BorderBrush="{ThemeResource GridViewItemSelectedBorderBrush}"
+                                            BorderThickness="2"
+                                            IsHitTestVisible="False"
+                                            Visibility="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource BoolToVisibility}}">
+                                        <Border CornerRadius="10" Background="{ThemeResource GridViewItemSelectedBorderBrush}" Opacity="0.12" />
+                                    </Border>
+                                    <ContentPresenter Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                      HorizontalContentAlignment="Stretch"
+                                                      VerticalContentAlignment="Center" />
+                                </Grid>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>
@@ -215,7 +223,6 @@
                     <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
                     <Setter Property="BorderThickness" Value="0" />
                 </Style>
-                <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
                 <DataTemplate x:Key="RowTemplate" x:DataType="vms:HistoryRecordVM">
                     <Grid x:Name="HistoryItemContent"
                           MinHeight="38"

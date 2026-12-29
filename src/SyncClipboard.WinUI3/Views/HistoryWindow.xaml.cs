@@ -371,6 +371,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         this.CenterOnScreenDip(width, height);
     }
 
+    bool IHistoryWindow.IsEditingSearch => _SearchTextBox.FocusState != FocusState.Unfocused && _SearchTextBox.Text.Length > 0;
+
     public void FocusSearch()
     {
         if (_disposed)
@@ -669,12 +671,16 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         DispatcherQueue.TryEnqueue(UpdateGalleryColumns);
     }
 
+    int IHistoryWindow.GalleryColumnCount =>
+        _ListView.ItemsPanelRoot is ItemsWrapGrid { MaximumRowsOrColumns: > 0 } grid ? grid.MaximumRowsOrColumns : 1;
+
     private void UpdateGalleryColumns()
     {
         if (_ListView.ItemsPanelRoot is ItemsWrapGrid grid)
         {
             var available = Math.Max(1, _ListView.ActualWidth - 16);
-            grid.ItemWidth = Math.Floor(available / Math.Max(1, (int)(available / 164)));
+            grid.MaximumRowsOrColumns = Math.Max(1, (int)(available / 164));
+            grid.ItemWidth = Math.Floor(available / grid.MaximumRowsOrColumns);
         }
     }
 

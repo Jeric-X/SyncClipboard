@@ -7,10 +7,22 @@ namespace SyncClipboard.Core.ViewModels;
 
 public partial class HistoryViewModel
 {
-    private void Navigate(int offset)
+    private void Navigate(int direction, int columns = 1)
     {
-        if (!Selection.IsMultiSelecting && Browser.HistoryItems.Count > 0)
-            ScrollTo(Math.Clamp(Selection.SelectedIndex + offset, 0, Browser.HistoryItems.Count - 1));
+        var count = Browser.HistoryItems.Count;
+        if (Selection.IsMultiSelecting || count == 0)
+            return;
+
+        var index = Selection.SelectedIndex;
+        if (index < 0)
+        {
+            ScrollToTop();
+            return;
+        }
+
+        // Clamp the row first so pressing Up or Down at an edge keeps the current column.
+        var row = Math.Clamp(index / columns + direction, 0, (count - 1) / columns);
+        ScrollTo(Math.Min(row * columns + index % columns, count - 1));
     }
 
     [RelayCommand]
@@ -127,7 +139,14 @@ public partial class HistoryViewModel
         UpdateQuickActionPrefix(config, modifiers);
         if (action.HasValue)
             return HandleShortcut(action.Value, hotkey);
-        return !Selection.IsMultiSelecting && Filters.SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey);
+        if (!Selection.IsMultiSelecting && Filters.SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey))
+            return true;
+
+        if (hotkey.Keys is not [Key.Left or Key.Right] || !ShowImageGallery || window.IsEditingSearch)
+            return false;
+
+        Navigate(hotkey.Keys[0] == Key.Left ? -1 : 1);
+        return true;
     }
 
     private bool HandleShortcut(HistoryShortcutAction action, Hotkey hotkey)
@@ -139,8 +158,11 @@ public partial class HistoryViewModel
             case HistoryShortcutAction.EditTags:
                 HandleEditShortcut(action);
                 break;
-            case HistoryShortcutAction.PreviousItem: Navigate(-1); break;
-            case HistoryShortcutAction.NextItem: Navigate(1); break;
+            case HistoryShortcutAction.PreviousItem:
+            case HistoryShortcutAction.NextItem:
+                var columns = hotkey.Keys is [Key.Up or Key.Down] && ShowImageGallery ? window.GalleryColumnCount : 1;
+                Navigate(action == HistoryShortcutAction.PreviousItem ? -1 : 1, columns);
+                break;
             case HistoryShortcutAction.FirstItem: ScrollToTop(); break;
             case HistoryShortcutAction.LastItem: ScrollTo(Browser.HistoryItems.Count - 1); break;
             case HistoryShortcutAction.ToggleStar: HandleToggleStarShortcut(); break;

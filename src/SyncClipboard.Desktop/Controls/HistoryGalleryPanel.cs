@@ -26,6 +26,7 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
     private (int First, int End)? _realizedRange;
     private Rect _viewport;
     private int _columns = 1;
+    internal int ColumnCount => _columns;
 
     public HistoryGalleryPanel()
     {

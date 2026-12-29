@@ -886,6 +886,72 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
+    public async Task GalleryArrowsFollowTheCurrentLayoutAndKeepSearchTextEditable()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadGalleryAsync(40);
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object) { Width = 1100, Height = 660 };
+            fixture.AttachWindow(window);
+            var list = window.FindControl<ListBox>("_ListBox")!;
+            var search = window.FindControl<TextBox>("_SearchTextBox")!;
+            void Press(Key key, PhysicalKey physical)
+            {
+                window.KeyPress(key, RawInputModifiers.None, physical, null);
+                window.KeyRelease(key, RawInputModifiers.None, physical, null);
+                window.UpdateLayout();
+            }
+
+            int FirstRowCount() => list.GetRealizedContainers().Count(tile => tile.Bounds.Y == list.ContainerFromIndex(0)!.Bounds.Y);
+
+            try
+            {
+                window.Show();
+                window.FocusSearch();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                list.SelectedIndex = 0;
+                var columns = FirstRowCount();
+                Assert.IsGreaterThan(1, columns);
+                Press(Key.Right, PhysicalKey.ArrowRight);
+                Assert.AreEqual(1, list.SelectedIndex);
+                Press(Key.Down, PhysicalKey.ArrowDown);
+                Assert.AreEqual(columns + 1, list.SelectedIndex);
+                Press(Key.Left, PhysicalKey.ArrowLeft);
+                Assert.AreEqual(columns, list.SelectedIndex);
+                Press(Key.Up, PhysicalKey.ArrowUp);
+                Assert.AreEqual(0, list.SelectedIndex);
+
+                fixture.ViewModel.UiScalePercent = 150;
+                window.UpdateLayout();
+                var scaledColumns = FirstRowCount();
+                Assert.IsLessThan(columns, scaledColumns);
+                for (var row = 1; row <= 5; row++)
+                    Press(Key.Down, PhysicalKey.ArrowDown);
+                Assert.AreEqual(5 * scaledColumns, list.SelectedIndex);
+                CollectionAssert.Contains(HistoryWindow.GetVisibleHistoryRecords(list).ToArray(), list.SelectedItem);
+
+                window.KeyTextInput("abc");
+                Press(Key.Left, PhysicalKey.ArrowLeft);
+                Assert.AreEqual(2, search.CaretIndex);
+                Press(Key.Right, PhysicalKey.ArrowRight);
+                Assert.AreEqual(3, search.CaretIndex);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                window.Close();
+                window.Content = null;
+            }
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
     public async Task GalleryOffersCopyOnHoverAndShowsProgressInPlaceOfTransferActions()
     {
         var token = TestContext.CancellationTokenSource.Token;
@@ -1024,6 +1090,16 @@ public class HistoryBrowserTests
                 // The viewport and a screen on either side may straddle an extra row.
                 var maxTiles = ((int)Math.Ceiling(3 * screen / rowHeight) + 1) * columns;
 
+                void AssertOutlinedTiles(params HistoryRecordVM[] expected)
+                {
+                    var outlined = list.GetRealizedContainers()
+                        .Where(tile => tile.GetVisualDescendants().OfType<Border>().Any(border =>
+                            border.IsEffectivelyVisible && border.BorderBrush is not null &&
+                            border.BorderThickness == new Thickness(2) && border.Bounds.Size == tile.Bounds.Size))
+                        .Select(tile => tile.DataContext).ToArray();
+                    CollectionAssert.AreEquivalent(expected, outlined);
+                }
+
                 async Task CheckTileAsync(int index)
                 {
                     window.UpdateLayout();
@@ -1051,6 +1127,9 @@ public class HistoryBrowserTests
                 }
 
                 await CheckTileAsync(0);
+                list.SelectedIndex = 0;
+                window.UpdateLayout();
+                AssertOutlinedTiles(fixture.Records[0]);
                 // Include the partially visible bottom row and a full screen beyond it.
                 var nextScreenEnd = (int)Math.Ceiling(2 * screen / rowHeight) * columns - 1;
                 Assert.AreEqual(nextScreenEnd + 1, ((IHistoryWindow)window).GetPrefetchItemCount(0, screen));
@@ -1062,6 +1141,7 @@ public class HistoryBrowserTests
 
                 scroll.Offset = new Vector(0, scroll.ScrollBarMaximum.Y / 2);
                 await CheckTileAsync((int)Math.Ceiling(scroll.Offset.Y / rowHeight) * columns);
+                AssertOutlinedTiles();
                 var above = (int)Math.Floor((scroll.Offset.Y - screen) / rowHeight) * columns;
                 var below = (int)Math.Ceiling((scroll.Offset.Y + 2 * screen) / rowHeight) * columns - 1;
                 Assert.IsNotNull(ThumbnailAt(list, above).Source);
@@ -1075,6 +1155,7 @@ public class HistoryBrowserTests
                 window.ScrollToSelectedItem();
                 await CheckTileAsync(count - 1);
                 Assert.AreSame(fixture.Records[^1], fixture.ViewModel.Selection.SelectedItem);
+                AssertOutlinedTiles(fixture.Records[^1]);
 
                 // Inserting a new record while the selected tiles are offscreen shifts all their indices.
                 var last = fixture.Records[^1];
@@ -1098,6 +1179,7 @@ public class HistoryBrowserTests
                 var checkedRecords = list.GetRealizedContainers().OfType<ListBoxItem>()
                     .Where(item => item.IsSelected).Select(item => item.DataContext).ToArray();
                 CollectionAssert.AreEquivalent(new object[] { last, other }, checkedRecords);
+                AssertOutlinedTiles(last, other);
                 return true;
             }
             finally
