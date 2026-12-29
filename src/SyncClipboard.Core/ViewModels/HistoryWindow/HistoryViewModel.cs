@@ -1,6 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.Keyboard;
@@ -13,7 +12,7 @@ using SyncClipboard.Core.ViewModels.Sub;
 namespace SyncClipboard.Core.ViewModels;
 
 /// <summary>Window lifecycle, input and composition of the history browser.</summary>
-public sealed partial class HistoryViewModel : ObservableObject
+public sealed partial class HistoryViewModel : ObservableObject, IDisposable
 {
     private IHistoryWindow window = null!;
     private bool _hasShownWindow;
@@ -32,11 +31,10 @@ public sealed partial class HistoryViewModel : ObservableObject
     public HistoryRecordActions Actions { get; }
     internal HistoryClipboard Clipboard { get; }
 
-    public HistoryViewModel(HistoryBrowserViewModel browser, HistoryRecordActions actions, HistoryClipboard clipboard,
+    internal HistoryViewModel(HistoryBrowserViewModel browser, HistoryRecordActions actions, HistoryClipboard clipboard,
         HistoryWindowPlacement placement, HistoryNotifications notifications, HistoryManager historyManager,
         ForegroundWindowTrackingService foreground, ConfigManager configManager,
-        [FromKeyedServices(Env.RuntimeConfigName)] ConfigBase runtimeConfig,
-        [FromKeyedServices("HistoryWindow")] Lazy<IMainWindowDialog> messages)
+        ConfigBase runtimeConfig, Lazy<IMainWindowDialog> messages)
     {
         Browser = browser;
         Actions = actions;
@@ -63,6 +61,14 @@ public sealed partial class HistoryViewModel : ObservableObject
         Browser.ReloadStarted += ResetNumberedActions;
         Browser.ReloadFinished += RefreshQuickActionHints;
         Browser.RecordRemoved += RemoveRecordShortcut;
+    }
+
+    public void Dispose()
+    {
+        Selection.CancelMultiSelectLongPress();
+        Browser.Dispose();
+        Transfers.Dispose();
+        Notifications.Dispose();
     }
 
     public Task Init(IHistoryWindow window)

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.Clipboard;
@@ -14,7 +13,7 @@ using SyncClipboard.Core.ViewModels.Sub;
 namespace SyncClipboard.Core.ViewModels;
 
 /// <summary>Clipboard copy and paste operations for history records.</summary>
-public sealed class HistoryClipboard([FromKeyedServices(Env.RuntimeConfigName)] ConfigBase runtimeConfig,
+public sealed class HistoryClipboard(ConfigBase runtimeConfig,
     HistoryRecordActions actions, LocalClipboardSetter localClipboardSetter, VirtualKeyboard keyboard,
     ForegroundWindowTrackingService foreground, HistoryOperationRunner operations, ILogger logger,
     HistoryManager historyManager, HistoryNotifications notifications)

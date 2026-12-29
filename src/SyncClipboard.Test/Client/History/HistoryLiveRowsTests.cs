@@ -16,6 +16,35 @@ public class HistoryLiveRowsTests
     private CancellationToken Token => TestContext.CancellationTokenSource.Token;
 
     [TestMethod]
+    public async Task DisposingHistoryWindowStopsPendingAndFutureTransferConfigUpdates()
+    {
+        await using var fixture = await Fixture.CreateAsync(Token);
+        var model = fixture.ViewModel;
+        fixture.RuntimeConfig.SetConfig(new RuntimeHistoryConfig { EnableSyncHistory = true });
+        model.Transfers.Start();
+        Assert.IsTrue(model.Transfers.EnableSyncHistory);
+        fixture.RuntimeConfig.SetConfig(new RuntimeHistoryConfig { EnableSyncHistory = false });
+        Assert.IsFalse(model.Transfers.EnableSyncHistory);
+
+        var pending = new Queue<Action>();
+        fixture.Dispatcher.Setup(dispatcher => dispatcher.RunOnMainThreadAsync(It.IsAny<Action>()))
+            .Returns<Action>(action =>
+            {
+                pending.Enqueue(action);
+                return Task.CompletedTask;
+            });
+        fixture.RuntimeConfig.SetConfig(new RuntimeHistoryConfig { EnableSyncHistory = true });
+        model.Dispose();
+        while (pending.TryDequeue(out var update))
+            update();
+        Assert.IsFalse(model.Transfers.EnableSyncHistory);
+
+        fixture.RuntimeConfig.SetConfig(new RuntimeHistoryConfig { EnableSyncHistory = false });
+        fixture.RuntimeConfig.SetConfig(new RuntimeHistoryConfig { EnableSyncHistory = true });
+        Assert.IsEmpty(pending);
+    }
+
+    [TestMethod]
     public async Task ClosingDuringRefreshDoesNotReopenTheResultSet()
     {
         await using var fixture = await Fixture.CreateAsync(Token);
@@ -26,7 +55,7 @@ public class HistoryLiveRowsTests
         var refresh = browser.Refresh();
         try
         {
-            browser.Dispose();
+            fixture.ViewModel.Dispose();
         }
         finally
         {

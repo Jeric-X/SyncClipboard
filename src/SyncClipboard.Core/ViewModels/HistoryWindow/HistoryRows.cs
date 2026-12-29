@@ -6,7 +6,7 @@ using System.Collections.ObjectModel;
 namespace SyncClipboard.Core.ViewModels;
 
 /// <summary>Rows shared by the browser and selection. Only the browser mutates the list.</summary>
-public sealed class HistoryRows
+internal sealed class HistoryRows
 {
     internal ObservableCollection<HistoryRecordVM> Mutable { get; } = [];
     public ReadOnlyObservableCollection<HistoryRecordVM> Items { get; }

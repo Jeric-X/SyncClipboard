@@ -7,7 +7,7 @@ using SyncClipboard.Core.Models.UserConfigs;
 namespace SyncClipboard.Core.ViewModels;
 
 public sealed class HistoryWindowPlacement(
-    [FromKeyedServices(Env.RuntimeConfigName)] ConfigBase runtimeConfig, IServiceProvider services,
+    ConfigBase runtimeConfig, IServiceProvider services,
     ICaretPositionProvider caret, INativeWindowController foreground, IMousePositionProvider mouse)
 {
     public bool FollowCaretPosition

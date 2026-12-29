@@ -1,6 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
@@ -13,11 +12,13 @@ using SyncClipboard.Core.ViewModels.Sub;
 namespace SyncClipboard.Core.ViewModels;
 
 public sealed partial class HistoryTransfersViewModel(
-    [FromKeyedServices(Env.RuntimeConfigName)] ConfigBase runtimeConfig, RemoteClipboardServerFactory remoteServerFactory,
+    ConfigBase runtimeConfig, RemoteClipboardServerFactory remoteServerFactory,
     HistoryTransferQueue queue, HistoryManager historyManager, IThreadDispatcher dispatcher,
     HistoryOperationRunner operations, HistoryNotifications notifications,
-    [FromKeyedServices("HistoryWindow")] Lazy<IMainWindowDialog> messages) : ObservableObject, IDisposable
+    Lazy<IMainWindowDialog> messages) : ObservableObject, IDisposable
 {
+    private bool disposed;
+
     [ObservableProperty]
     private bool enableSyncHistory;
     private bool CanTransfer => EnableSyncHistory && remoteServerFactory.Current is IOfficialSyncServer;
@@ -33,21 +34,30 @@ public sealed partial class HistoryTransfersViewModel(
 
     internal void Start()
     {
-        EnableSyncHistory = runtimeConfig.GetListenConfig<RuntimeHistoryConfig>(OnHistoryConfigChanged).EnableSyncHistory;
+        EnableSyncHistory = runtimeConfig.GetConfig<RuntimeHistoryConfig>().EnableSyncHistory;
+        runtimeConfig.ConfigChanged += OnHistoryConfigChanged;
         remoteServerFactory.CurrentServerChanged += OnCurrentServerChanged;
     }
 
-    public void Dispose() => remoteServerFactory.CurrentServerChanged -= OnCurrentServerChanged;
+    public void Dispose()
+    {
+        disposed = true;
+        runtimeConfig.ConfigChanged -= OnHistoryConfigChanged;
+        remoteServerFactory.CurrentServerChanged -= OnCurrentServerChanged;
+    }
 
     private void OnCurrentServerChanged(object? sender, EventArgs e) =>
         _ = dispatcher.RunOnMainThreadAsync(() => SourceChanged?.Invoke());
 
-    private void OnHistoryConfigChanged(RuntimeHistoryConfig config) =>
+    private void OnHistoryConfigChanged() =>
         _ = dispatcher.RunOnMainThreadAsync(() =>
         {
-            if (EnableSyncHistory == config.EnableSyncHistory)
+            if (disposed)
                 return;
-            EnableSyncHistory = config.EnableSyncHistory;
+            var enabled = runtimeConfig.GetConfig<RuntimeHistoryConfig>().EnableSyncHistory;
+            if (EnableSyncHistory == enabled)
+                return;
+            EnableSyncHistory = enabled;
             if (EnableSyncHistory)
                 SourceChanged?.Invoke();
         });

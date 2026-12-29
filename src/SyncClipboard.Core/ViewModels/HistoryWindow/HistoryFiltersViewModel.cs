@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
@@ -17,7 +16,7 @@ public sealed partial class HistoryFiltersViewModel : ObservableObject
     private readonly IThreadDispatcher threadDispatcher;
     private readonly CoalescingTask<bool> tagRefresh;
 
-    public HistoryFiltersViewModel([FromKeyedServices(Env.RuntimeConfigName)] ConfigBase runtimeConfig,
+    public HistoryFiltersViewModel(ConfigBase runtimeConfig,
         HistoryManager historyManager, IThreadDispatcher threadDispatcher, ILogger logger)
     {
         this.runtimeConfig = runtimeConfig;

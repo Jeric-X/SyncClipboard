@@ -147,7 +147,7 @@ public class HistoryGalleryTests
         var root = await ShowHistoryAsync(fixture.ViewModel);
         var list = (ListView)root.FindName("_ListView");
         var preview = (PreviewPanel)root.FindName("_PreviewPanel");
-        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        var row = await AddSelectedItemAsync(fixture.ViewModel, root, new HistoryRecordVM(new HistoryRecord
         {
             Type = ProfileType.Text,
             Hash = new string('E', 64),
@@ -321,10 +321,11 @@ public class HistoryGalleryTests
         Assert.IsFalse(IsVisible(settings));
     }
 
-    private static async Task<HistoryListViewItem> AddSelectedItemAsync(FrameworkElement root, HistoryRecordVM record)
+    private static async Task<HistoryListViewItem> AddSelectedItemAsync(
+        HistoryViewModel model, FrameworkElement root, HistoryRecordVM record)
     {
         var list = (ListView)root.FindName("_ListView");
-        AppCore.Current.Services.GetRequiredService<HistoryRows>().Mutable.Add(record);
+        model.Browser.Rows.Mutable.Add(record);
         root.UpdateLayout();
         Assert.AreEqual(1, list.Items.Count);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -350,7 +351,7 @@ public class HistoryGalleryTests
         model.Height = 660;
         var root = await ShowHistoryAsync(model);
         var titleBar = (FrameworkElement)root.FindName("_TitleBar");
-        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        var row = await AddSelectedItemAsync(fixture.ViewModel, root, new HistoryRecordVM(new HistoryRecord
         {
             Type = ProfileType.Text,
             Hash = new string('D', 64),
@@ -389,7 +390,7 @@ public class HistoryGalleryTests
         using var fixture = new HistoryControlsFixture();
         var model = fixture.ViewModel;
         var root = await ShowHistoryAsync(model);
-        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        var row = await AddSelectedItemAsync(fixture.ViewModel, root, new HistoryRecordVM(new HistoryRecord
         {
             Type = ProfileType.Text,
             Hash = new string('C', 64),
@@ -430,7 +431,7 @@ public class HistoryGalleryTests
             Title = "title-" + name,
             Timestamp = DateTime.UtcNow
         });
-        var row = await AddSelectedItemAsync(root, record);
+        var row = await AddSelectedItemAsync(fixture.ViewModel, root, record);
         var labels = Descendants<TextBlock>(row).Select(label => label.Text).ToArray();
         var file = labels.Single(text => text.StartsWith("project-", StringComparison.Ordinal));
         Assert.Contains("...", file);
@@ -444,7 +445,7 @@ public class HistoryGalleryTests
         using var fixture = new HistoryControlsFixture();
         var root = await ShowHistoryAsync(fixture.ViewModel);
         var text = new string('A', 240);
-        var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
+        var row = await AddSelectedItemAsync(fixture.ViewModel, root, new HistoryRecordVM(new HistoryRecord
         {
             Type = ProfileType.Text,
             Hash = new string('B', 64),
@@ -478,7 +479,7 @@ public class HistoryGalleryTests
         var window = AppCore.Current.Services.GetRequiredService<IHistoryWindow>();
         model.Attach(window);
         var list = (ListView)root.FindName("_ListView");
-        var rows = AppCore.Current.Services.GetRequiredService<HistoryRows>().Mutable;
+        var rows = model.Browser.Rows.Mutable;
         foreach (var id in "0123456789AB")
         {
             var record = new HistoryRecord { Type = ProfileType.Image, Hash = new string(id, 64), Text = $"{id}.png" };
@@ -535,7 +536,7 @@ public class HistoryGalleryTests
             Timestamp = DateTime.UtcNow
         });
         Assert.IsTrue(model.ShowImageGallery);
-        var tile = await AddSelectedItemAsync(root, record);
+        var tile = await AddSelectedItemAsync(fixture.ViewModel, root, record);
         Button Action(string name) => Descendants<Button>(tile).Single(button => AutomationProperties.GetName(button) == name);
         var copy = Action(Strings.Copy);
         var star = Action(Strings.HistoryMultiSelectStar);

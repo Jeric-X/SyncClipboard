@@ -18,21 +18,20 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     private readonly HistoryService historyService;
     private readonly IThreadDispatcher dispatcher;
     private readonly ILogger logger;
-    private readonly HistoryRows rows;
     private readonly Timer relativeTimeTimer = new(TimeSpan.FromMinutes(1));
     private HistoryPages? pages;
     private HistoryTransferFeed? transferFeed;
     private int pendingReloads;
     private IHistoryWindow? window;
 
-    public HistoryBrowserViewModel(HistoryFiltersViewModel filters, HistorySelectionViewModel selection,
+    internal HistoryBrowserViewModel(HistoryFiltersViewModel filters, HistorySelectionViewModel selection,
         HistoryTransfersViewModel transfers, HistoryRows rows, HistoryManager historyManager, HistoryService historyService,
         IThreadDispatcher dispatcher, ILogger logger)
     {
         Filters = filters;
         Selection = selection;
         Transfers = transfers;
-        this.rows = rows;
+        Rows = rows;
         this.historyManager = historyManager;
         this.historyService = historyService;
         this.dispatcher = dispatcher;
@@ -40,13 +39,14 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
 
         Filters.QueryChanged += OnQueryChanged;
         Transfers.SourceChanged += OnQueryChanged;
-        rows.Mutable.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
+        Rows.Mutable.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
     }
 
     public HistoryFiltersViewModel Filters { get; }
     public HistorySelectionViewModel Selection { get; }
     public HistoryTransfersViewModel Transfers { get; }
-    public ReadOnlyObservableCollection<HistoryRecordVM> HistoryItems => rows.Items;
+    internal HistoryRows Rows { get; }
+    public ReadOnlyObservableCollection<HistoryRecordVM> HistoryItems => Rows.Items;
     internal SingletonTask Loader { get; } = new();
     internal bool IsReloading => Volatile.Read(ref pendingReloads) > 0;
     internal event Action? ReloadStarted;
@@ -82,7 +82,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         relativeTimeTimer.Dispose();
         Loader.Cancel();
         StopTransferUpdates();
-        foreach (var row in rows.Items)
+        foreach (var row in Rows.Items)
             row.DetachProgress();
     }
 
@@ -91,7 +91,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     private HistoryPages CreatePages()
     {
         var (query, byAccess) = Filters.Snapshot();
-        return new(rows.Mutable, query, byAccess, InitializeRow, RemoveVisibleRecord);
+        return new(Rows.Mutable, query, byAccess, InitializeRow, RemoveVisibleRecord);
     }
 
     public Task NotifyScrollPositionAsync(double offsetY, double viewportHeight, double extentHeight)
@@ -127,7 +127,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         }
     }
 
-    private bool NeedsMoreRows() => rows.Mutable.Count == 0
+    private bool NeedsMoreRows() => Rows.Mutable.Count == 0
         || window is not null && window.GetScrollViewMetrics(out var offset, out var viewport, out var extent)
             && NeedsPage(offset, viewport, extent, scrolling: false);
 
@@ -138,7 +138,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
 
         // A virtualized grid can request a precise item count even if the last row is incomplete.
         if (window?.GetPrefetchItemCount(offset, viewport) is int count)
-            return rows.Mutable.Count < count;
+            return Rows.Mutable.Count < count;
 
         return scrolling ? offset + viewport >= 0.8 * extent : extent <= viewport;
     }
@@ -165,7 +165,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     [NotifyPropertyChangedFor(nameof(IsLoading), nameof(IsEmpty))]
     private bool isLoadingLocal = false;
 
-    public bool IsEmpty => !IsLoading && rows.Mutable.Count == 0;
+    public bool IsEmpty => !IsLoading && Rows.Mutable.Count == 0;
 
     [RelayCommand]
     public async Task Refresh()
@@ -207,7 +207,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         StopTransferUpdates();
         Selection.ClearSelectedItem();
         pages = null;
-        rows.Clear();
+        Rows.Clear();
         if (window is null)
             return;
         window.ScrollToTop();
@@ -233,7 +233,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     {
         Selection.ApplySelectionToRecord(row);
         if (Filters.SelectedFilter == HistoryFilterType.Transferring)
-            rows.Mutable.FirstOrDefault(item => item == row)?.Update(row);
+            Rows.Mutable.FirstOrDefault(item => item == row)?.Update(row);
         else
             pages?.Update(row);
         Selection.RequestSelectionSummaryRefresh();
@@ -246,7 +246,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         {
             var key = HistoryRecordKey.From(record);
             pages?.MarkDeleted(key);
-            if (rows.Mutable.FirstOrDefault(item => item.Key == key) is { } visible)
+            if (Rows.Mutable.FirstOrDefault(item => item.Key == key) is { } visible)
                 RemoveVisibleRecord(visible);
             Selection.RemoveKey(key);
             RecordRemoved?.Invoke(key);
@@ -263,16 +263,16 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     {
         var next = Selection.PrepareSelectionForRecordRemoval(row);
         row.DetachProgress();
-        rows.Mutable.Remove(row);
+        Rows.Mutable.Remove(row);
         if (next is not null)
             Selection.SelectSingleRecord(next);
-        if (rows.Mutable.Count == 0 && pages is { End: false })
+        if (Rows.Mutable.Count == 0 && pages is { End: false })
             _ = Loader.Run(LoadPagesAsync, cancelPrevious: false);
     }
 
     private void UpdateAllRelativeTimes() => Post(() =>
     {
-        foreach (var item in rows.Items)
+        foreach (var item in Rows.Items)
             item.UpdateRelativeTime();
     });
 
@@ -305,7 +305,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     internal async Task ApplyTransferAsync(TransferTask task, CancellationToken token)
     {
         Transfers.RefreshActiveCount();
-        var row = rows.UpdateTransfer(task, out var key);
+        var row = Rows.UpdateTransfer(task, out var key);
         if (Filters.SelectedFilter != HistoryFilterType.Transferring)
             return;
         if (row is not null)
@@ -326,6 +326,6 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         row = new HistoryRecordVM(record) { SortByLastAccessed = Filters.SortByLastAccessed };
         row.UpdateFromTask(task);
         Selection.ApplySelectionToRecord(row);
-        rows.Mutable.Add(row);
+        Rows.Mutable.Add(row);
     }
 }

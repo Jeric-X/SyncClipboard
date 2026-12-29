@@ -1,6 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
@@ -29,10 +28,9 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     private static readonly TimeSpan MultiSelectLongPressDelay = TimeSpan.FromMilliseconds(600);
     private HistoryRecordVM? selectedItem;
 
-    public HistorySelectionViewModel(HistoryFiltersViewModel filters, HistoryManager historyManager,
+    internal HistorySelectionViewModel(HistoryFiltersViewModel filters, HistoryManager historyManager,
         IThreadDispatcher threadDispatcher, ILogger logger, IHistoryExportDialog exportDialog,
-        [FromKeyedServices("HistoryWindow")] Lazy<IMainWindowDialog> messages,
-        HistoryOperationRunner operations, HistoryRows rows)
+        Lazy<IMainWindowDialog> messages, HistoryOperationRunner operations, HistoryRows rows)
     {
         this.filters = filters;
         this.historyManager = historyManager;
