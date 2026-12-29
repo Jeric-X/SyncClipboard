@@ -31,7 +31,7 @@ public sealed partial class HistoryShortcutSettingsViewModel : ObservableObject,
         ResetHistoryShortcutsCommand.Cancel();
     }
 
-    public IReadOnlyList<HistoryShortcutSetting> ShortcutSettings { get; } = Enum.GetValues<HistoryShortcutAction>()
+    public IReadOnlyList<HistoryShortcutSetting> ShortcutSettings { get; } = HistoryShortcutConfig.ConfigurableActions
         .Select(action => new HistoryShortcutSetting(action, HistoryShortcutDescriptions.GetActionName(action))).ToArray();
 
     [ObservableProperty]

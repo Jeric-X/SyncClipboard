@@ -21,6 +21,8 @@ using SyncClipboard.Desktop.Controls;
 using SyncClipboard.Desktop.Views;
 using SyncClipboard.Shared.Profiles;
 using Fixture = SyncClipboard.Test.Client.History.HistoryViewModelPagingTests.Fixture;
+using Hotkey = SyncClipboard.Core.Models.Keyboard.Hotkey;
+using ShortcutKey = SyncClipboard.Core.Models.Keyboard.Key;
 
 namespace SyncClipboard.Test.Desktop.History;
 
@@ -586,7 +588,7 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
-    public async Task SettingsRecordAndResetAHistoryShortcutWithoutLeavingThePage()
+    public async Task SettingsReuseTheEditorForTheZoomPrefixAndRegularShortcuts()
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
@@ -614,27 +616,77 @@ public class HistoryBrowserTests
                 Click(owner.FindControl<Button>("_ManageCategories")!);
                 owner.FindControl<TabControl>("_SettingsTabs")!.SelectedIndex = 1;
                 Dispatcher.UIThread.RunJobs();
+                owner.UpdateLayout();
                 var section = owner.FindControl<HistoryShortcutSettingsView>("_ShortcutsView")!;
                 var rows = section.FindControl<ItemsControl>("_Rows")!;
-                Assert.AreEqual(Enum.GetValues<HistoryShortcutAction>().Length, rows.ItemCount);
-                Button SearchAction(string name) => rows.GetVisualDescendants().OfType<Button>().Single(button =>
-                    button.DataContext is HistoryShortcutSetting { Action: HistoryShortcutAction.Search }
-                    && AutomationProperties.GetName(button) == name);
-
-                Click(SearchAction(Strings.Edit));
+                var zoom = rows.Items.OfType<HistoryShortcutSetting>()
+                    .Single(setting => setting.Action == HistoryShortcutAction.ZoomPrefix);
+                var zoomRow = rows.ContainerFromItem(zoom)!;
+                Assert.IsTrue(zoomRow.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(label => label.Text == Strings.HistoryZoomPrefix));
+                var prefix = zoomRow.GetVisualDescendants().OfType<HotkeyViewer>().Single();
+                Assert.AreEqual(new Hotkey(ShortcutKey.Ctrl), prefix.Hotkey);
                 var dialog = (HotkeyEditDialog)owner.Resources["HistoryShortcutEditor"]!;
-                Assert.IsTrue(fixture.ViewModel.HasModalOperation);
-                owner.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
-                owner.KeyRelease(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
-                Click(dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, Strings.Confirm)));
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(5));
-                while (fixture.ViewModel.HasModalOperation)
-                    await Task.Delay(10, timeout.Token);
+                Button RowButton(HistoryShortcutAction action, string name) => rows.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.DataContext is HistoryShortcutSetting setting && setting.Action == action
+                        && AutomationProperties.GetName(button) == name);
 
-                var shortcut = new Core.Models.Keyboard.Hotkey(Core.Models.Keyboard.Key.F4);
+                Button OpenEditor(HistoryShortcutAction action)
+                {
+                    var edit = RowButton(action, Strings.Edit);
+                    edit.BringIntoView();
+                    Click(edit);
+                    Assert.IsTrue(fixture.ViewModel.HasModalOperation);
+                    return dialog.GetVisualDescendants().OfType<Button>()
+                        .Single(button => Equals(button.Content, Strings.Confirm));
+                }
+
+                async Task ConfirmAsync(Button confirm)
+                {
+                    Assert.IsTrue(confirm.IsEffectivelyEnabled);
+                    Click(confirm);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    while (fixture.ViewModel.HasModalOperation)
+                        await Task.Delay(10, timeout.Token);
+                }
+
+                void PressF4()
+                {
+                    owner.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+                    owner.KeyRelease(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+                }
+
+                void PressZoomKey(Key key, PhysicalKey physical, string symbol, int expectedScale)
+                {
+                    owner.KeyPress(key, RawInputModifiers.Alt, physical, symbol);
+                    owner.KeyRelease(key, RawInputModifiers.Alt, physical, symbol);
+                    Assert.AreEqual(expectedScale, fixture.ViewModel.UiScalePercent);
+                }
+
+                var zoomConfirm = OpenEditor(HistoryShortcutAction.ZoomPrefix);
+                Assert.AreEqual(prefix.Hotkey, dialog.GetVisualDescendants().OfType<HotkeyViewer>().Single().Hotkey);
+                PressF4();
+                Assert.IsFalse(zoomConfirm.IsEffectivelyEnabled);
+                owner.KeyPress(Key.LeftAlt, RawInputModifiers.Alt, PhysicalKey.AltLeft, null);
+                owner.KeyRelease(Key.LeftAlt, RawInputModifiers.None, PhysicalKey.AltLeft, null);
+                await ConfirmAsync(zoomConfirm);
+                Assert.AreEqual(new Hotkey(ShortcutKey.Alt), prefix.Hotkey);
+
+                RowButton(HistoryShortcutAction.ZoomPrefix, Strings.Edit).Focus();
+                owner.KeyPress(Key.LeftAlt, RawInputModifiers.Alt, PhysicalKey.AltLeft, null);
+                PressZoomKey(Key.OemPlus, PhysicalKey.Equal, "=", 110);
+                PressZoomKey(Key.OemMinus, PhysicalKey.Minus, "-", 100);
+                PressZoomKey(Key.Subtract, PhysicalKey.NumPadSubtract, "-", 90);
+                PressZoomKey(Key.Add, PhysicalKey.NumPadAdd, "+", 100);
+                owner.KeyRelease(Key.LeftAlt, RawInputModifiers.None, PhysicalKey.AltLeft, null);
+
+                var searchConfirm = OpenEditor(HistoryShortcutAction.Search);
+                PressF4();
+                await ConfirmAsync(searchConfirm);
+                var shortcut = new Hotkey(ShortcutKey.F4);
                 Assert.AreEqual(HistoryShortcutAction.Search, fixture.Config.GetConfig<HistoryShortcutConfig>().Match(shortcut));
-                Click(SearchAction(Strings.ResetToDefault));
+                Click(RowButton(HistoryShortcutAction.Search, Strings.ResetToDefault));
                 Assert.IsNull(fixture.Config.GetConfig<HistoryShortcutConfig>().Match(shortcut));
                 Assert.IsTrue(section.IsEffectivelyVisible);
             }

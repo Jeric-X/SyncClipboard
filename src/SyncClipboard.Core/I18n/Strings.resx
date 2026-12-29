@@ -1101,13 +1101,13 @@ This operation cannot be undone.</value>
     <value>List mode</value>
   </data>
   <data name="HistoryListMultiLine" xml:space="preserve">
-    <value>Multiple lines</value>
+    <value>Detailed</value>
   </data>
   <data name="HistoryListSingleLine" xml:space="preserve">
-    <value>Single line</value>
+    <value>Compact</value>
   </data>
   <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
-    <value>Single line when preview is open</value>
+    <value>Compact when preview is open</value>
   </data>
   <data name="HistoryUiScale" xml:space="preserve">
     <value>Interface scale</value>
@@ -1446,6 +1446,9 @@ Choose whether to use the default location or select another folder.</value>
   </data>
   <data name="HistoryShortcutZoomOut" xml:space="preserve">
     <value>Zoom out</value>
+  </data>
+  <data name="HistoryZoomPrefix" xml:space="preserve">
+    <value>Interface zoom prefix</value>
   </data>
   <data name="HistoryShortcutTagAbove" xml:space="preserve">
     <value>Switch to tag above</value>
@@ -1865,8 +1868,8 @@ Choose whether to use the default location or select another folder.</value>
   <data name="RecordPasteShortcut" xml:space="preserve">
     <value>Set shortcut</value>
   </data>
-  <data name="QuickActionModifiersOnly" xml:space="preserve">
-    <value>Use one or more modifier keys for the quick action prefix.</value>
+  <data name="HistoryShortcutPrefixModifiersOnly" xml:space="preserve">
+    <value>Use one or more modifier keys for the prefix.</value>
   </data>
   <data name="HistoryRecordPasteBinding" xml:space="preserve">
     <value>Record shortcut</value>

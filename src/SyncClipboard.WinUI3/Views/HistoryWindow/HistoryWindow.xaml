@@ -701,7 +701,7 @@
                                       StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round"
                                       StrokeStartLineCap="Round"
-                                      StrokeThickness="1.8"
+                                      StrokeThickness="1.5"
                                       Data="{x:Bind vc:ConvertMethod.CategoryGeometry(_viewModel.Filters.Categories.Transfers.IconPath)}" />
                             </Viewbox>
                             <TextBlock Grid.Column="1"

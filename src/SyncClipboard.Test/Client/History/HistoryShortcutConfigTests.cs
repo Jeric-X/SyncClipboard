@@ -37,12 +37,52 @@ public class HistoryShortcutConfigTests
 
         config.Shortcuts[HistoryShortcutAction.Search] = plus;
         Assert.AreEqual(HistoryShortcutAction.Search, config.Match(plus));
-        config.Shortcuts[HistoryShortcutAction.ZoomIn] = new(Key.F4);
-        config.Shortcuts[HistoryShortcutAction.ZoomOut] = Hotkey.Nothing;
-        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.F4)));
+        config.Shortcuts[HistoryShortcutAction.ZoomPrefix] = Hotkey.Nothing;
         Assert.IsNull(config.Match(add));
         Assert.IsNull(config.Match(subtract));
+        Assert.IsNull(config.Match(new Hotkey(Key.Ctrl, Key.Equal)));
         Assert.IsNull(config.Match(new Hotkey(Key.Ctrl, Key.Minus)));
+        Assert.AreEqual(HistoryShortcutAction.Search, config.Match(plus));
+    }
+
+    [TestMethod]
+    public void ZoomPrefixAppliesToBothKeyboardsWithoutTakingExplicitBindings()
+    {
+        var prefix = new Hotkey(Key.Alt);
+        var config = new HistoryShortcutConfig
+        {
+            Shortcuts = { [HistoryShortcutAction.ZoomPrefix] = prefix }
+        };
+        Assert.IsNull(config.Match(prefix));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.Alt, Key.Equal)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.Alt, Key.Shift, Key.Equal)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.Alt, Key.Add)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(new Hotkey(Key.Alt, Key.Minus)));
+        var keypad = new Hotkey(Key.Alt, Key.Subtract);
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(keypad));
+        Assert.IsNull(config.Match(new Hotkey(Key.Alt, Key.Shift, Key.Subtract)));
+        Assert.IsNull(config.Match(new Hotkey(Key.Ctrl, Key.Minus)));
+
+        config.Shortcuts[HistoryShortcutAction.Search] = new(Key.Alt, Key.Add);
+        Assert.AreEqual(HistoryShortcutAction.Search, config.Match(new Hotkey(Key.Alt, Key.Add)));
+        config = config.SetRecordShortcut(new(default, "record"), keypad);
+        Assert.IsNull(config.Match(keypad));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(new Hotkey(Key.Alt, Key.Minus)));
+    }
+
+    [TestMethod]
+    public void InvalidZoomPrefixFallsBackToCtrlOnBothKeyboards()
+    {
+        var config = new HistoryShortcutConfig
+        {
+            Shortcuts = { [HistoryShortcutAction.ZoomPrefix] = new(Key.Alt, Key.F5) }
+        };
+        Assert.AreEqual(new Hotkey(Key.Ctrl), config.GetShortcut(HistoryShortcutAction.ZoomPrefix));
+        Assert.AreEqual(new Hotkey(Key.Ctrl, Key.Equal), config.GetShortcut(HistoryShortcutAction.ZoomIn));
+        Assert.AreEqual(new Hotkey(Key.Ctrl, Key.Minus), config.GetShortcut(HistoryShortcutAction.ZoomOut));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.Ctrl, Key.Add)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(new Hotkey(Key.Ctrl, Key.Subtract)));
+        Assert.IsNull(config.Match(new Hotkey(Key.Alt, Key.Minus)));
     }
 
     [TestMethod]
@@ -57,6 +97,7 @@ public class HistoryShortcutConfigTests
         };
         Assert.AreEqual(HistoryShortcutAction.Search, config.Match(primary));
         Assert.AreEqual(Hotkey.Nothing, config.GetShortcut(HistoryShortcutAction.ZoomIn));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.Ctrl, Key.Add)));
         Assert.IsNull(config.Match(keypad));
         var minus = new Hotkey(Key.Ctrl, Key.Minus);
         Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(minus));

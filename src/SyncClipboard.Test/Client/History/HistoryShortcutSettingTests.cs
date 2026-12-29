@@ -109,6 +109,46 @@ public class HistoryShortcutSettingTests
     }
 
     [TestMethod]
+    public async Task ZoomPrefixCanShareModifiersWithQuickActionsAndBeClearedAndReset()
+    {
+        var modifiers = new Hotkey(Key.Alt, Key.Shift);
+        config.SetConfig(new HistoryShortcutConfig
+        {
+            Shortcuts = { [HistoryShortcutAction.QuickActionPrefix] = modifiers }
+        });
+        var row = viewModel.ShortcutSettings.Single(item => item.Action == HistoryShortcutAction.ZoomPrefix);
+        viewModel.BeginEditShortcut(row);
+        Assert.AreEqual(new Hotkey(Key.Ctrl), viewModel.EditingShortcut);
+        viewModel.EditingShortcut = new Hotkey(Key.Alt, Key.F4);
+        Assert.IsFalse(viewModel.SaveShortcutCommand.CanExecute(null));
+        Assert.AreEqual(Strings.HistoryShortcutPrefixModifiersOnly, viewModel.ShortcutErrorMessage);
+
+        viewModel.EditingShortcut = modifiers;
+        Assert.IsTrue(viewModel.SaveShortcutCommand.CanExecute(null));
+        viewModel.SaveShortcutCommand.Execute(null);
+        config.Reload();
+        var saved = config.GetConfig<HistoryShortcutConfig>();
+        Assert.AreEqual(modifiers, row.Hotkey);
+        Assert.AreEqual(modifiers, saved.GetShortcut(HistoryShortcutAction.ZoomPrefix));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, saved.Match(new Hotkey(Key.Alt, Key.Shift, Key.Equal)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, saved.Match(new Hotkey(Key.Alt, Key.Shift, Key.Subtract)));
+        Assert.IsNull(saved.Match(new Hotkey(Key.Alt, Key.Equal)));
+
+        viewModel.BeginEditShortcut(row);
+        viewModel.EditingShortcut = Hotkey.Nothing;
+        viewModel.SaveShortcutCommand.Execute(null);
+        Assert.AreEqual(Hotkey.Nothing, row.Hotkey);
+        Assert.IsNull(config.GetConfig<HistoryShortcutConfig>().Match(new Hotkey(Key.Alt, Key.Shift, Key.Subtract)));
+
+        await viewModel.ResetShortcutCommand.ExecuteAsync(row);
+        Assert.AreEqual(new Hotkey(Key.Ctrl), row.Hotkey);
+        var reset = config.GetConfig<HistoryShortcutConfig>();
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, reset.Match(new Hotkey(Key.Ctrl, Key.Add)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, reset.Match(new Hotkey(Key.Ctrl, Key.Minus)));
+        Assert.AreEqual(modifiers, reset.GetShortcut(HistoryShortcutAction.QuickActionPrefix));
+    }
+
+    [TestMethod]
     public async Task TitleShortcut_CanBeClearedPersistedAndResetWithoutChangingOtherBindings()
     {
         var title = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.EditTitle);
@@ -284,11 +324,10 @@ public class HistoryShortcutSettingTests
     [TestMethod]
     public async Task ResetAllKeyboardShortcuts_PreservesBindingsWhenARecordUsesTheDefaultZoomKey()
     {
-        var zoom = HistoryShortcutAction.ZoomIn;
-        var keys = HistoryShortcutConfig.GetDefault(zoom);
+        var keys = HistoryShortcutConfig.GetDefault(HistoryShortcutAction.ZoomIn);
         config.SetConfig(new HistoryShortcutConfig
         {
-            Shortcuts = { [zoom] = new Hotkey(Key.F4) },
+            Shortcuts = { [HistoryShortcutAction.ZoomPrefix] = new Hotkey(Key.Alt) },
             RecordShortcuts = [new(new(default, "image"), keys)]
         });
         var before = config.GetConfig<HistoryShortcutConfig>();

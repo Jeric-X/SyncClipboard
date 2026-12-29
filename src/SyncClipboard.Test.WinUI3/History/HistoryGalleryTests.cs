@@ -313,7 +313,19 @@ public class HistoryGalleryTests
         root.UpdateLayout();
         var shortcuts = (HistoryShortcutSettingsView)root.FindName("_ShortcutsView");
         Assert.IsTrue(IsVisible(shortcuts));
-        Assert.AreEqual(Enum.GetValues<HistoryShortcutAction>().Length, ((ItemsControl)shortcuts.FindName("_Rows")).Items.Count);
+        var rows = (ItemsControl)shortcuts.FindName("_Rows");
+        var zoom = rows.Items.OfType<HistoryShortcutSetting>().Single(setting => setting.Action == HistoryShortcutAction.ZoomPrefix);
+        var row = rows.ContainerFromItem(zoom);
+        Assert.IsTrue(Descendants<TextBlock>(row).Any(label => label.Text == Strings.HistoryZoomPrefix));
+        var prefix = Descendants<HotkeyViewer>(row).Single();
+        Assert.AreEqual(new Hotkey(Key.Ctrl), prefix.Hotkey);
+
+        var editor = (HistoryShortcutSettingsViewModel)shortcuts.DataContext;
+        editor.BeginEditShortcut(zoom);
+        editor.EditingShortcut = new Hotkey(Key.Alt);
+        editor.SaveShortcutCommand.Execute(null);
+        await Task.Yield();
+        Assert.AreEqual(new Hotkey(Key.Alt), prefix.Hotkey);
 
         categories.SelectedIndex = 0;
         root.UpdateLayout();

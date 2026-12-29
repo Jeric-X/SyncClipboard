@@ -1101,13 +1101,13 @@ Shift + 左键：选中连续范围</value>
     <value>列表模式</value>
   </data>
   <data name="HistoryListMultiLine" xml:space="preserve">
-    <value>多行</value>
+    <value>详细</value>
   </data>
   <data name="HistoryListSingleLine" xml:space="preserve">
-    <value>单行</value>
+    <value>紧凑</value>
   </data>
   <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
-    <value>预览时单行</value>
+    <value>预览时紧凑</value>
   </data>
   <data name="HistoryUiScale" xml:space="preserve">
     <value>界面缩放</value>
@@ -1446,6 +1446,9 @@ Shift + 左键：选中连续范围</value>
   </data>
   <data name="HistoryShortcutZoomOut" xml:space="preserve">
     <value>缩小界面</value>
+  </data>
+  <data name="HistoryZoomPrefix" xml:space="preserve">
+    <value>界面缩放前缀</value>
   </data>
   <data name="HistoryShortcutTagAbove" xml:space="preserve">
     <value>切换到上方标签</value>
@@ -1865,8 +1868,8 @@ Shift + 左键：选中连续范围</value>
   <data name="RecordPasteShortcut" xml:space="preserve">
     <value>设置快捷键</value>
   </data>
-  <data name="QuickActionModifiersOnly" xml:space="preserve">
-    <value>请使用一个或多个修饰键作为快速操作前缀。</value>
+  <data name="HistoryShortcutPrefixModifiersOnly" xml:space="preserve">
+    <value>请使用一个或多个修饰键作为前缀。</value>
   </data>
   <data name="HistoryRecordPasteBinding" xml:space="preserve">
     <value>指定记录的快捷键</value>

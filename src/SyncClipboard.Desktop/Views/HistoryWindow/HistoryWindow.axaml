@@ -30,7 +30,7 @@
                     <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
                     <LinearGradientBrush x:Key="HistoryRowActionBackground" StartPoint="0,0" EndPoint="20,0">
                         <GradientStop Offset="0" Color="#00F7F7F7" />
-                        <GradientStop Offset="1" Color="#99F7F7F7" />
+                        <GradientStop Offset="1" Color="#D9F7F7F7" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="GalleryButtonFill" Color="#EEFDFDFD" />
                     <SolidColorBrush x:Key="GalleryButtonHover" Color="#FFFFFF" />
@@ -43,7 +43,7 @@
                     <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
                     <LinearGradientBrush x:Key="HistoryRowActionBackground" StartPoint="0,0" EndPoint="20,0">
                         <GradientStop Offset="0" Color="#00353535" />
-                        <GradientStop Offset="1" Color="#99353535" />
+                        <GradientStop Offset="1" Color="#D9353535" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="GalleryButtonFill" Color="#EE252628" />
                     <SolidColorBrush x:Key="GalleryButtonHover" Color="#3E4145" />
@@ -829,7 +829,7 @@
                                       Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
                                       StrokeLineCap="Round"
                                       StrokeJoin="Round"
-                                      StrokeThickness="1.8"
+                                      StrokeThickness="1.5"
                                       Data="{Binding Filters.Categories.Transfers.IconPath}" />
                             </Viewbox>
                             <TextBlock Grid.Column="1"
