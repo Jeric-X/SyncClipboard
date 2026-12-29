@@ -5,6 +5,8 @@ using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.Options;
+using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Shared;
 
@@ -64,7 +66,8 @@ public class ClipboardLoggingTests
             ExcludeForHistory = excludeHistory
         };
 
-        var log = meta.ToLogString(includeContent);
+        using var logger = new Logger(new LoggerOption { LogClipboardContent = includeContent });
+        var log = logger.Redact(meta);
 
         Assert.DoesNotContain("private", log);
         Assert.DoesNotContain("private", meta.ToString());
@@ -80,7 +83,8 @@ public class ClipboardLoggingTests
         string text = "first\r\nsecond" + new string('x', 100) + "tail";
         var meta = new ClipboardMetaInfomation { Text = text, Html = "<p>" + text + "</p>", Files = ["first.txt", "second.txt"] };
 
-        var log = meta.ToLogString(includeContent: true);
+        using var logger = new Logger(new LoggerOption { LogClipboardContent = true });
+        var log = logger.Redact(meta);
 
         Assert.Contains("first second", log);
         Assert.Contains("<p>", log);
@@ -89,5 +93,51 @@ public class ClipboardLoggingTests
         Assert.DoesNotContain("tail", log);
         Assert.DoesNotContain("\n", log);
         Assert.AreEqual(text, meta.Text);
+    }
+
+    [TestMethod]
+    public void RedactionPreservesOnlyTheParentInsideAppData()
+    {
+        var options = new LoggerOption();
+        using var logger = new Logger(options);
+        var directory = Path.Combine(Env.AppDataDirectory, "file", "history", "item");
+        var path = Path.Combine(directory, "private.txt");
+        var meta = new ClipboardMetaInfomation { Text = path, Html = $"<a href='{path}'>", Files = [path] };
+        var error = new FileNotFoundException($"Cannot open {path}", path);
+
+        var masked = logger.Redact(path);
+        Assert.AreEqual(directory, Path.GetDirectoryName(masked));
+        Assert.DoesNotContain("private.txt", masked);
+        Assert.Contains(masked, logger.Redact(meta));
+        Assert.DoesNotContain("private.txt", logger.Redact(meta));
+        Assert.DoesNotContain("private.txt", logger.Redact(error));
+
+        options.LogClipboardContent = true;
+        Assert.AreEqual(path, logger.Redact(path));
+        Assert.AreEqual(error.Message, logger.Redact(error, path));
+    }
+
+    [TestMethod]
+    public void ArchiveErrorsDoNotRevealEntryNames()
+    {
+        using var logger = new Logger(new LoggerOption());
+        var invalidData = new InvalidDataException("Transfer data contains a dot path segment: ../private.txt");
+        var invalidEntry = new InvalidOperationException("Transfer data is invalid with entry: /private.txt");
+
+        Assert.DoesNotContain("private.txt", logger.Redact(invalidData));
+        Assert.DoesNotContain("private.txt", logger.Redact(invalidEntry));
+    }
+
+    [TestMethod]
+    public void RedactionHidesExternalAndInvalidPathsInFull()
+    {
+        using var logger = new Logger(new LoggerOption());
+        var sibling = Path.Combine(Env.AppDataDirectory + "-other", "personal", "private.txt");
+        var escaped = Path.Combine(Env.AppDataDirectory, "..", "personal", "private.txt");
+
+        Assert.AreEqual("[redacted]", logger.Redact(sibling));
+        Assert.AreEqual("[redacted]", logger.Redact(escaped));
+        Assert.AreEqual("[redacted]", logger.Redact(Path.Combine("personal", "private.txt")));
+        Assert.AreEqual("[redacted]", logger.Redact(Path.Combine(Env.AppDataDirectory, "invalid\0path")));
     }
 }

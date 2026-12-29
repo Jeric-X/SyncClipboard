@@ -1,8 +1,7 @@
 using SyncClipboard.Core.Clipboard;
-using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
-using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.Utilities;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,8 +11,7 @@ namespace SyncClipboard.Desktop.ClipboardAva;
 internal class ClipboardListener(
     IClipboardFactory clipboardFactory,
     IClipboardFingerprintProvider fingerprintProvider,
-    ILogger logger,
-    ConfigManager config) : ClipboardChangingListenerBase
+    ILogger logger) : ClipboardChangingListenerBase
 {
     protected override IClipboardFactory ClipboardFactory { get; } = clipboardFactory;
     private readonly IClipboardFingerprintProvider _fingerprintProvider = fingerprintProvider;
@@ -88,8 +86,7 @@ internal class ClipboardListener(
             {
                 ClipboardFactory.SetClipboardOwner(_meta);
                 _ = Task.Run(() => _action?.Invoke(meta));
-                var logClipboardContent = config.GetConfig<ProgramConfig>().LogClipboardContent;
-                _ = _logger.WriteAsync($"Clipboard changed to {meta.ToLogString(logClipboardContent)}");
+                _ = _logger.WriteAsync($"Clipboard changed to {_logger.Redact(meta)}");
             }
         }
         catch { }

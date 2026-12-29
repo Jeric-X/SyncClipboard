@@ -383,7 +383,7 @@ public class DownloadService : Service
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Failed to localize history cache: {ex.Message}");
+            await _logger.WriteAsync(LOG_TAG, $"Failed to localize history cache: {_logger.Redact(ex)}");
             throw;
         }
         return null;
@@ -425,7 +425,7 @@ public class DownloadService : Service
         {
             _nonServerErrorTimes++;
             _trayIcon.SetStatusString(SERVICE_NAME, $"Error. Failed times: {_nonServerErrorTimes}.\n{ex.Message}", true);
-            await _logger.WriteAsync(LOG_TAG, ex.Message);
+            await _logger.WriteAsync(LOG_TAG, _logger.Redact(ex));
 
             if (_nonServerErrorTimes > _syncConfig.RetryTimes)
             {
@@ -591,7 +591,7 @@ public class DownloadService : Service
         }
         catch (Exception ex)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Quick download failed: {ex.Message}");
+            await _logger.WriteAsync(LOG_TAG, $"Quick download failed: {_logger.Redact(ex)}");
             _notificationManager.ShowText(I18n.Strings.FailedToDownloadClipboard, ex.Message);
         }
     }

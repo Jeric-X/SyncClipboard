@@ -78,17 +78,6 @@ public record class ClipboardMetaInfomation
         $"TextLength={Text?.Length} HtmlLength={Html?.Length} FileCount={_files?.Length ?? 0} HasImage={Image is not null} " +
         $"DragDropEffects={Effects} ExcludeForSync={ExcludeForSync} ExcludeForHistory={ExcludeForHistory}";
 
-    public string ToLogString(bool includeContent)
-    {
-        if (!includeContent || ExcludeForSync == true || ExcludeForHistory == true)
-            return ToString();
-
-        return $"{this} Text={Preview(Text)} Html={Preview(Html)} FirstFile={Preview(_files?.FirstOrDefault())}";
-    }
-
-    private static string? Preview(string? value) =>
-        (value is { Length: > 100 } ? value[..100] + "..." : value)?.ReplaceLineEndings(" ");
-
     public bool Empty()
     {
         return Text is null && Html is null && Files is null && Image is null;

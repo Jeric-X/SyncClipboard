@@ -266,7 +266,7 @@ public class UploadService : ClipboardHander
     protected async Task<UploadResult> CheckAndUpload(
         ClipboardMetaInfomation meta, Profile profile, bool contentControl, CancellationToken token, bool notifyFailure = false)
     {
-        await _logger.WriteAsync(LOG_TAG, $"Checking upload: {profile.Type} {meta}");
+        await _logger.WriteAsync(LOG_TAG, $"Checking upload: {profile.Type} {_logger.Redact(meta)}");
         UploadResult result;
 
         try
@@ -308,7 +308,7 @@ public class UploadService : ClipboardHander
         }
         catch (Exception ex)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Upload failed: {ex.Message}\n{ex.StackTrace}");
+            await _logger.WriteAsync(LOG_TAG, $"Upload failed: {_logger.Redact(ex)}\n{ex.StackTrace}");
             _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, I18n.Strings.FailedToUpload + ex.Message, true);
             result = new(false, ex.Message);
         }
@@ -347,7 +347,7 @@ public class UploadService : ClipboardHander
     private async Task<UploadResult> UploadLoop(Profile profile, CancellationToken cancelToken)
     {
         string errMessage = "";
-        string? stackTrace = null;
+        Exception? lastError = null;
         for (int i = 0; i <= _syncConfig.RetryTimes; i++)
         {
             ProgressToastReporter? toastReporter = null;
@@ -388,11 +388,12 @@ public class UploadService : ClipboardHander
                 cancelToken.ThrowIfCancellationRequested();
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, string.Format(I18n.Strings.UploadFailedStatusTimeout, i + 1), true);
                 errMessage = I18n.Strings.Timeout;
+                lastError = null;
             }
             catch (Exception ex)
             {
                 errMessage = ex.Message;
-                stackTrace = ex.StackTrace;
+                lastError = ex;
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, string.Format(I18n.Strings.UploadFailedStatus, i + 1, errMessage), true);
             }
             finally
@@ -407,7 +408,8 @@ public class UploadService : ClipboardHander
         }
         var status = profile.ShortDisplayText;
         _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, $"{I18n.Strings.FailedToUpload}{status[..Math.Min(status.Length, 200)]}\n{errMessage}", true);
-        await _logger.WriteAsync(LOG_TAG, $"Upload failed after {_syncConfig.RetryTimes + 1} times, last error: {errMessage}\n{stackTrace}");
+        var logError = lastError is null ? errMessage : _logger.Redact(lastError);
+        await _logger.WriteAsync(LOG_TAG, $"Upload failed after {_syncConfig.RetryTimes + 1} times, last error: {logError}\n{lastError?.StackTrace}");
         return new(false, errMessage);
     }
 

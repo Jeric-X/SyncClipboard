@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
-using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities;
 using System;
 using System.Collections.Generic;
@@ -236,8 +235,7 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
         }
 
         SetClipboardOwner(meta);
-        var logClipboardContent = Config.GetConfig<ProgramConfig>().LogClipboardContent;
-        await Logger.WriteAsync(LOG_TAG, $"Read clipboard: {meta.ToLogString(logClipboardContent)}");
+        await Logger.WriteAsync(LOG_TAG, $"Read clipboard: {Logger.Redact(meta)}");
         return meta;
     }
 

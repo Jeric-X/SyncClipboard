@@ -212,7 +212,8 @@ public sealed class LocalFileCacheManager : IDisposable
                     }
                     catch (Exception ex)
                     {
-                        _logger.Write($"Failed to delete old cache file: {entry.FilePath}, Error: {ex.Message}");
+                        _logger.Write($"Failed to delete old cache file: {_logger.Redact(entry.FilePath)}, " +
+                            $"Error: {_logger.Redact(ex, entry.FilePath)}");
                     }
                 }
 
@@ -251,7 +252,8 @@ public sealed class LocalFileCacheManager : IDisposable
                     }
                     catch (Exception ex)
                     {
-                        _logger.Write($"Failed to delete cache file: {entry.FilePath}, Error: {ex.Message}");
+                        _logger.Write($"Failed to delete cache file: {_logger.Redact(entry.FilePath)}, " +
+                            $"Error: {_logger.Redact(ex, entry.FilePath)}");
                     }
                 }
 

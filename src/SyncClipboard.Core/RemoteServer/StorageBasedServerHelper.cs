@@ -4,6 +4,7 @@ using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.RemoteServer.Adapter;
+using SyncClipboard.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json;
@@ -55,7 +56,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             {
                 await FillBackRemoteProfile(profile, cancellationToken);
             }
-            _logger.Write($"[PULL] Downloaded {fileName}");
+            _logger.Write($"[PULL] Downloaded {_logger.Redact(dataPath)}");
             _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -225,7 +226,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         {
             statusMessage = $"{message}\n{innerException.GetType()}: {innerException.Message}";
         }
-        _logger.Write(statusMessage);
+        _logger.Write(innerException is null ? statusMessage : $"{message}\n{_logger.Redact(innerException)}");
         _trayIcon.SetStatusString(ServerConstants.StatusName, statusMessage);
     }
 
@@ -300,7 +301,8 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
 
             var fileName = Path.GetFileName(localDataPath);
             await _serverAdapter.UploadFileAsync(fileName, localDataPath, progress, cancellationToken);
-            _logger.Write($"[PUSH] Upload completed for {fileName}");
+            // Only the upload entry point has the clipboard exclusion flags.
+            _logger.Write($"[PUSH] Upload completed for {LoggerExtensions.MaskPath(localDataPath)}");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

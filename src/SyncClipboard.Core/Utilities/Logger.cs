@@ -12,6 +12,8 @@ namespace SyncClipboard.Core.Utilities
         private StreamWriter? _fileWriter;
         private string? _logFile;
 
+        public bool LogClipboardContent => _option.LogClipboardContent;
+
         public void Write(string? tag, string str, StackFrame? stackFrame = null)
         {
             StackFrame? sf = stackFrame ?? new StackTrace(true).GetFrame(1);

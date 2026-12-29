@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
-using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Desktop.ClipboardAva;
 using SyncClipboard.Desktop.ClipboardAva.ClipboardReader;
 using System.Reflection;
@@ -15,10 +14,10 @@ public class ClipboardListenerTests
 {
     private const string ClipboardText = "same content";
     private readonly Mock<IClipboardReader> _reader = new();
+    private readonly Mock<ILogger> _logger = new();
     private readonly List<string> _logs = [];
     private DirectoryInfo _directory = null!;
     private ConfigurationTestServices _migration = null!;
-    private ConfigManager _config = null!;
     private ServiceProvider _services = null!;
     private ClipboardListener _listener = null!;
     private int? _currentFingerprint = 1;
@@ -35,7 +34,7 @@ public class ClipboardListenerTests
 
         _migration = new ConfigurationTestServices();
         _directory = Directory.CreateTempSubdirectory("SyncClipboard-listener-");
-        _config = (ConfigManager)Activator.CreateInstance(typeof(ConfigManager),
+        var config = (ConfigManager)Activator.CreateInstance(typeof(ConfigManager),
             BindingFlags.Instance | BindingFlags.NonPublic, null,
             [Path.Combine(_directory.FullName, "config.json"), _migration.Upgrader], null)!;
         _reader.SetupGet(value => value.SourceName).Returns("Avalonia");
@@ -43,16 +42,15 @@ public class ClipboardListenerTests
         _reader.Setup(value => value.GetFormatsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _marker is null ? [textFormat] : [textFormat, _marker]);
         _reader.Setup(value => value.GetTextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ClipboardText);
-        var logger = new Mock<ILogger>();
-        logger.Setup(value => value.WriteAsync(It.IsAny<string>())).Callback<string>(_logs.Add).Returns(Task.CompletedTask);
+        _logger.Setup(value => value.WriteAsync(It.IsAny<string>())).Callback<string>(_logs.Add).Returns(Task.CompletedTask);
         _services = new ServiceCollection()
-            .AddSingleton(logger.Object)
-            .AddSingleton(new ClipboardReaderSelector([_reader.Object], _config))
+            .AddSingleton(_logger.Object)
+            .AddSingleton(new ClipboardReaderSelector([_reader.Object], config))
             .BuildServiceProvider();
         var fingerprint = new Mock<IClipboardFingerprintProvider>();
         fingerprint.Setup(value => value.GetClipboardFingerprint(It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(_currentFingerprint));
-        _listener = new ClipboardListener(new ClipboardFactory(_services), fingerprint.Object, logger.Object, _config);
+        _listener = new ClipboardListener(new ClipboardFactory(_services), fingerprint.Object, _logger.Object);
     }
 
     [TestCleanup]
@@ -89,15 +87,13 @@ public class ClipboardListenerTests
     }
 
     [TestMethod]
-    [DataRow(false, false, null, false)]
-    [DataRow(true, false, null, false)]
-    [DataRow(false, true, null, true)]
-    [DataRow(true, true, null, true)]
-    [DataRow(true, true, "org.nspasteboard.ConcealedType", false)]
-    [DataRow(false, true, "org.nspasteboard.TransientType", false)]
-    public void LogsTextOnlyWhenEnabledAndNotExcluded(bool diagnoseMode, bool logContent, string? marker, bool expectedText)
+    [DataRow(false, null, false)]
+    [DataRow(true, null, true)]
+    [DataRow(true, "org.nspasteboard.ConcealedType", false)]
+    [DataRow(true, "org.nspasteboard.TransientType", false)]
+    public void LogsTextOnlyWhenEnabledAndNotExcluded(bool logContent, string? marker, bool expectedText)
     {
-        _config.SetConfig(new ProgramConfig { DiagnoseMode = diagnoseMode, LogClipboardContent = logContent });
+        _logger.SetupGet(value => value.LogClipboardContent).Returns(logContent);
         _marker = marker;
 
         _listener.TriggerClipboardChangedEvent();

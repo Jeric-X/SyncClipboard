@@ -24,6 +24,7 @@ public class UploadServiceResultTests
     {
         const string text = "private-upload-text";
         var fixture = new Fixture { Profile = new TextProfile(text) };
+        fixture.Logger.SetupGet(logger => logger.LogClipboardContent).Returns(true);
         var meta = new ClipboardMetaInfomation { Text = text, ExcludeForHistory = true };
 
         var result = await fixture.RunAsync(TestContext.CancellationTokenSource.Token, meta: meta);
@@ -32,6 +33,30 @@ public class UploadServiceResultTests
         fixture.VerifyWrites(1);
         var messages = fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
         Assert.DoesNotContain(text, string.Join('\n', messages));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UploadFailure_KeepsTheExcludedFilePathInTheResultButNotInTheLog(bool logContent)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "private-folder", "private.txt");
+        var fixture = new Fixture();
+        fixture.Logger.SetupGet(logger => logger.LogClipboardContent).Returns(logContent);
+        var error = new FileNotFoundException($"Missing file: {path}", path);
+        fixture.Server.Setup(server => server.SetProfileAsync(
+            It.IsAny<Profile>(), It.IsAny<IProgress<HttpDownloadProgress>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(error);
+
+        var meta = new ClipboardMetaInfomation { Files = [path], ExcludeForHistory = true };
+        var result = await fixture.RunAsync(TestContext.CancellationTokenSource.Token, meta: meta);
+
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual(error.Message, result.Reason);
+        var log = string.Join('\n', fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>());
+        Assert.Contains(nameof(FileNotFoundException), log);
+        Assert.DoesNotContain("private-folder", log);
+        Assert.DoesNotContain("private.txt", log);
     }
 
     [TestMethod]

@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using SyncClipboard.Core;
+using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.Utilities.Images;
 using Microsoft.Extensions.DependencyInjection;
 using static SyncClipboard.Desktop.Utilities.PreviewImageProvider;
@@ -267,7 +268,8 @@ public sealed class PreviewImage : AnimatedImage
         }
         catch (Exception ex)
         {
-            AppCore.TryGetCurrent()?.Logger.Write("PreviewImage", $"Failed to load preview: {ex.Message}");
+            var logger = AppCore.TryGetCurrent()?.Logger;
+            logger?.Write("PreviewImage", $"Failed to load preview: {logger.Redact(ex, path)}");
         }
         finally
         {
