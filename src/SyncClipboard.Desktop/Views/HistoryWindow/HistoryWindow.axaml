@@ -425,7 +425,7 @@
               ColumnDefinitions="Auto,*"
               Background="{DynamicResource HistoryCanvas}">
             <Grid.Styles>
-                <Style Selector="ui|FAMenuFlyoutPresenter, FlyoutPresenter">
+                <Style Selector="ui|FAMenuFlyoutPresenter">
                     <Setter Property="Background" Value="{DynamicResource HistorySurface}" />
                 </Style>
                 <Style Selector="Button.HistoryTagOverflow">

@@ -8,7 +8,6 @@
              TabFocusNavigation="Cycle">
     <UserControl.Resources>
         <Style x:Key="TagPickerFlyoutStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
-            <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
             <Setter Property="Padding" Value="8" />
         </Style>
     </UserControl.Resources>
