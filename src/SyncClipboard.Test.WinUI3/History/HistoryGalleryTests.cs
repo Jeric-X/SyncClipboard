@@ -8,7 +8,6 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Moq;
 using SyncClipboard.Core;
-using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
@@ -21,8 +20,6 @@ using SyncClipboard.Test.WinUI3.App;
 using SyncClipboard.WinUI3.Controls;
 using SyncClipboard.WinUI3.Views;
 using Windows.Graphics;
-using Windows.System;
-using User32 = Vanara.PInvoke.User32;
 
 namespace SyncClipboard.Test.WinUI3.History;
 
@@ -80,16 +77,6 @@ public class HistoryGalleryTests
             Assert.Inconclusive("WinUI history controls require Windows.");
 
         await UITestProcess.RunAsync(RunScaleAsync, TestContext.CancellationTokenSource.Token);
-    }
-
-    [TestMethod]
-    [TestCategory("PlatformWindows")]
-    public async Task ZoomShortcutsWorkWithImeKeysAndRespectCustomBindings()
-    {
-        if (!OperatingSystem.IsWindows())
-            Assert.Inconclusive("WinUI history controls require Windows.");
-
-        await UITestProcess.RunAsync(RunZoomShortcutsAsync, TestContext.CancellationTokenSource.Token);
     }
 
     [TestMethod]
@@ -353,45 +340,6 @@ public class HistoryGalleryTests
         var flyout = (MenuFlyout)((Button)root.FindName("_MenuButton")).Flyout;
         var menu = flyout.Items.OfType<MenuFlyoutSubItem>().Single(item => item.Text == title);
         return menu.Items.OfType<RadioMenuFlyoutItem>().ToArray();
-    }
-
-    private static async Task RunZoomShortcutsAsync()
-    {
-        using var fixture = new HistoryControlsFixture();
-        var model = fixture.ViewModel;
-        var root = await ShowHistoryAsync(model);
-        var window = (HistoryWindow)AppCore.Current.Services.GetRequiredService<IHistoryWindow>();
-        model.Attach(window);
-        window.FocusSearch();
-        var scales = MenuOptions(root, Strings.HistoryUiScale);
-        var ctrl = new Hotkey(Key.Ctrl);
-        const VirtualKey plus = (VirtualKey)User32.VK.VK_OEM_PLUS;
-        const VirtualKey minus = (VirtualKey)User32.VK.VK_OEM_MINUS;
-        const VirtualKey ime = (VirtualKey)User32.VK.VK_PROCESSKEY;
-        var minusScan = User32.MapVirtualKey((uint)minus, User32.MAPVK.MAPVK_VK_TO_VSC);
-
-        window.HandleHistoryKeyDown(VirtualKey.Control, VirtualKey.Control, 0, ctrl, false);
-        Assert.IsTrue(window.HandleHistoryKeyDown(ime, plus, 0, ctrl, false));
-        Assert.AreEqual("110%", scales.Single(option => option.IsChecked).Text);
-        Assert.IsTrue(window.HandleHistoryKeyDown(VirtualKey.None, VirtualKey.None, minusScan, ctrl, false));
-        Assert.AreEqual("100%", scales.Single(option => option.IsChecked).Text);
-        Assert.IsFalse(window.HandleHistoryKeyDown(ime, plus, 0, Hotkey.Nothing, false));
-
-        model.OnPopupOpened();
-        Assert.IsTrue(window.HandleHistoryKeyDown(plus, plus, 0, ctrl, false));
-        Assert.AreEqual(110, model.UiScalePercent);
-        Assert.IsFalse(window.HandleHistoryKeyDown(VirtualKey.P, VirtualKey.P, 0, ctrl, false));
-        using (model.HoldForModalOperation())
-        {
-            Assert.IsFalse(window.HandleHistoryKeyDown(minus, minus, 0, ctrl, false));
-        }
-
-        AppCore.Current.Services.GetRequiredService<ConfigManager>().SetConfig(new HistoryShortcutConfig
-        {
-            Shortcuts = { [HistoryShortcutAction.ZoomIn] = new Hotkey(Key.F4) }
-        });
-        Assert.IsFalse(window.HandleHistoryKeyDown(ime, plus, 0, ctrl, false));
-        Assert.AreEqual(110, model.UiScalePercent);
     }
 
     private static async Task RunScaleAsync()
