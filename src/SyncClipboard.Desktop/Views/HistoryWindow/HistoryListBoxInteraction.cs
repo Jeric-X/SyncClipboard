@@ -80,13 +80,16 @@ internal sealed class HistoryListBoxInteraction : HistoryListInteraction
 
         e.Handled = PressRow(row, primary, right, middle,
             ctrl: e.KeyModifiers.HasFlag(KeyModifiers.Control), shift: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-        if (!primary || e.Handled)
-            return;
+        if (primary && !e.Handled)
+            TrackPrimaryPress(item, row, e);
+    }
 
+    private void TrackPrimaryPress(ListBoxItem item, HistoryRecordVM row, PointerPressedEventArgs e)
+    {
         press = new(item, row, e, e.GetPosition(null));
         // The thumbnail needs its own double-tap. Movement still bubbles through the list.
         if (!OperatingSystem.IsLinux())
-            e.Pointer.Capture(source is PreviewImage thumbnail ? thumbnail : item);
+            e.Pointer.Capture(e.Source is PreviewImage thumbnail ? thumbnail : item);
     }
 
     private static (bool Primary, bool Right, bool Middle) GetPressedButtons(PointerPressedEventArgs e, ListBoxItem item)
