@@ -62,6 +62,32 @@ public class HistoryTagEditingTests
     }
 
     [TestMethod]
+    public async Task TagEditorReadsOnlyDistinctLiveTargetsAndKeepsEmptyAssignments()
+    {
+        await using var f = await Fixture.CreateAsync(Token);
+        var text = f.Add("ABC", ["work"]);
+        var image = f.Add("DEF", []);
+        image.Type = ProfileType.Image;
+        image.Tags = null;
+        f.Add("DEF", ["other type"]);
+        var deleted = f.Add("gone", ["deleted"]);
+        deleted.IsDeleted = true;
+        await f.Db.SaveChangesAsync(Token);
+
+        HistoryRecordKey[] keys = [new(ProfileType.Text, "abc"), HistoryRecordKey.From(text),
+            HistoryRecordKey.From(image), HistoryRecordKey.From(deleted), new(ProfileType.Image, "missing")];
+        var assignments = await f.Manager.GetTagAssignmentsAsync(keys, Token);
+        Assert.HasCount(2, assignments);
+        AssertNames(assignments.Single(tags => tags.Length > 0), "work");
+        Assert.IsEmpty(assignments.Single(tags => tags.Length == 0));
+
+        Assert.AreEqual(2, await f.Manager.EditTagsAsync(keys, ["new"], [], Token));
+        var saved = await f.Manager.GetTagAssignmentsAsync(keys, Token);
+        Assert.IsTrue(saved.All(tags => tags.Contains("new")));
+        Assert.AreEqual(2, (await f.Manager.GetTagCountsAsync(Token))["new"]);
+    }
+
+    [TestMethod]
     public async Task BatchEdit_ChangesEachIdentityOnceAndSkipsMissingOrDeletedRecords()
     {
         await using var f = await Fixture.CreateAsync(Token);

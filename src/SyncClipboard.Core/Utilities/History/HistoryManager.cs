@@ -406,17 +406,15 @@ public partial class HistoryManager
         entity.SyncStatus = record.SyncStatus; // 期望为 Synced
     }
 
-    public async Task DeleteHistory(HistoryRecord record, CancellationToken token = default)
+    public async Task DeleteHistory(HistoryRecordKey key, CancellationToken token = default)
     {
         await _dbSemaphore.WaitAsync(token);
         using var guard = new ScopeGuard(() => _dbSemaphore.Release());
         using var dbContext = _dbContextFactory();
 
-        var entity = await Query(dbContext, record.Type, record.Hash, token);
+        var entity = await Query(dbContext, key.Type, key.Hash, token);
         if (entity is null)
-        {
             return;
-        }
 
         entity.IsDeleted = true;
         entity.LastModified = DateTime.UtcNow;
@@ -431,13 +429,8 @@ public partial class HistoryManager
         }
         await DeleteWorkingDirAsync(entity, token);
 
-        if (_runtimeHistoryConfig.EnableSyncHistory)
-        {
-            if (entity.SyncStatus != HistorySyncStatus.LocalOnly)
-            {
-                entity.SyncStatus = HistorySyncStatus.NeedSync;
-            }
-        }
+        if (_runtimeHistoryConfig.EnableSyncHistory && entity.SyncStatus != HistorySyncStatus.LocalOnly)
+            entity.SyncStatus = HistorySyncStatus.NeedSync;
 
         await dbContext.SaveChangesAsync(token);
         HistoryRemoved?.Invoke(entity);
@@ -754,35 +747,13 @@ public partial class HistoryManager
         dbContext.Database.EnsureCreated();
     }
 
-    private static IQueryable<HistoryRecord> BuildHistoryQuery(HistoryDbContext dbContext, HistoryQueryPara queryPara)
-    {
-        var names = HistoryTags.NormalizeNames(queryPara.Tags ?? []);
-        if (names.Length > 0 && queryPara.OnlyUntagged)
-            throw new ArgumentException("Tags and untagged filter cannot be combined.");
+    private static IQueryable<HistoryRecord> BuildHistoryQuery(HistoryDbContext dbContext, HistoryQueryPara query) =>
+        query.Apply(dbContext.HistoryRecords.AsNoTracking().Where(record => !record.IsDeleted));
 
-        var query = dbContext.HistoryRecords.Where(record => !record.IsDeleted);
-
-        if (queryPara.TypeFilter != ProfileTypeFilter.All)
-        {
-            var includedTypes = Enum.GetValues<ProfileType>()
-                .Where(t => (queryPara.TypeFilter & (ProfileTypeFilter)(1 << (int)t)) != 0)
-                .ToArray();
-            // Keep array membership in EF expression trees on LINQ rather than the C# 14 span overload.
-            query = query.Where(r => Enumerable.Contains(includedTypes, r.Type));
-        }
-
-        if (queryPara.Starred.HasValue)
-            query = query.Where(record => record.Stared == queryPara.Starred.Value);
-
-        query = HistorySearch.Apply(query, queryPara.SearchText, queryPara.SearchTitles);
-
-        if (names.Length > 0)
-            query = query.Where(record => record.Tags != null && record.Tags.Any(name => names.Contains(name)));
-        if (queryPara.OnlyUntagged)
-            query = query.Where(record => record.Tags == null || record.Tags.Length == 0);
-
-        return query;
-    }
+    private static IOrderedQueryable<HistoryRecord> OrderHistory(IQueryable<HistoryRecord> records, bool sortByLastAccessed) =>
+        sortByLastAccessed
+            ? records.OrderByDescending(r => r.LastAccessed).ThenByDescending(r => r.ID)
+            : records.OrderByDescending(r => r.Timestamp).ThenByDescending(r => r.ID);
 
     public async Task<List<HistoryRecord>> GetHistoryAsync(
         HistoryQueryPara queryPara,
@@ -791,55 +762,55 @@ public partial class HistoryManager
         bool sortByLastAccessed = false,
         CancellationToken token = default)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(minSize);
         await _dbSemaphore.WaitAsync(token).ConfigureAwait(false);
         using var guard = new ScopeGuard(() => _dbSemaphore.Release());
         using var dbContext = _dbContextFactory();
 
         var query = BuildHistoryQuery(dbContext, queryPara);
 
-        if (before.HasValue)
+        if (before is { } cursor)
         {
-            var beforeUtc = before.Value;
             query = sortByLastAccessed
-                ? query.Where(r => r.LastAccessed < beforeUtc)
-                : query.Where(r => r.Timestamp < beforeUtc);
+                ? query.Where(r => r.LastAccessed < cursor)
+                : query.Where(r => r.Timestamp < cursor);
         }
 
-        query = sortByLastAccessed
-            ? query.OrderByDescending(r => r.LastAccessed).ThenByDescending(r => r.ID)
-            : query.OrderByDescending(r => r.Timestamp).ThenByDescending(r => r.ID);
+        var ordered = OrderHistory(query, sortByLastAccessed);
+        if (minSize == int.MaxValue)
+            return await ordered.ToListAsync(token).ConfigureAwait(false);
 
-        // 先取minSize条记录
-        var initialRecords = await query.Take(minSize).ToListAsync(token).ConfigureAwait(false);
+        // The cursor is exclusive. Read one extra row, so only a tie needs another query.
+        var page = await ordered.Take(minSize + 1).ToListAsync(token).ConfigureAwait(false);
+        if (page.Count <= minSize)
+            return page;
 
-        // 如果记录数量少于minSize，说明已经取完所有记录
-        if (initialRecords.Count < minSize)
+        DateTime Time(HistoryRecord record) => sortByLastAccessed ? record.LastAccessed : record.Timestamp;
+        var extra = page[^1];
+        var boundary = Time(page[^2]);
+        if (Time(extra) != boundary)
         {
-            return initialRecords;
+            page.RemoveAt(minSize);
+            return page;
         }
 
-        // 获取最后一条记录的时间戳和ID
-        var lastRecord = initialRecords[^1];
-        var lastTimestamp = sortByLastAccessed ? lastRecord.LastAccessed : lastRecord.Timestamp;
-        var lastId = lastRecord.ID;
+        var tied = sortByLastAccessed
+            ? ordered.Where(r => r.LastAccessed == boundary && r.ID < extra.ID)
+            : ordered.Where(r => r.Timestamp == boundary && r.ID < extra.ID);
+        page.AddRange(await tied.ToListAsync(token).ConfigureAwait(false));
+        return page;
+    }
 
-        // 查询是否还有其他记录具有相同的时间戳但ID更小（即在排序后位于更后面）
-        var additionalRecords = sortByLastAccessed
-            ? await query.Where(r => r.LastAccessed == lastTimestamp && r.ID < lastId).ToListAsync(token).ConfigureAwait(false)
-            : await query.Where(r => r.Timestamp == lastTimestamp && r.ID < lastId).ToListAsync(token).ConfigureAwait(false);
+    public async Task<List<HistorySelectionEntry>> GetHistorySelectionAsync(
+        HistoryQueryPara query, bool sortByLastAccessed, CancellationToken token = default)
+    {
+        await _dbSemaphore.WaitAsync(token).ConfigureAwait(false);
+        using var guard = new ScopeGuard(() => _dbSemaphore.Release());
+        using var dbContext = _dbContextFactory();
 
-        // 合并结果
-        if (additionalRecords.Count > 0)
-        {
-            initialRecords.AddRange(additionalRecords);
-        }
-
-        initialRecords.ForEach(r =>
-        {
-            r.Timestamp = DateTime.SpecifyKind(r.Timestamp, DateTimeKind.Utc);
-        });
-
-        return initialRecords;
+        return await OrderHistory(BuildHistoryQuery(dbContext, query), sortByLastAccessed)
+            .Select(r => new HistorySelectionEntry(new HistoryRecordKey(r.Type, r.Hash), r.Stared))
+            .ToListAsync(token).ConfigureAwait(false);
     }
 
     public async Task<(int TotalCount, int SelectedCount)> GetHistorySelectionCountsAsync(
@@ -855,19 +826,8 @@ public partial class HistoryManager
 
         var totalCount = await query.CountAsync(token).ConfigureAwait(false);
         var selectedCount = 0;
-        foreach (var typeGroup in selectedKeys.GroupBy(key => key.Type))
-        {
-            var type = typeGroup.Key;
-            var hashes = typeGroup.Select(key => key.Hash).Distinct().ToArray();
-            foreach (var hashBatch in hashes.Chunk(HistoryKeyQueryBatchSize))
-            {
-                selectedCount += await query
-                    .CountAsync(
-                        record => record.Type == type && Enumerable.Contains(hashBatch, record.Hash),
-                        token)
-                    .ConfigureAwait(false);
-            }
-        }
+        foreach (var batch in ByKeys(query, selectedKeys))
+            selectedCount += await batch.CountAsync(token).ConfigureAwait(false);
 
         return (totalCount, selectedCount);
     }
@@ -895,26 +855,25 @@ public partial class HistoryManager
             HistoryUpdated?.Invoke(record);
     }
 
-    /// <summary>
-    /// Limits database work to the selected record types and hashes, then removes the small set of cross-product
-    /// candidates that are not an exact composite key match.
-    /// </summary>
-    private static async Task<List<HistoryRecord>> GetRecordsByKeysAsync(
-        HistoryDbContext dbContext, HashSet<HistoryRecordKey> lookup, CancellationToken token)
+    // Hashes are case-insensitive in SQLite. Never combine hashes belonging to different profile types.
+    private static IEnumerable<IQueryable<HistoryRecord>> ByKeys(
+        IQueryable<HistoryRecord> records, IEnumerable<HistoryRecordKey> keys)
     {
-        var types = lookup.Select(key => key.Type).Distinct().ToArray();
-        var hashes = lookup.Select(key => key.Hash).Distinct().ToArray();
-        var records = new List<HistoryRecord>();
-        foreach (var hashBatch in hashes.Chunk(HistoryKeyQueryBatchSize))
+        foreach (var group in keys.GroupBy(key => key.Type))
         {
-            var candidates = await dbContext.HistoryRecords
-                .Where(record => !record.IsDeleted
-                    && Enumerable.Contains(types, record.Type) && Enumerable.Contains(hashBatch, record.Hash))
-                .ToListAsync(token)
-                .ConfigureAwait(false);
-            records.AddRange(candidates.Where(record => lookup.Contains(HistoryRecordKey.From(record))));
+            var type = group.Key;
+            var hashes = group.Select(key => key.Hash).Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var batch in hashes.Chunk(HistoryKeyQueryBatchSize))
+                yield return records.Where(r => r.Type == type && Enumerable.Contains(batch, r.Hash));
         }
+    }
 
+    private static async Task<List<HistoryRecord>> GetRecordsByKeysAsync(
+        HistoryDbContext dbContext, IEnumerable<HistoryRecordKey> keys, CancellationToken token)
+    {
+        var records = new List<HistoryRecord>();
+        foreach (var batch in ByKeys(dbContext.HistoryRecords.Where(r => !r.IsDeleted), keys))
+            records.AddRange(await batch.ToListAsync(token).ConfigureAwait(false));
         return records;
     }
 

@@ -247,10 +247,10 @@ public sealed class HistoryInlineTagsView : Panel
         };
         _flyout = flyout;
         _expanded = tags;
-        vm.PropertyChanged += OnSelectionChanged;
+        vm.Selection.PropertyChanged += OnSelectionChanged;
         void Release()
         {
-            vm.PropertyChanged -= OnSelectionChanged;
+            vm.Selection.PropertyChanged -= OnSelectionChanged;
             _flyout = null;
             _expanded = null;
         }
@@ -268,7 +268,7 @@ public sealed class HistoryInlineTagsView : Panel
 
     private void OnSelectionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(HistoryViewModel.SelectedItem))
+        if (e.PropertyName == nameof(HistorySelectionViewModel.SelectedItem))
             _flyout?.Hide();
     }
 

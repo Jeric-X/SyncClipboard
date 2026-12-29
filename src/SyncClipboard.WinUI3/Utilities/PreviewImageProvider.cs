@@ -25,7 +25,7 @@ internal static class PreviewImageProvider
         var cache = new PreviewImageCache<PreviewImageKey, DecodedImage>(0, async (key, token) =>
         {
             var (bitmap, size, dimensions) = await DecodeAsync(key.Path, key.IsThumbnail, key.Scale, token,
-                sizeOnly: key.SizeOnly, cachedDimensions: metadata.Get(key), limiter: limiter);
+                sizeOnly: key.SizeOnly, cachedDimensions: metadata.Get(key), limiter: limiter, tile: key.FillTile ? key : null);
             metadata.Set(key, dimensions);
             return new DecodedImage(bitmap, size, dimensions);
         }, image => image.Bitmap is null ? 256 : (long)image.Size.PixelWidth * image.Size.PixelHeight * 4,
@@ -38,7 +38,8 @@ internal static class PreviewImageProvider
     internal static async Task<(BitmapImage? Bitmap, PreviewImageSize Size, (uint Width, uint Height) Dimensions)> DecodeAsync(
         string path, bool thumbnail, double scale, CancellationToken token,
         Func<IRandomAccessStream, Task<(uint Width, uint Height)>>? readHeader = null, bool sizeOnly = false,
-        (uint Width, uint Height)? cachedDimensions = null, PreviewImageLoadLimiter? limiter = null)
+        (uint Width, uint Height)? cachedDimensions = null, PreviewImageLoadLimiter? limiter = null,
+        PreviewImageKey? tile = null)
     {
         using var permit = await (limiter ?? DefaultLimiter).AcquireAsync(token);
         using var file = await Task.Run(() => File.OpenRead(path), token);
@@ -55,7 +56,7 @@ internal static class PreviewImageProvider
 
         token.ThrowIfCancellationRequested();
         stream.Seek(0);
-        var size = PreviewImageSize.Calculate(dimensions.Width, dimensions.Height, thumbnail, scale);
+        var size = PreviewImageSize.Calculate(dimensions.Width, dimensions.Height, thumbnail, scale, tile);
         if (sizeOnly)
             return (null, size, dimensions);
 

@@ -29,6 +29,9 @@ public class HistoryService : ClipboardHander
     private HistoryConfig _historyConfig;
     private readonly Lock _syncStateLock = new();
     private bool _stopping;
+    internal event Action? SyncingChanged;
+    internal bool IsSyncing { get; private set; }
+
     protected override bool EnableToggleMenuItem => false;
 
     public HistoryService(
@@ -206,18 +209,24 @@ public class HistoryService : ClipboardHander
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(syncSession.Token, token);
         token = linked.Token;
-        var serverTime = await _historySyncServer.GetServerTimeAsync(token).ConfigureAwait(false);
-        var timeDifference = (DateTimeOffset.Now - serverTime).Duration().TotalMinutes;
-        if (timeDifference > 5)
+        IsSyncing = true;
+        try
         {
-            throw new InvalidOperationException(I18n.Strings.ServerTimeError);
-        }
+            SyncingChanged?.Invoke();
+            var serverTime = await _historySyncServer.GetServerTimeAsync(token).ConfigureAwait(false);
+            var timeDifference = (DateTimeOffset.Now - serverTime).Duration().TotalMinutes;
+            if (timeDifference > 5)
+                throw new InvalidOperationException(I18n.Strings.ServerTimeError);
 
-        using (await historyManager.PauseCleanupAsync(token).ConfigureAwait(false))
-        {
+            using var pause = await historyManager.PauseCleanupAsync(token).ConfigureAwait(false);
             trayIcon.SetStatusString(SERVICE_NAME, "Synchronizing history...");
             historyTransferQueue.ResumeQueue();
             await historySyncer.SyncAllAsync(_lastSyncTime?.LocalDateTime, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            IsSyncing = false;
+            SyncingChanged?.Invoke();
         }
 
         while (!token.IsCancellationRequested)

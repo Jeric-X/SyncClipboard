@@ -270,7 +270,7 @@ public sealed class HistoryInlineTagsView : Panel
         FlyoutBase.SetAttachedFlyout(trigger, flyout);
         flyout.Closed += (_, _) => ReleasePopup(trigger);
         _popupViewModel = vm;
-        vm.PropertyChanged += OnPopupViewModelChanged;
+        vm.Selection.PropertyChanged += OnPopupViewModelChanged;
         try
         {
             FlyoutBase.ShowAttachedFlyout(trigger);
@@ -286,7 +286,7 @@ public sealed class HistoryInlineTagsView : Panel
 
     private void OnPopupViewModelChanged(object? _, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(HistoryViewModel.SelectedItem))
+        if (e.PropertyName == nameof(HistorySelectionViewModel.SelectedItem))
             _flyout?.Hide();
     }
 
@@ -294,7 +294,7 @@ public sealed class HistoryInlineTagsView : Panel
     {
         if (_popupViewModel is not { } vm)
             return;
-        vm.PropertyChanged -= OnPopupViewModelChanged;
+        vm.Selection.PropertyChanged -= OnPopupViewModelChanged;
         _popupViewModel = null;
         _expanded = null;
         _flyout = null;

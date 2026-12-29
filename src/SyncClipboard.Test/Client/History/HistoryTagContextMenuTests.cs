@@ -14,27 +14,26 @@ public class HistoryTagContextMenuTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
         var model = fixture.ViewModel;
-        await model.RefreshTagOptionsAsync();
-        await model.SetPinnedTagsAsync(["Red", "empty"]);
-        model.SelectedTags = ["Red"];
+        await model.Filters.RefreshTagOptionsAsync();
+        await model.Filters.SetPinnedTagsAsync(["Red", "empty"]);
+        model.Filters.SelectedTags = ["Red"];
         await fixture.ReloadAsync();
 
-        Assert.IsTrue(await model.RenameTagAsync("Red", "Renamed", false));
+        Assert.IsTrue(await model.Filters.RenameTagAsync("Red", "Renamed", false));
         await fixture.ReloadAsync();
-        AssertNames(model.PinnedTags, "Renamed", "empty");
-        AssertNames(model.SelectedTags, "Renamed");
-        Assert.AreEqual(50, model.TagOptions.Single(tag => tag.Name == "Renamed").Count);
-        Assert.IsFalse(model.TagOptions.Any(tag => tag.Name == "Red"));
+        AssertNames(model.Filters.PinnedTags, "Renamed", "empty");
+        AssertNames(model.Filters.SelectedTags, "Renamed");
+        Assert.AreEqual(50, model.Filters.TagOptions.Single(tag => tag.Name == "Renamed").Count);
+        Assert.IsFalse(model.Filters.TagOptions.Any(tag => tag.Name == "Red"));
 
-        await model.DeleteTagAsync("Renamed");
+        await model.Filters.DeleteTagAsync("Renamed");
         await fixture.ReloadAsync();
-        AssertNames(model.PinnedTags, "empty");
-        Assert.IsEmpty(model.SelectedTags);
-        Assert.IsTrue(model.TagOptions.Single(tag => tag.Name is null).IsSelected);
+        AssertNames(model.Filters.PinnedTags, "empty");
+        Assert.IsEmpty(model.Filters.SelectedTags);
+        Assert.IsTrue(model.Filters.TagOptions.Single(tag => tag.Name is null).IsSelected);
         Assert.IsFalse((await fixture.Manager.GetTagCountsAsync(TestContext.CancellationTokenSource.Token)).ContainsKey("Renamed"));
-        Assert.IsFalse(model.TagOptions.Any(tag => tag.Name == "Renamed"));
+        Assert.IsFalse(model.Filters.TagOptions.Any(tag => tag.Name == "Renamed"));
         Assert.IsNotEmpty(fixture.Records);
     }
 
@@ -42,23 +41,22 @@ public class HistoryTagContextMenuTests
     public async Task MergeIntoEmptyPin_RequiresConfirmationAndPreservesDestinationPosition()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        fixture.InitializeTags();
         var model = fixture.ViewModel;
-        await model.SetPinnedTagsAsync(["source", "middle", "target"]);
-        model.MultiTagFilter = true;
-        model.SelectedTags = ["source", "target"];
+        await model.Filters.SetPinnedTagsAsync(["source", "middle", "target"]);
+        model.Filters.MultiTagFilter = true;
+        model.Filters.SelectedTags = ["source", "target"];
         await fixture.ReloadAsync();
-        Assert.IsFalse(await model.RenameTagAsync("source", "target", false));
-        AssertNames(model.PinnedTags, "source", "middle", "target");
-        Assert.IsTrue(await model.RenameTagAsync("source", "target", true));
+        Assert.IsFalse(await model.Filters.RenameTagAsync("source", "target", false));
+        AssertNames(model.Filters.PinnedTags, "source", "middle", "target");
+        Assert.IsTrue(await model.Filters.RenameTagAsync("source", "target", true));
         await fixture.ReloadAsync();
-        AssertNames(model.PinnedTags, "middle", "target");
-        AssertNames(model.SelectedTags, "target");
-        await model.DeleteTagAsync("target");
+        AssertNames(model.Filters.PinnedTags, "middle", "target");
+        AssertNames(model.Filters.SelectedTags, "target");
+        await model.Filters.DeleteTagAsync("target");
         await fixture.ReloadAsync();
-        AssertNames(model.PinnedTags, "middle");
-        Assert.IsEmpty(model.SelectedTags);
-        Assert.IsFalse(model.TagOptions.Any(tag => tag.Name == "source" || tag.Name == "target"));
+        AssertNames(model.Filters.PinnedTags, "middle");
+        Assert.IsEmpty(model.Filters.SelectedTags);
+        Assert.IsFalse(model.Filters.TagOptions.Any(tag => tag.Name == "source" || tag.Name == "target"));
     }
 
     [TestMethod]

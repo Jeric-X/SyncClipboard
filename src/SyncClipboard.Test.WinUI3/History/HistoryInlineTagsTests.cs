@@ -10,12 +10,10 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using SyncClipboard.Core.Models;
-using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Test.WinUI3.App;
 using SyncClipboard.WinUI3.Controls;
-using System.Runtime.CompilerServices;
 using Windows.Foundation;
 using Windows.Graphics;
 
@@ -45,13 +43,12 @@ public class HistoryInlineTagsTests
         var record = new TagBindingSource();
         var names = Enumerable.Range(0, 16).Select(i => $"tag{i:D2}").ToArray();
         record.Tags = names;
-        // The panel only subscribes to selection notifications in this UI test.
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
+        using var fixture = new HistoryControlsFixture();
         Console.Error.WriteLine("Creating the history row and its overflow button.");
         var panel = new HistoryInlineTagsView
         {
             DataContext = record,
-            ViewModel = viewModel,
+            ViewModel = fixture.ViewModel,
             OverflowTemplate = (DataTemplate)XamlReader.Load(
                 """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Button Width="28" Height="22" /></DataTemplate>""")
         };

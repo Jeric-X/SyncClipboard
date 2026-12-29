@@ -1,4 +1,3 @@
-using SyncClipboard.Core;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
@@ -75,14 +74,13 @@ public class HistoryTagOrderTests
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
-        fixture.InitializeTags();
         await fixture.LoadAsync();
         var key = fixture.Records[0].Key;
         await fixture.ChangeStoredTagsAsync(0, ["Z-pin", "A-pin"]);
         await fixture.ChangeStoredTagsAsync(1, ["known"]);
-        await fixture.ViewModel.SetPinnedTagsAsync(["Z-pin", "A-pin"]);
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync(["Z-pin", "A-pin"]);
         await fixture.Manager.EditTagsAsync([key], [], ["Z-pin", "A-pin"], token);
-        await fixture.ViewModel.RefreshTagOptionsAsync();
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
         var counts = await fixture.Manager.GetTagCountsAsync(token);
         AssertNames(counts.Keys, "known");
 
@@ -115,14 +113,13 @@ public class HistoryTagOrderTests
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        var options = fixture.ViewModel.TagOptions;
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        var options = fixture.ViewModel.Filters.TagOptions;
         var red = options.Single(item => item.Name == "Red");
         var blue = options.Single(item => item.Name == "Blue");
         red.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetPinnedTagsAsync(["Red", " empty ", "Red", "Cafe\u0301"]);
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync(["Red", " empty ", "Red", "Cafe\u0301"]);
         AssertNames(options.Select(item => item.Name), null, "Red", "empty", "Café", "Blue", "red");
         Assert.AreSame(red, options[1]);
         Assert.AreSame(blue, options[4]);
@@ -130,7 +127,7 @@ public class HistoryTagOrderTests
         Assert.AreEqual(0, options[2].Count);
         var reloaded = new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>();
         AssertNames(reloaded.PinnedTags, "Red", "empty", "Café");
-        await fixture.ViewModel.SetPinnedTagsAsync([]);
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync([]);
         AssertNames(options.Select(item => item.Name), null, "Blue", "Red", "red");
         Assert.AreSame(red, options[2]);
         Assert.IsTrue(red.IsSelected);
@@ -141,9 +138,7 @@ public class HistoryTagOrderTests
     public async Task SavingOrder_WriteFailurePreservesSavedPinsAndAllowsRetry()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        Fixture.SetField(AppCore.TryGetCurrent()!, "<Logger>k__BackingField", fixture.Logger.Object);
-        fixture.InitializeTags();
-        await fixture.ViewModel.SetPinnedTagsAsync(["saved"]);
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync(["saved"]);
         var draft = new HistoryTagBarSettingsViewModel(new Dictionary<string, int> { ["new"] = 1 }, ["saved"]);
         draft.UnpinnedTags[0].IsPinned = true;
         var path = fixture.RuntimeConfig.Path;
@@ -152,9 +147,9 @@ public class HistoryTagOrderTests
         Directory.CreateDirectory(path);
         try
         {
-            await Assert.ThrowsExactlyAsync<IOException>(() => fixture.ViewModel.SetPinnedTagsAsync(draft.PinnedNames));
-            AssertNames(fixture.ViewModel.PinnedTags, "saved");
-            AssertNames(fixture.ViewModel.TagOptions.Select(item => item.Name), null, "saved");
+            await Assert.ThrowsExactlyAsync<IOException>(() => fixture.ViewModel.Filters.SetPinnedTagsAsync(draft.PinnedNames));
+            AssertNames(fixture.ViewModel.Filters.PinnedTags, "saved");
+            AssertNames(fixture.ViewModel.Filters.TagOptions.Select(item => item.Name), null, "saved");
             Assert.IsTrue(draft.HasChanges);
             AssertNames(draft.PinnedNames, "saved", "new");
         }
@@ -163,19 +158,18 @@ public class HistoryTagOrderTests
             Directory.Delete(path);
             File.Move(backup, path);
         }
-        await fixture.ViewModel.SetPinnedTagsAsync(draft.PinnedNames);
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync(draft.PinnedNames);
         AssertNames(new ConfigBase(path).GetConfig<HistoryWindowConfig>().PinnedTags, "saved", "new");
-        AssertNames(fixture.ViewModel.TagOptions.Select(item => item.Name), null, "saved", "new");
+        AssertNames(fixture.ViewModel.Filters.TagOptions.Select(item => item.Name), null, "saved", "new");
     }
 
     [TestMethod]
     public async Task InvalidOrder_DoesNotOverwriteSavedPreference()
     {
         await using var fixture = await Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
-        fixture.InitializeTags();
-        await fixture.ViewModel.SetPinnedTagsAsync(["saved"]);
-        await Assert.ThrowsExactlyAsync<ArgumentException>(() => fixture.ViewModel.SetPinnedTagsAsync(["new", "bad\nname"]));
-        AssertNames(fixture.ViewModel.PinnedTags, "saved");
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync(["saved"]);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => fixture.ViewModel.Filters.SetPinnedTagsAsync(["new", "bad\nname"]));
+        AssertNames(fixture.ViewModel.Filters.PinnedTags, "saved");
         var reloaded = new ConfigBase(fixture.RuntimeConfig.Path).GetConfig<HistoryWindowConfig>();
         AssertNames(reloaded.PinnedTags, "saved");
         fixture.Logger.VerifyNoOtherCalls();
@@ -188,21 +182,20 @@ public class HistoryTagOrderTests
         fixture.RuntimeConfig.SetNode(HistoryWindowConfig.ConfigKey,
             JsonNode.Parse("""{"PinnedTags":["empty"],"UnpinnedTags":["Red","Blue"]}"""));
         await fixture.AddTagsAsync();
-        fixture.InitializeTags();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        var empty = fixture.ViewModel.TagOptions.Single(item => item.Name == "empty");
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        var empty = fixture.ViewModel.Filters.TagOptions.Single(item => item.Name == "empty");
         empty.SelectCommand.Execute(null);
         await fixture.ReloadAsync();
-        await fixture.ViewModel.SetPinnedTagsAsync([]);
-        AssertNames(fixture.ViewModel.TagOptions.Select(item => item.Name), null, "Blue", "Red", "empty", "red");
-        Assert.AreSame(empty, fixture.ViewModel.TagOptions[3]);
+        await fixture.ViewModel.Filters.SetPinnedTagsAsync([]);
+        AssertNames(fixture.ViewModel.Filters.TagOptions.Select(item => item.Name), null, "Blue", "Red", "empty", "red");
+        Assert.AreSame(empty, fixture.ViewModel.Filters.TagOptions[3]);
         Assert.IsTrue(empty.IsSelected);
         var saved = JsonNode.Parse(await File.ReadAllTextAsync(fixture.RuntimeConfig.Path, TestContext.CancellationTokenSource.Token));
         Assert.IsNull(saved![HistoryWindowConfig.ConfigKey]!["UnpinnedTags"]);
-        fixture.ViewModel.TagOptions[0].SelectCommand.Execute(null);
+        fixture.ViewModel.Filters.TagOptions[0].SelectCommand.Execute(null);
         await fixture.ReloadAsync();
-        await fixture.ViewModel.RefreshTagOptionsAsync();
-        Assert.IsFalse(fixture.ViewModel.TagOptions.Any(item => item.Name == "empty"));
+        await fixture.ViewModel.Filters.RefreshTagOptionsAsync();
+        Assert.IsFalse(fixture.ViewModel.Filters.TagOptions.Any(item => item.Name == "empty"));
         fixture.Logger.VerifyNoOtherCalls();
     }
 }

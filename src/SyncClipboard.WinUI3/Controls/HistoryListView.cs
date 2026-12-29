@@ -22,7 +22,11 @@ public sealed class HistoryListView : ListView
     {
         DefaultStyleKey = typeof(ListView);
         ContainerContentChanging += (_, args) =>
+        {
             PreviewImageLoader.SetContainerRecycled(args.ItemContainer, args.InRecycleQueue);
+            if (args.InRecycleQueue && args.ItemContainer is HistoryListViewItem item)
+                item.ShowActions(false);
+        };
     }
 
     protected override DependencyObject GetContainerForItemOverride() => new HistoryListViewItem(this);
@@ -38,6 +42,14 @@ internal sealed class HistoryListViewItem : ListViewItem
     {
         this.owner = owner;
         DefaultStyleKey = typeof(ListViewItem);
+        PointerEntered += (_, _) => ShowActions(true);
+        PointerExited += (_, _) => ShowActions(false);
+    }
+
+    internal void ShowActions(bool visible)
+    {
+        if (ContentTemplateRoot is FrameworkElement root && root.FindName("HoverActions") is FrameworkElement actions)
+            actions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     protected override void OnPointerPressed(PointerRoutedEventArgs e)

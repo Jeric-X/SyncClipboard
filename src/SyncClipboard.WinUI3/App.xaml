@@ -1,13 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Application
-    x:Class="SyncClipboard.WinUI3.App"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<Application x:Class="SyncClipboard.WinUI3.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-                <!-- Other merged dictionaries here -->
+                <ResourceDictionary Source="ms-appx:///Views/HistoryWindow/HistoryColors.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
@@ -19,9 +16,9 @@
                     <Color x:Key="TitleBarButtonForegroundColor">White</Color>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
-            <!-- Other app resources here -->
+            <!--  Other app resources here  -->
             <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
-                <Setter Property="IsSpellCheckEnabled" Value="False"/>
+                <Setter Property="IsSpellCheckEnabled" Value="False" />
             </Style>
             <Style TargetType="FontIcon">
                 <Setter Property="FontFamily" Value="Segoe Fluent Icons" />

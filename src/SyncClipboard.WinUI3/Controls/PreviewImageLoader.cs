@@ -13,6 +13,8 @@ using System.Threading.Tasks;
 
 namespace SyncClipboard.WinUI3.Controls;
 
+public enum PreviewTile { None, Row, Gallery }
+
 /// <summary>
 /// Loads bounded history images while their controls are loaded and individually visible.
 /// The control returns its lease when hidden or recycled; the cache owns the bitmap references.
@@ -23,6 +25,15 @@ public static class PreviewImageLoader
         "FilePath", typeof(string), typeof(PreviewImageLoader), new PropertyMetadata(null, OnOptionsChanged));
     public static readonly DependencyProperty IsThumbnailProperty = DependencyProperty.RegisterAttached(
         "IsThumbnail", typeof(bool), typeof(PreviewImageLoader), new PropertyMetadata(false, OnOptionsChanged));
+    public static readonly DependencyProperty UiScaleProperty = DependencyProperty.RegisterAttached(
+        "UiScale", typeof(double), typeof(PreviewImageLoader), new PropertyMetadata(1d, OnOptionsChanged));
+    public static double GetUiScale(Image image) => (double)image.GetValue(UiScaleProperty);
+    public static void SetUiScale(Image image, double value) => image.SetValue(UiScaleProperty, value);
+    public static readonly DependencyProperty TileProperty = DependencyProperty.RegisterAttached(
+        "Tile", typeof(PreviewTile), typeof(PreviewImageLoader), new PropertyMetadata(PreviewTile.None, OnOptionsChanged));
+    public static PreviewTile GetTile(Image image) => (PreviewTile)image.GetValue(TileProperty);
+    public static void SetTile(Image image, PreviewTile value) => image.SetValue(TileProperty, value);
+
     private static readonly DependencyProperty StateProperty = DependencyProperty.RegisterAttached(
         nameof(State), typeof(State), typeof(PreviewImageLoader), new PropertyMetadata(null));
 
@@ -115,8 +126,8 @@ public static class PreviewImageLoader
                 return;
 
             var thumbnail = GetIsThumbnail(_image);
-            var scale = _image.XamlRoot?.RasterizationScale ?? 1;
-            if (_cachedSize is { } cached)
+            var scale = Math.Max(1, (_image.XamlRoot?.RasterizationScale ?? 1) * GetUiScale(_image));
+            if (GetTile(_image) == PreviewTile.None && _cachedSize is { } cached)
             {
                 try
                 {
@@ -138,6 +149,8 @@ public static class PreviewImageLoader
 
         private void ApplySize(PreviewImageSize size, bool thumbnail)
         {
+            if (GetTile(_image) != PreviewTile.None)
+                return;
             if (thumbnail)
             {
                 _image.Width = size.Width;
@@ -156,8 +169,16 @@ public static class PreviewImageLoader
             PreviewImageLease<DecodedImage>? lease = null;
             try
             {
-                var key = await Task.Run(() => PreviewImageKey.Create(path, thumbnail ? 5120 : 2048,
-                    thumbnail ? 200 : 2048, thumbnail ? scale : 1, thumbnail ? 5120 : 2048, sizeOnly, thumbnail), token);
+                var tile = GetTile(_image);
+                var (width, height, maxEdge) = tile switch
+                {
+                    PreviewTile.Row => (64, 44, 2560),
+                    // The widest single column is just below the point where two 164 DIP columns fit.
+                    PreviewTile.Gallery => (328, 122, 5120),
+                    _ => thumbnail ? (5120, 200, 5120) : (2048, 2048, 2048)
+                };
+                var key = await Task.Run(() => PreviewImageKey.Create(path, width, height, thumbnail ? scale : 1,
+                    maxEdge, sizeOnly, thumbnail, tile != PreviewTile.None), token);
                 token.ThrowIfCancellationRequested();
                 _cache.Invalidate(old => old.IsOlderVersionOf(key));
                 lease = await _cache.AcquireAsync(key, token);

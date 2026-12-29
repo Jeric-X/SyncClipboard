@@ -76,17 +76,6 @@ public static class FuncConverter
             return false;
         });
 
-    public static FuncValueConverter<ProfileType?, string> ProfileTypeToString { get; } =
-        new FuncValueConverter<ProfileType?, string>(type =>
-        {
-            if (type == null)
-                return string.Empty;
-            return Converter.ProfileTypeToLocalizedString(type.Value);
-        });
-
-    public static FuncValueConverter<HistoryRecordVM, string> GetRecordSize { get; } =
-        new FuncValueConverter<HistoryRecordVM, string>(Converter.GetRecordSize);
-
     public static FuncValueConverter<Severity?, FAInfoBarSeverity> ConvertSeverity { get; } =
         new FuncValueConverter<Severity?, FAInfoBarSeverity>(severity => severity switch
         {
@@ -104,16 +93,18 @@ public static class FuncConverter
     public static IMultiValueConverter LimitHistoryListText { get; } =
         new FuncMultiValueConverter<object?, string>(values =>
         {
-            var valuesList = new List<object?>();
-            foreach (var v in values)
-            {
-                valuesList.Add(v);
-            }
-
-            var text = valuesList.Count > 0 ? valuesList[0] as string : null;
-            var isCompactListMode = valuesList.Count > 1 && valuesList[1] is bool b && b;
-            return Converter.LimitHistoryListText(text, isCompactListMode);
+            var inputs = new List<object?>(values);
+            return Converter.LimitHistoryListText(
+                inputs.Count > 0 ? inputs[0] as string : null,
+                inputs.Count > 1 && inputs[1] is true,
+                inputs.Count > 2 && inputs[2] is true);
         });
+
+    public static Geometry HistoryTextGeometry =>
+        Geometry.Parse(HugeiconsEmbeddedIconProvider.ResolvePathData(ProfileType.Text, null));
+
+    public static Geometry HistoryImageGeometry =>
+        Geometry.Parse(HugeiconsEmbeddedIconProvider.ResolvePathData(ProfileType.Image, null));
 
     public static IMultiValueConverter HistoryRecordToHugeiconsGeometry { get; } =
         new FuncMultiValueConverter<object?, Geometry>(values =>

@@ -7,7 +7,8 @@ public enum HistoryShortcutAction
 {
     Search, PreviousItem, NextItem, FirstItem, LastItem, ToggleStar, ToggleStarredFilter,
     ToggleTopmost, Delete, TogglePreview, NextFilter, PreviousFilter, CopyAndPaste, Copy, ExecuteRecommendedAction,
-    PreviousTag, NextTag, ToggleTagsExpanded, TagAbove, TagBelow, EditTags, EditTitle, QuickActionPrefix
+    PreviousTag, NextTag, ToggleTagsExpanded, TagAbove, TagBelow, EditTags, EditTitle, QuickActionPrefix,
+    ZoomIn, ZoomOut, ZoomPrefix
 }
 
 public enum HistoryQuickAction
@@ -33,6 +34,9 @@ public sealed record HistoryRecordShortcut(HistoryRecordKey Record, Hotkey Hotke
 public record HistoryShortcutConfig
 {
     public const string ConfigKey = "HistoryShortcuts";
+
+    internal static IReadOnlyList<HistoryShortcutAction> ConfigurableActions { get; } =
+        Enum.GetValues<HistoryShortcutAction>().Where(action => !IsZoomAction(action)).ToArray();
 
     public Dictionary<HistoryShortcutAction, Hotkey> Shortcuts { get; set; } = [];
     public HistoryRecordShortcut[] RecordShortcuts { get; init; } = [];
@@ -62,6 +66,9 @@ public record HistoryShortcutConfig
     public static Hotkey GetDefault(HistoryShortcutAction action) => action switch
     {
         HistoryShortcutAction.QuickActionPrefix => GetDefaultQuickActionPrefix(),
+        HistoryShortcutAction.ZoomPrefix => new(Key.Ctrl),
+        HistoryShortcutAction.ZoomIn or HistoryShortcutAction.ZoomOut =>
+            ZoomShortcut(GetDefault(HistoryShortcutAction.ZoomPrefix), action),
         HistoryShortcutAction.Search => new(Key.Ctrl, Key.F),
         HistoryShortcutAction.EditTags => new(Key.Ctrl, Key.T),
         HistoryShortcutAction.EditTitle => new(Key.F2),
@@ -94,8 +101,32 @@ public record HistoryShortcutConfig
         return new(Key.Ctrl);
     }
 
-    public Hotkey GetShortcut(HistoryShortcutAction action) =>
-        Shortcuts.TryGetValue(action, out var hotkey) ? hotkey : GetDefault(action);
+    private static bool IsPrefix(HistoryShortcutAction? action) =>
+        action is HistoryShortcutAction.QuickActionPrefix or HistoryShortcutAction.ZoomPrefix;
+
+    private static bool IsModifier(Key key) => key is Key.Ctrl or Key.Shift or Key.Alt or Key.Meta;
+
+    private static bool IsZoomAction(HistoryShortcutAction action) =>
+        action is HistoryShortcutAction.ZoomIn or HistoryShortcutAction.ZoomOut;
+
+    private static Hotkey ZoomShortcut(Hotkey prefix, HistoryShortcutAction action) => prefix == Hotkey.Nothing
+        ? Hotkey.Nothing : new Hotkey([.. prefix.Keys, action == HistoryShortcutAction.ZoomIn ? Key.Equal : Key.Minus]);
+
+    public Hotkey GetShortcut(HistoryShortcutAction action)
+    {
+        if (!IsZoomAction(action))
+            return GetBinding(action);
+
+        var shortcut = ZoomShortcut(GetBinding(HistoryShortcutAction.ZoomPrefix), action);
+        return Match(shortcut) == action ? shortcut : Hotkey.Nothing;
+    }
+
+    private Hotkey GetBinding(HistoryShortcutAction action)
+    {
+        var configured = Shortcuts.GetValueOrDefault(action);
+        return configured is not null && (!IsPrefix(action) || configured.Keys.All(IsModifier))
+            ? configured : GetDefault(action);
+    }
 
     public static bool IsReserved(Hotkey hotkey) => hotkey.Keys.Contains(Key.Esc)
         || hotkey == new Hotkey(Key.Ctrl, Key.W)
@@ -105,7 +136,29 @@ public record HistoryShortcutConfig
         Validate(action, hotkey).Error == HistoryShortcutError.None;
 
     public (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) Validate(
-        HistoryShortcutAction action, Hotkey hotkey) => ValidateBinding(action, hotkey);
+        HistoryShortcutAction action, Hotkey hotkey) => Validate(action, hotkey, out _);
+
+    internal (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) Validate(
+        HistoryShortcutAction action, Hotkey hotkey, out Hotkey checkedHotkey)
+    {
+        checkedHotkey = hotkey;
+        var result = ValidateBinding(action, hotkey);
+        if (action != HistoryShortcutAction.ZoomPrefix || result.Error != HistoryShortcutError.None || hotkey == Hotkey.Nothing)
+            return result;
+
+        // Only the two main keys are required. Explicit bindings on alternate keys still take priority.
+        foreach (var zoom in new[] { HistoryShortcutAction.ZoomIn, HistoryShortcutAction.ZoomOut })
+        {
+            var shortcut = ZoomShortcut(hotkey, zoom);
+            var conflict = FindBindingConflict(zoom, shortcut);
+            if (conflict.Error != HistoryShortcutError.None)
+            {
+                checkedHotkey = shortcut;
+                return conflict;
+            }
+        }
+        return result;
+    }
 
     public (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) ValidateRecordShortcut(Hotkey hotkey) =>
         ValidateBinding(null, hotkey);
@@ -118,8 +171,8 @@ public record HistoryShortcutConfig
         if (IsReserved(hotkey))
             return (HistoryShortcutError.Reserved, null);
 
-        var mainKeyCount = hotkey.Keys.Count(key => key is not (Key.Ctrl or Key.Shift or Key.Alt or Key.Meta));
-        if (action == HistoryShortcutAction.QuickActionPrefix)
+        var mainKeyCount = hotkey.Keys.Count(key => !IsModifier(key));
+        if (IsPrefix(action))
             return mainKeyCount == 0
                 ? (HistoryShortcutError.None, null) : (HistoryShortcutError.PrefixModifiersOnly, null);
         if (mainKeyCount == 0)
@@ -132,7 +185,8 @@ public record HistoryShortcutConfig
         return FindBindingConflict(action, hotkey);
     }
 
-    private (HistoryShortcutError, HistoryShortcutAction?) FindBindingConflict(HistoryShortcutAction? action, Hotkey hotkey)
+    private (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) FindBindingConflict(
+        HistoryShortcutAction? action, Hotkey hotkey)
     {
         if (action.HasValue && RecordShortcuts.Any(binding => binding.Hotkey == hotkey))
             return (HistoryShortcutError.RecordConflict, null);
@@ -145,10 +199,13 @@ public record HistoryShortcutConfig
         return (HistoryShortcutError.None, null);
     }
 
+    private static bool MatchesPrefix(Hotkey prefix, Hotkey hotkey) =>
+        prefix.Keys.Length > 0 && hotkey.Keys.Length == prefix.Keys.Length + 1 &&
+        hotkey.Keys.AsSpan(0, prefix.Keys.Length).SequenceEqual(prefix.Keys);
+
     public static int GetQuickActionNumber(Hotkey prefix, Hotkey hotkey)
     {
-        if (prefix.Keys.Length == 0 || hotkey.Keys.Length != prefix.Keys.Length + 1 ||
-            !hotkey.Keys.AsSpan(0, prefix.Keys.Length).SequenceEqual(prefix.Keys))
+        if (!MatchesPrefix(prefix, hotkey))
             return 0;
 
         return hotkey.Keys[^1] switch
@@ -184,12 +241,32 @@ public record HistoryShortcutConfig
     {
         if (hotkey == Hotkey.Nothing || IsReserved(hotkey) || IsSingleInputCharacter(hotkey))
             return null;
-        foreach (var action in Enum.GetValues<HistoryShortcutAction>())
+        foreach (var action in ConfigurableActions)
         {
-            if (action != HistoryShortcutAction.QuickActionPrefix && GetShortcut(action) == hotkey)
+            if (!IsPrefix(action) && GetBinding(action) == hotkey)
                 return action;
         }
-        return null;
+
+        return MatchZoomShortcut(hotkey);
+    }
+
+    private HistoryShortcutAction? MatchZoomShortcut(Hotkey hotkey)
+    {
+        // Explicit bindings take priority on each physical key.
+        var key = hotkey.Keys[^1];
+        if (key is not (Key.Equal or Key.Add or Key.Minus or Key.Subtract) ||
+            RecordShortcuts.Any(binding => binding.Hotkey == hotkey))
+            return null;
+
+        var prefix = GetBinding(HistoryShortcutAction.ZoomPrefix);
+        if (key == Key.Equal && hotkey.Keys.Contains(Key.Shift) && !prefix.Keys.Contains(Key.Shift))
+        {
+            // The main keyboard may report '+' as Shift + '='.
+            hotkey = new Hotkey(hotkey.Keys.Where(k => k != Key.Shift));
+        }
+        if (!MatchesPrefix(prefix, hotkey))
+            return null;
+        return key is Key.Equal or Key.Add ? HistoryShortcutAction.ZoomIn : HistoryShortcutAction.ZoomOut;
     }
 
     public virtual bool Equals(HistoryShortcutConfig? other) => other is not null

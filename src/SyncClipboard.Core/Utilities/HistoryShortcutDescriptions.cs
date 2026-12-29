@@ -9,6 +9,7 @@ public static class HistoryShortcutDescriptions
     public static string GetActionName(HistoryShortcutAction action) => action switch
     {
         HistoryShortcutAction.QuickActionPrefix => Strings.QuickActionPrefix,
+        HistoryShortcutAction.ZoomPrefix => Strings.HistoryZoomPrefix,
         HistoryShortcutAction.Search => Strings.HistoryShortcutSearch,
         HistoryShortcutAction.EditTags => Strings.HistoryTagsEdit,
         HistoryShortcutAction.EditTitle => Strings.HistoryEditTitle,
@@ -21,6 +22,8 @@ public static class HistoryShortcutDescriptions
         HistoryShortcutAction.ToggleTopmost => Strings.HistoryShortcutToggleTopmost,
         HistoryShortcutAction.Delete => Strings.HistoryShortcutDelete,
         HistoryShortcutAction.TogglePreview => Strings.HistoryShortcutTogglePreview,
+        HistoryShortcutAction.ZoomIn => Strings.HistoryShortcutZoomIn,
+        HistoryShortcutAction.ZoomOut => Strings.HistoryShortcutZoomOut,
         HistoryShortcutAction.NextFilter => Strings.HistoryShortcutNextFilter,
         HistoryShortcutAction.PreviousFilter => Strings.HistoryShortcutPreviousFilter,
         HistoryShortcutAction.PreviousTag => Strings.HistoryShortcutPreviousTag,
@@ -41,7 +44,7 @@ public static class HistoryShortcutDescriptions
         var keys = Format(hotkey);
         return error switch
         {
-            HistoryShortcutError.PrefixModifiersOnly => Strings.QuickActionModifiersOnly,
+            HistoryShortcutError.PrefixModifiersOnly => Strings.HistoryShortcutPrefixModifiersOnly,
             HistoryShortcutError.RecordConflict => string.Format(Strings.HistoryShortcutConflict, keys, Strings.HistoryRecordPasteBinding),
             HistoryShortcutError.None => string.Empty,
             HistoryShortcutError.Reserved => string.Format(Strings.HistoryShortcutReserved, keys),

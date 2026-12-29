@@ -478,8 +478,7 @@ namespace SyncClipboard.Core
             services.AddSingleton<MainViewModel>();
             services.AddSingleton<HotkeyViewModel>();
             services.AddSingleton<HotkeyBlacklistViewModel>();
-            services.AddSingleton<HistoryViewModel>();
-            services.AddSingleton<HistorySettingViewModel>();
+            services.AddHistoryWindow();
         }
 
         public static void ConfigurateUserService(IServiceCollection services)

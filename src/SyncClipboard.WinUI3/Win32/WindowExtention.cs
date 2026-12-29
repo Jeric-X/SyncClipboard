@@ -132,9 +132,13 @@ public static partial class WindowExtention
     {
         void ChangeTitleBarButtonForegroundColor(FrameworkElement sender, object? _)
         {
+            // Detaching themed content can raise ActualThemeChanged after the native window closes.
+            if (window.AppWindow?.TitleBar is not { } titleBar)
+                return;
+
             var actualTheme = sender.ActualTheme.ToString();
             var themeResource = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[actualTheme];
-            window.AppWindow.TitleBar.ButtonForegroundColor = (Color)themeResource["TitleBarButtonForegroundColor"];
+            titleBar.ButtonForegroundColor = (Color)themeResource["TitleBarButtonForegroundColor"];
         }
 
         ChangeTitleBarButtonForegroundColor((FrameworkElement)window.Content, null);

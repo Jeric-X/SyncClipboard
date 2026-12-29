@@ -1,0 +1,158 @@
+﻿<ui:FAContentDialog x:Class="SyncClipboard.Desktop.Views.HistoryCategoryDialog"
+                    xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="using:FluentAvalonia.UI.Controls"
+                    xmlns:vm="using:SyncClipboard.Core.ViewModels"
+                    xmlns:vc="using:SyncClipboard.Desktop.ValueConverters"
+                    xmlns:i18n="using:SyncClipboard.Core.I18n"
+                    x:DataType="vm:HistoryCategoryEditorViewModel"
+                    PrimaryButtonText="{x:Static i18n:Strings.HistoryCategorySave}"
+                    CloseButtonText="{x:Static i18n:Strings.Cancel}"
+                    DefaultButton="Primary">
+    <ui:FAContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">396</x:Double>
+    </ui:FAContentDialog.Resources>
+    <ui:FAContentDialog.Styles>
+        <Style Selector="ui|FAContentDialog /template/ Border#BackgroundElement">
+            <Setter Property="Width" Value="{Binding $parent[ui:FAContentDialog].Bounds.Width}" />
+        </Style>
+        <Style Selector="ui|FAContentDialog /template/ Grid#CommandSpace Button">
+            <Setter Property="CornerRadius" Value="7" />
+        </Style>
+        <StyleInclude Source="/Views/HistoryWindow/HistoryFilterButtons.axaml" />
+    </ui:FAContentDialog.Styles>
+    <ui:FAContentDialog.Title>
+        <TextBlock x:Name="_Heading" FontWeight="SemiBold" FontSize="19" />
+    </ui:FAContentDialog.Title>
+    <StackPanel Spacing="16">
+        <TextBox x:Name="_Name"
+                 CornerRadius="7"
+                 MinHeight="36"
+                 MaxLength="40"
+                 PlaceholderText="{x:Static i18n:Strings.HistoryCategoryName}"
+                 AutomationProperties.Name="{x:Static i18n:Strings.HistoryCategoryName}"
+                 Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        <StackPanel Spacing="8">
+            <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryTypes}" FontWeight="SemiBold" FontSize="13" />
+            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
+                <ToggleButton Classes="HistoryFilter"
+                              IsChecked="{Binding Text, Mode=TwoWay}"
+                              AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterText}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Center"
+                              Height="36"
+                              Padding="0">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Path Width="15"
+                              Height="15"
+                              VerticalAlignment="Center"
+                              Stretch="Uniform"
+                              Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round"
+                              StrokeThickness="1.25"
+                              Data="{x:Static vc:FuncConverter.HistoryTextGeometry}" />
+                        <TextBlock Text="{x:Static i18n:Strings.HistoryFilterText}" />
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton Classes="HistoryFilter"
+                              Grid.Column="1"
+                              IsChecked="{Binding Link, Mode=TwoWay}"
+                              AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterLink}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Center"
+                              Height="36"
+                              Padding="0">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE71B;" FontSize="15" />
+                        <TextBlock Text="{x:Static i18n:Strings.HistoryFilterLink}" />
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton Classes="HistoryFilter"
+                              Grid.Column="2"
+                              IsChecked="{Binding Image, Mode=TwoWay}"
+                              AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterImage}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Center"
+                              Height="36"
+                              Padding="0">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Path Width="15"
+                              Height="15"
+                              VerticalAlignment="Center"
+                              Stretch="Uniform"
+                              Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round"
+                              StrokeThickness="1.25"
+                              Data="{x:Static vc:FuncConverter.HistoryImageGeometry}" />
+                        <TextBlock Text="{x:Static i18n:Strings.HistoryFilterImage}" />
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton Classes="HistoryFilter"
+                              Grid.Column="3"
+                              IsChecked="{Binding File, Mode=TwoWay}"
+                              AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterFile}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Center"
+                              Height="36"
+                              Padding="0">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" FontSize="15" />
+                        <TextBlock Text="{x:Static i18n:Strings.HistoryFilterFile}" />
+                    </StackPanel>
+                </ToggleButton>
+            </Grid>
+        </StackPanel>
+        <StackPanel x:Name="_Tags" Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{x:Static i18n:Strings.HistoryCategoryTags}"
+                           FontWeight="SemiBold"
+                           FontSize="13"
+                           VerticalAlignment="Center" />
+                <ComboBox x:Name="_MatchMode"
+                          Grid.Column="1"
+                          CornerRadius="7"
+                          FontSize="12"
+                          MinHeight="28"
+                          VerticalContentAlignment="Center"
+                          Padding="9,7,10,3"
+                          AutomationProperties.Name="{x:Static i18n:Strings.MatchMode}">
+                    <ComboBoxItem Content="{x:Static i18n:Strings.HistoryCategoryAnyTags}" />
+                    <ComboBoxItem Content="{x:Static i18n:Strings.HistoryCategoryAllTags}" />
+                </ComboBox>
+            </Grid>
+            <ScrollViewer MaxHeight="105" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Tags}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel ItemSpacing="6" LineSpacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:HistoryCategoryEditorViewModel+Choice">
+                            <ToggleButton Classes="HistoryFilter"
+                                          IsChecked="{Binding Selected, Mode=TwoWay}"
+                                          MinWidth="36"
+                                          MaxWidth="220"
+                                          Height="30"
+                                          Padding="12,0"
+                                          ToolTip.Tip="{Binding Name}"
+                                          AutomationProperties.Name="{Binding Name}">
+                                <TextBlock Text="{Binding Name}"
+                                           TextWrapping="NoWrap"
+                                           TextTrimming="CharacterEllipsis"
+                                           FontSize="13" />
+                            </ToggleButton>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
+        <TextBlock Text="{Binding Error}"
+                   TextWrapping="Wrap"
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </StackPanel>
+</ui:FAContentDialog>

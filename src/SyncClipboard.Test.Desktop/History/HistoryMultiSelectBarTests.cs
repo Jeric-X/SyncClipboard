@@ -36,8 +36,8 @@ public class HistoryMultiSelectBarTests
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
             var status = new TextBlock
             {
-                Text = string.Format(Strings.HistoryMultiSelectStatus, 2, 2),
-                Margin = new Thickness(8, 0),
+                Text = string.Format(Strings.HistoryMultiSelectStatus, 2),
+                Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -58,25 +58,25 @@ public class HistoryMultiSelectBarTests
                     bar.Padding.Left + bar.Padding.Right + 10;
                 window.Width = fittingWidth;
                 Layout(window);
-                Assert.HasCount(6, bar.VisiblePrimaryCommands, "All six measured buttons fit without a more button.");
+                Assert.HasCount(commands.Length, bar.VisiblePrimaryCommands);
                 Assert.IsFalse(bar.IsOverflowButtonVisible);
                 VerifyBounds(bar, status);
-                window.Width = fittingWidth - 150;
+                window.Width = fittingWidth - 80;
                 Layout(window);
                 var narrowCount = bar.VisiblePrimaryCommands.Count;
                 Assert.IsGreaterThan(0, narrowCount);
-                Assert.IsLessThan(6, narrowCount);
+                Assert.IsLessThan(commands.Length, narrowCount);
                 VerifyBounds(bar, status);
                 VerifyOverflowAction(bar, commands[^1], window);
-                window.Width = 300;
+                window.Width = 180;
                 Layout(window);
                 VerifyBounds(bar, status);
-                window.Width = fittingWidth - 150;
+                window.Width = fittingWidth - 80;
                 Layout(window);
                 Assert.AreEqual(narrowCount, bar.VisiblePrimaryCommands.Count);
                 window.Width = fittingWidth;
                 Layout(window);
-                Assert.HasCount(6, bar.VisiblePrimaryCommands);
+                Assert.HasCount(commands.Length, bar.VisiblePrimaryCommands);
                 VerifyBounds(bar, status);
             }
             finally
@@ -90,18 +90,17 @@ public class HistoryMultiSelectBarTests
 
     private static CommandBarButton[] CreateCommands() => new[]
     {
-        Strings.HistoryMultiSelectAll, Strings.HistoryMultiSelectDelete, Strings.HistoryMultiSelectStar,
-        Strings.HistoryTagsEdit, Strings.HistoryExportSelected, Strings.HistoryMultiSelectExit
+        Strings.HistoryMultiSelectStar, Strings.HistoryTagsEdit, Strings.HistoryExportSelected, Strings.HistoryMultiSelectDelete
     }.Select(label => new CommandBarButton
     {
         Label = label,
         Icon = new Border { Width = 16, Height = 16 }
     }).ToArray();
 
-    private static void VerifyOverflowAction(CommandBar bar, CommandBarButton exit, Window window)
+    private static void VerifyOverflowAction(CommandBar bar, CommandBarButton command, Window window)
     {
         var invoked = 0;
-        exit.Click += (_, _) => invoked++;
+        command.Click += (_, _) => invoked++;
         var more = bar.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PART_OverflowButton");
         Assert.IsTrue(more.IsEffectivelyVisible);
         for (var expectedInvocations = 1; expectedInvocations <= 2; expectedInvocations++)
@@ -109,8 +108,8 @@ public class HistoryMultiSelectBarTests
             ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(more)!).Invoke();
             Layout(window);
             Assert.IsTrue(bar.IsOpen);
-            Assert.IsTrue(exit.IsInOverflow);
-            ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(exit)!).Invoke();
+            Assert.IsTrue(command.IsInOverflow);
+            ((IInvokeProvider)ControlAutomationPeer.CreatePeerForElement(command)!).Invoke();
             Layout(window);
             Assert.AreEqual(expectedInvocations, invoked);
             Assert.IsFalse(bar.IsOpen, "Invoking an overflow command should close the menu.");

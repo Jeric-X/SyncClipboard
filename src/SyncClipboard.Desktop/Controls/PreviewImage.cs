@@ -39,6 +39,9 @@ public sealed class PreviewImage : AnimatedImage
         set => SetValue(FilePathProperty, value);
     }
 
+    internal static readonly AttachedProperty<double> UiScaleProperty =
+        AvaloniaProperty.RegisterAttached<PreviewImage, Control, double>("UiScale", 1d, inherits: true);
+
     // Bounds are physical pixels unless ScaleWithRenderScaling is enabled for a list thumbnail.
     public static readonly StyledProperty<Size> DecodeBoundsProperty =
         AvaloniaProperty.Register<PreviewImage, Size>(nameof(DecodeBounds), new Size(2048, 2048),
@@ -93,8 +96,7 @@ public sealed class PreviewImage : AnimatedImage
     internal PreviewImage(Func<string, DecodeOptions, CancellationToken, Task<DecodedImage>> load)
     {
         _cache = CreateUncached((key, token) => load(key.Path,
-            new DecodeOptions(new Size(key.Width, key.Height), key.Scale, key.MaxPixelWidth, key.SizeOnly,
-                _cachedSize?.Path == key.Path ? _cachedSize?.Dimensions : null), token));
+            DecodeOptions.FromKey(key, _cachedSize?.Path == key.Path ? _cachedSize?.Dimensions : null), token));
         Stretch = Stretch.Uniform;
     }
 
@@ -109,8 +111,9 @@ public sealed class PreviewImage : AnimatedImage
     {
         base.OnPropertyChanged(change);
         if (change.Property == FilePathProperty || change.Property == IsVisibleProperty ||
+            (change.Property == UiScaleProperty && ScaleWithRenderScaling) ||
             change.Property == DecodeBoundsProperty || change.Property == ScaleWithRenderScalingProperty ||
-            change.Property == SizeToImageProperty || change.Property == MaxPixelWidthProperty)
+            change.Property == SizeToImageProperty || change.Property == MaxPixelWidthProperty || change.Property == StretchProperty)
         {
             UpdateImage();
         }
@@ -138,9 +141,7 @@ public sealed class PreviewImage : AnimatedImage
             _cachedSize = null;
 
         if (!_attached || string.IsNullOrEmpty(FilePath))
-        {
             return;
-        }
 
         var options = CreateDecodeOptions();
         if (!TryRestoreImageSize(options))
@@ -155,8 +156,9 @@ public sealed class PreviewImage : AnimatedImage
 
     private DecodeOptions CreateDecodeOptions()
     {
-        var scale = ScaleWithRenderScaling ? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1 : 1;
-        return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions);
+        var scale = ScaleWithRenderScaling ? (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) * GetValue(UiScaleProperty) : 1;
+        return new DecodeOptions(DecodeBounds, scale, MaxPixelWidth, Dimensions: _cachedSize?.Dimensions,
+            IsThumbnail: Stretch == Stretch.UniformToFill);
     }
 
     private void ResetImage()
@@ -225,9 +227,9 @@ public sealed class PreviewImage : AnimatedImage
         {
             var key = _checkFileVersion
                 ? await Task.Run(() => PreviewImageKey.Create(path, options.Bounds.Width, options.Bounds.Height,
-                    options.Scale, options.MaxPixelWidth, options.SizeOnly), token)
+                    options.Scale, options.MaxPixelWidth, options.SizeOnly, options.IsThumbnail), token)
                 : new PreviewImageKey(path, 0, 0, options.Bounds.Width, options.Bounds.Height, options.Scale,
-                    options.MaxPixelWidth, options.SizeOnly);
+                    options.MaxPixelWidth, options.SizeOnly, options.IsThumbnail);
             token.ThrowIfCancellationRequested();
             _cache.Invalidate(old => old.IsOlderVersionOf(key));
             lease = await _cache.AcquireAsync(key, token);

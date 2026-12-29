@@ -5,12 +5,10 @@ using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using FluentAvalonia.Styling;
 using SkiaSharp;
-using SyncClipboard.Core.Commons;
-using SyncClipboard.Core.ViewModels;
+using SyncClipboard.Test.Client.History;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Desktop.Controls;
 using SyncClipboard.Shared.Profiles;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace SyncClipboard.Test.Desktop.History;
@@ -63,11 +61,8 @@ public class PreviewPanelImageTests
         await session.Dispatch(async () =>
         {
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
-            var configPath = Path.GetTempFileName();
-            File.WriteAllText(configPath, "{}");
-            var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-            typeof(HistoryViewModel).GetField("runtimeConfig", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(viewModel, new ConfigBase(configPath));
+            await using var fixture = await HistoryViewModelPagingTests.Fixture.CreateAsync(TestContext.CancellationTokenSource.Token);
+            var viewModel = fixture.ViewModel;
             viewModel.ShowPreviewPanel = true;
             Assert.IsTrue(viewModel.ShowPreviewPanel);
             var path = CreateImage(4096, 4096, SKEncodedImageFormat.Png);
@@ -107,7 +102,6 @@ public class PreviewPanelImageTests
                 window.Close();
                 File.Delete(path);
                 File.Delete(smallPath);
-                File.Delete(configPath);
             }
             return true;
         }, TestContext.CancellationTokenSource.Token);

@@ -38,9 +38,9 @@ public class PreviewPanelTagTests
             var originalTags = first.Tags.ToArray();
             string[] displayOrder = ["Blue", "Red"];
             string[] pinnedOrder = ["Red", "Blue"];
-            await fixture.ViewModel.SetPinnedTagsAsync(["missing", "Red"]);
-            fixture.ViewModel.EnterMultiSelect(first);
-            fixture.ViewModel.EnterMultiSelect(second);
+            await fixture.ViewModel.Filters.SetPinnedTagsAsync(["missing", "Red"]);
+            fixture.ViewModel.Selection.EnterMultiSelect(first);
+            fixture.ViewModel.Selection.EnterMultiSelect(second);
             var panel = new PreviewPanel { ViewModel = fixture.ViewModel, SelectedItem = first };
             var search = new TextBox();
             var window = new Window
@@ -77,7 +77,7 @@ public class PreviewPanelTagTests
                 CollectionAssert.AreEqual(updatedOrder, Names());
                 first.Tags = originalTags;
                 CollectionAssert.AreEqual(pinnedOrder, Names());
-                await fixture.ViewModel.SetPinnedTagsAsync([]);
+                await fixture.ViewModel.Filters.SetPinnedTagsAsync([]);
                 CollectionAssert.AreEqual(displayOrder, Names());
 
                 var pressed = Center(RemoveButton("Red"));

@@ -16,6 +16,21 @@ public partial class HistoryManager
             .GroupBy(t => t, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
     }
 
+    public async Task<List<string[]>> GetTagAssignmentsAsync(
+        IEnumerable<HistoryRecordKey> keys, CancellationToken token = default)
+    {
+        await _dbSemaphore.WaitAsync(token).ConfigureAwait(false);
+        using var guard = new ScopeGuard(() => _dbSemaphore.Release());
+        using var dbContext = _dbContextFactory();
+        var assignments = new List<string[]>();
+        foreach (var batch in ByKeys(dbContext.HistoryRecords.Where(r => !r.IsDeleted), keys))
+        {
+            var tags = await batch.Select(r => r.Tags).ToListAsync(token).ConfigureAwait(false);
+            assignments.AddRange(tags.Select(names => names ?? []));
+        }
+        return assignments;
+    }
+
     public async Task<int> EditTagsAsync(
         IReadOnlyCollection<HistoryRecordKey> keys, IEnumerable<string> added, IEnumerable<string> removed,
         CancellationToken token = default)
@@ -91,12 +106,9 @@ public partial class HistoryManager
         string[] additions, string[] removals, CancellationToken token)
     {
         var updates = new List<(HistoryRecord Record, string[] Tags)>();
-        var visited = new HashSet<int>();
-        foreach (var key in keys.Distinct())
+        var records = await GetRecordsByKeysAsync(dbContext, keys, token).ConfigureAwait(false);
+        foreach (var record in records)
         {
-            var record = await Query(dbContext, key.Type, key.Hash, token).ConfigureAwait(false);
-            if (record is null || record.IsDeleted || !visited.Add(record.ID))
-                continue;
             // An explicit edit replaces the local tag set, even when its previous value was unknown.
             var current = record.Tags ?? [];
             var tags = HistoryTags.Apply(current, additions, removals);

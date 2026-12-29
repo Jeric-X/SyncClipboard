@@ -1,61 +1,72 @@
-using ObservableCollections;
-using SyncClipboard.Core.ViewModels.Sub;
 using Moq;
-using SyncClipboard.Core.Interfaces;
-using System.Reflection;
-using System.Runtime.CompilerServices;
-using SyncClipboard.Core.ViewModels;
-using SyncClipboard.Core.Utilities.Runner;
-using System.Threading.Channels;
+using SyncClipboard.Core.ViewModels.Sub;
+using Fixture = SyncClipboard.Test.Client.History.HistoryViewModelPagingTests.Fixture;
 
 namespace SyncClipboard.Test.Client.History;
 
 [TestClass]
+[DoNotParallelize]
 public class HistoryViewModelSelectionTests
 {
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    public TestContext TestContext { get; set; } = null!;
+    private CancellationToken Token => TestContext.CancellationTokenSource.Token;
+
     [TestMethod]
-    public void NativeFolderPickerKeepsHistoryVisibleAcrossFocusChanges()
+    public async Task NativeFolderPickerKeepsHistoryVisibleAcrossFocusChanges()
     {
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-        var window = new Mock<IHistoryWindow>();
-        typeof(HistoryViewModel).GetField("window", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(viewModel, window.Object);
+        await using var fixture = await Fixture.CreateAsync(Token);
+        var viewModel = fixture.ViewModel;
+        viewModel.IsTopmost = false;
+        viewModel.CloseWhenLostFocus = true;
         using (viewModel.HoldForNativeFolderPicker())
         {
             viewModel.OnGotFocus();
             viewModel.OnLostFocus();
-            window.Verify(value => value.Hide(), Times.Never);
+            fixture.Window.Verify(value => value.Hide(), Times.Never);
         }
     }
 
     [TestMethod]
-    public async Task ReloadWaitsForCanceledPageBeforeResettingTheList()
+    public async Task SwitchingToTransfersCannotSelectOldRowsWhileWaitingForACanceledPage()
     {
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-        void SetField(string name, object value) => typeof(HistoryViewModel)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, value);
-        var runner = new SingletonTask();
-        var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var records = new ObservableList<HistoryRecordVM>();
+        await using var fixture = await Fixture.CreateAsync(Token);
+        await fixture.LoadAsync();
+        var browser = fixture.ViewModel.Browser;
+        var first = fixture.Records[0];
+        var selection = fixture.ViewModel.Selection;
+        selection.EnterMultiSelect(first);
+        var reloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        browser.ReloadFinished += () => reloaded.TrySetResult();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken pageToken = default;
-        var page = runner.Run(async token =>
+        var page = browser.Loader.Run(token =>
         {
             pageToken = token;
-            await releasePage.Task;
-            records.Add((HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM)));
+            return release.Task;
         });
-        SetField("_loader", runner);
-        SetField("_updateQueueCts", new CancellationTokenSource());
-        SetField("allHistoryItems", records);
-        var reload = (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(viewModel, null)!;
-        Assert.IsTrue(pageToken.IsCancellationRequested);
-        Assert.IsFalse(reload.IsCompleted);
-        releasePage.SetResult();
-        await page;
-        await reload.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
-        Assert.IsEmpty(records);
-        await StopUpdateQueueAsync(viewModel);
+
+        fixture.ViewModel.Filters.Categories.ShowTransfersCommand.Execute(null);
+        try
+        {
+            Assert.IsTrue(pageToken.IsCancellationRequested);
+            Assert.IsFalse(reloaded.Task.IsCompleted);
+            Assert.AreSame(first, fixture.Records[0]);
+            await selection.SetCurrentFilterSelectionAsync(true);
+            CollectionAssert.AreEqual(new[] { first.Key }, selection.GetTagEditSelection());
+            Assert.IsFalse(selection.ToggleCurrentFilterSelectionCommand.CanExecute(null));
+            Assert.AreEqual(0, selection.SelectedInCurrentFilterCount);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAll(page, reloaded.Task).WaitAsync(Timeout, Token);
+        }
+        Assert.IsEmpty(fixture.Records);
+        CollectionAssert.AreEqual(new[] { first.Key }, selection.GetTagEditSelection());
+        Assert.AreEqual(0, selection.SelectedInCurrentFilterCount);
+        fixture.Logger.VerifyNoOtherCalls();
     }
 
     [TestMethod]
@@ -63,57 +74,40 @@ public class HistoryViewModelSelectionTests
     [DataRow(true)]
     public async Task ScrollDoesNotStartAnotherPageBeforePendingReloadResetsTheList(bool supersedeReload)
     {
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-        void SetField(string name, object? value) => typeof(HistoryViewModel)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, value);
-        var runner = new SingletonTask();
-        var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var page = runner.Run(_ => releasePage.Task);
-        var records = new ObservableList<HistoryRecordVM> { (HistoryRecordVM)RuntimeHelpers.GetUninitializedObject(typeof(HistoryRecordVM)) };
-        var logger = new Mock<ILogger>();
-        SetField("_updateQueueCts", new CancellationTokenSource());
-        SetField("allHistoryItems", records);
-        SetField("window", Mock.Of<IHistoryWindow>());
-        SetField("_loader", runner);
-        SetField("logger", logger.Object);
-        var context = new QueuedSynchronizationContext();
-        var reload = StartReload(context);
-        Task StartReload(SynchronizationContext reloadContext)
-        {
-            var original = SynchronizationContext.Current;
-            try
-            {
-                SynchronizationContext.SetSynchronizationContext(reloadContext);
-                return (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(viewModel, null)!;
-            }
-            finally
-            {
-                SynchronizationContext.SetSynchronizationContext(original);
-            }
-        }
+        await using var fixture = await Fixture.CreateAsync(Token);
+        await fixture.LoadAsync();
+        var browser = fixture.ViewModel.Browser;
+        var initialCount = fixture.Records.Count;
+        int? countAtReset = null;
+        fixture.Window.Setup(window => window.ScrollToTop()).Callback(() => countAtReset = fixture.Records.Count);
 
-        var latestContext = new QueuedSynchronizationContext();
-        var latestReload = supersedeReload ? StartReload(latestContext) : reload;
-        if (supersedeReload)
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var page = browser.Loader.Run(_ => release.Task);
+        var pending = new PausedContinuation(browser.Reload);
+        try
         {
-            await context.ResumeNextAsync(TestContext.CancellationTokenSource.Token);
-            await reload;
+            if (supersedeReload)
+            {
+                var superseded = pending;
+                pending = new PausedContinuation(browser.Reload);
+                await superseded.ResumeAsync(Token);
+            }
         }
-        releasePage.SetResult();
-        await page;
+        finally
+        {
+            release.TrySetResult();
+            await page.WaitAsync(Timeout, Token);
+        }
 
         // The old page has exited, but the latest reload has not reset the cursor/list.
-        await viewModel.NotifyScrollPositionAsync(90, 10, 100);
-        Assert.HasCount(1, records);
-        logger.VerifyNoOtherCalls();
+        await browser.NotifyScrollPositionAsync(90, 10, 100).WaitAsync(Timeout, Token);
+        Assert.IsNull(countAtReset);
+        Assert.HasCount(initialCount, fixture.Records);
 
-        SetField("window", null);
-        await (supersedeReload ? latestContext : context).ResumeNextAsync(TestContext.CancellationTokenSource.Token);
-        await latestReload.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
-        Assert.IsEmpty(records);
-        logger.VerifyNoOtherCalls();
-        await StopUpdateQueueAsync(viewModel);
+        await pending.ResumeAsync(Token);
+        Assert.AreEqual(0, countAtReset);
+        Assert.HasCount(initialCount, fixture.Records);
+        fixture.Logger.VerifyNoOtherCalls();
     }
 
     [TestMethod]
@@ -121,104 +115,120 @@ public class HistoryViewModelSelectionTests
     [DataRow(true)]
     public async Task ReloadLogsFailureWithoutFaultingAndCanRetry(bool failBeforeReloadBody)
     {
-        var viewModel = (HistoryViewModel)RuntimeHelpers.GetUninitializedObject(typeof(HistoryViewModel));
-        void SetField(string name, object? value) => typeof(HistoryViewModel)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, value);
-        Task Reload() => (Task)typeof(HistoryViewModel).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(viewModel, null)!;
-        var runner = new SingletonTask();
-        var logger = new Mock<ILogger>();
+        await using var fixture = await Fixture.CreateAsync(Token);
+        var browser = fixture.ViewModel.Browser;
+        var logger = fixture.Logger;
         logger.Setup(value => value.WriteAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
-        var window = new Mock<IHistoryWindow>();
-        window.Setup(value => value.ScrollToTop()).Throws(new InvalidOperationException("Reset failed"));
-        SetField("_loader", runner);
-        SetField("logger", logger.Object);
-        SetField("window", window.Object);
-        SetField("_updateQueueCts", new CancellationTokenSource());
-        SetField("allHistoryItems", new ObservableList<HistoryRecordVM>());
-        var releasePage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var page = failBeforeReloadBody ? runner.Run(async token =>
+        fixture.Window.Setup(value => value.ScrollToTop()).Throws(new InvalidOperationException("Reset failed"));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var page = failBeforeReloadBody ? browser.Loader.Run(async token =>
         {
             using var registration = token.Register(() => throw new InvalidOperationException("Cancel callback failed"));
-            await releasePage.Task;
+            await release.Task;
         }) : Task.CompletedTask;
 
         try
         {
-            await Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
+            await browser.Reload().WaitAsync(Timeout, Token);
             var expectedMessage = failBeforeReloadBody ? "Cancel callback failed" : "Reset failed";
             logger.Verify(value => value.WriteAsync("Failed to reload history:",
                 It.Is<string>(message => message.Contains(expectedMessage) && message.Contains(nameof(InvalidOperationException)))), Times.Once);
         }
         finally
         {
-            releasePage.TrySetResult();
-            await page.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
+            release.TrySetResult();
+            await page.WaitAsync(Timeout, Token);
         }
 
-        SetField("window", null);
-        await Reload().WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
-        await StopUpdateQueueAsync(viewModel);
+        fixture.Window.Setup(value => value.ScrollToTop());
+        await browser.Reload().WaitAsync(Timeout, Token);
+        Assert.IsNotEmpty(fixture.Records);
+        logger.VerifyNoOtherCalls();
     }
 
-    private async Task StopUpdateQueueAsync(HistoryViewModel viewModel)
+    [TestMethod]
+    public async Task LiveUpdatesDeferSelectionCountsUntilTheBatchEnds()
     {
-        var cancellation = (CancellationTokenSource)typeof(HistoryViewModel)
-            .GetField("_updateQueueCts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
-        cancellation.Cancel();
-        await ((Task)typeof(HistoryViewModel).GetField("_queueConsumerTask", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(viewModel)!).WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationTokenSource.Token);
-        cancellation.Dispose();
+        await using var fixture = await Fixture.CreateAsync(Token);
+        var model = fixture.ViewModel;
+        model.Filters.SearchText = "record";
+        await fixture.ReloadAsync();
+        await model.Selection.SetCurrentFilterSelectionAsync(true);
+        var changed = fixture.Records.Take(3).Select(row => row.ToHistoryRecord()).ToArray();
+        await fixture.SetRecordTextAsync(index => index < changed.Length ? "hidden" : $"record {index}");
+
+        var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.Selection.PropertyChanged += (_, _) =>
+        {
+            if (model.Selection.SelectedInCurrentFilterCount == 97)
+                refreshed.TrySetResult();
+        };
+        var batch = new PausedContinuation(() =>
+        {
+            foreach (var record in changed)
+            {
+                record.Text = "hidden";
+                fixture.Publish(new HistoryRecordVM(record));
+            }
+            return refreshed.Task;
+        });
+
+        Assert.AreEqual(100, model.Selection.SelectedInCurrentFilterCount);
+        await batch.ResumeAsync(Token);
+        Assert.AreEqual(97, model.Selection.SelectedInCurrentFilterCount);
+        Assert.AreEqual(100, model.Selection.SelectedHistoryCount);
+        fixture.Logger.VerifyNoOtherCalls();
     }
 
-    private sealed class QueuedSynchronizationContext : SynchronizationContext
+    // Pause only the first continuation. Let the rest of the operation run normally.
+    private sealed class PausedContinuation : SynchronizationContext
     {
-        private readonly Channel<Action> _continuations = Channel.CreateUnbounded<Action>();
+        private readonly TaskCompletionSource<Action> continuation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task completion;
+
+        public PausedContinuation(Func<Task> start)
+        {
+            var original = Current;
+            try
+            {
+                SetSynchronizationContext(this);
+                completion = start();
+            }
+            finally
+            {
+                SetSynchronizationContext(original);
+            }
+        }
 
         public override void Post(SendOrPostCallback callback, object? state)
         {
-            _continuations.Writer.TryWrite(() => callback(state));
+            if (!continuation.TrySetResult(() => callback(state)))
+                base.Post(callback, state);
         }
 
-        public async Task ResumeNextAsync(CancellationToken token)
+        public async Task ResumeAsync(CancellationToken token)
         {
-            var continuation = await _continuations.Reader.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token);
-            continuation();
+            var resume = await continuation.Task.WaitAsync(Timeout, token);
+            resume();
+            await completion.WaitAsync(Timeout, token);
         }
     }
 
     [TestMethod]
-    public void RemovingSelectedRecord_SelectsRecordOriginallyAfterIt()
+    [DataRow(2, 2, 3)]
+    [DataRow(19, 19, 18)]
+    [DataRow(3, 1, 3)]
+    public async Task DeletingRecordPreservesPreviewOrSelectsItsNeighbor(int selected, int removed, int expected)
     {
-        var targetIndex = HistoryViewModel.GetSelectionTargetIndexBeforeRemoval(
-            itemCount: 5,
-            selectedIndex: 2,
-            removedIndex: 2);
-
-        Assert.AreEqual(3, targetIndex);
+        await using var fixture = await Fixture.CreateAsync(Token);
+        var selection = fixture.ViewModel.Selection;
+        fixture.Manager.HistoryRemoved += fixture.ViewModel.Browser.OnHistoryRemoved;
+        await fixture.LoadAsync();
+        selection.SelectedItem = fixture.Records[selected];
+        var target = fixture.Records[expected];
+        var deleted = fixture.Records[removed];
+        await selection.DeleteItem(deleted);
+        Assert.DoesNotContain(deleted, fixture.Records);
+        Assert.AreSame(target, selection.PreviewedHistoryItem);
     }
-
-    [TestMethod]
-    public void RemovingLastSelectedRecord_SelectsRecordOriginallyBeforeIt()
-    {
-        var targetIndex = HistoryViewModel.GetSelectionTargetIndexBeforeRemoval(
-            itemCount: 5,
-            selectedIndex: 4,
-            removedIndex: 4);
-
-        Assert.AreEqual(3, targetIndex);
-    }
-
-    [TestMethod]
-    public void RemovingDifferentRecord_PreservesSelectedRecord()
-    {
-        var targetIndex = HistoryViewModel.GetSelectionTargetIndexBeforeRemoval(
-            itemCount: 5,
-            selectedIndex: 3,
-            removedIndex: 1);
-
-        Assert.AreEqual(3, targetIndex);
-    }
-
-    public TestContext TestContext { get; set; } = null!;
 }

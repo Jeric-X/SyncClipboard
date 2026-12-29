@@ -148,9 +148,9 @@ public class HistoryInlineTagsTests
             var names = Enumerable.Range(0, 16).Select(i => $"tag{i:D2}").ToArray();
             await fixture.Manager.EditTagsAsync([record.Key, other.Key], names, [], token);
             record.Tags = names;
-            fixture.ViewModel.EnterMultiSelect(record);
-            fixture.ViewModel.EnterMultiSelect(other);
-            fixture.ViewModel.SelectedItem = record;
+            fixture.ViewModel.Selection.EnterMultiSelect(record);
+            fixture.ViewModel.Selection.EnterMultiSelect(other);
+            fixture.ViewModel.Selection.SelectedItem = record;
             var tags = new HistoryInlineTagsView { DataContext = record, ViewModel = fixture.ViewModel };
             tags.Bind(HistoryInlineTagsView.TagsProperty, new Binding(nameof(HistoryRecordVM.PreviewTags)));
             DockPanel.SetDock(tags, Dock.Right);
@@ -196,7 +196,7 @@ public class HistoryInlineTagsTests
                 Assert.AreEqual($"+{remaining.Length - VisibleTags(tags).Length}", more.Content);
                 Assert.IsTrue(flyout.IsOpen);
 
-                fixture.ViewModel.SelectedItem = other;
+                fixture.ViewModel.Selection.SelectedItem = other;
                 Layout(window);
                 Assert.IsFalse(flyout.IsOpen);
                 window.Width = 440;
@@ -266,11 +266,11 @@ public class HistoryInlineTagsTests
             var record = fixture.Records[0];
             string[] names = ["d", "b", "a", "c", "e", "f", "g", "h"];
             record.Tags = names;
-            await fixture.ViewModel.SetPinnedTagsAsync(["missing", "h", "g"]);
+            await fixture.ViewModel.Filters.SetPinnedTagsAsync(["missing", "h", "g"]);
             var tags = new HistoryInlineTagsView { DataContext = record, ViewModel = fixture.ViewModel, Height = 40 };
             tags.Bind(HistoryInlineTagsView.TagsProperty, new Binding(nameof(HistoryRecordVM.PreviewTags)));
             tags.Bind(HistoryInlineTagsView.PinnedTagsProperty,
-                new Binding(nameof(HistoryViewModel.PinnedTags)) { Source = fixture.ViewModel });
+                new Binding(nameof(HistoryFiltersViewModel.PinnedTags)) { Source = fixture.ViewModel.Filters });
             var window = new Window { Width = 240, Height = 100, Content = tags };
             try
             {
@@ -289,16 +289,16 @@ public class HistoryInlineTagsTests
 
                 string[] initialOrder = ["h", "g", "a", "b", "c", "d", "e", "f"];
                 CollectionAssert.AreEqual(initialOrder, DisplayedNames());
-                await fixture.ViewModel.SetPinnedTagsAsync(["g", "h"]);
+                await fixture.ViewModel.Filters.SetPinnedTagsAsync(["g", "h"]);
                 string[] reordered = ["g", "h", "a", "b", "c", "d", "e", "f"];
                 CollectionAssert.AreEqual(reordered, DisplayedNames());
-                await fixture.ViewModel.SetPinnedTagsAsync([]);
+                await fixture.ViewModel.Filters.SetPinnedTagsAsync([]);
                 CollectionAssert.AreEqual(names.Order(StringComparer.Ordinal).ToArray(), DisplayedNames());
                 CollectionAssert.AreEqual(names, record.Tags);
                 CollectionAssert.AreEqual(names, record.ToHistoryRecord().Tags);
 
                 record.Tags = ["z", "a", "h", "b", "c", "d"];
-                await fixture.ViewModel.SetPinnedTagsAsync(["h"]);
+                await fixture.ViewModel.Filters.SetPinnedTagsAsync(["h"]);
                 string[] updated = ["h", "a", "b", "c", "d", "z"];
                 CollectionAssert.AreEqual(updated, DisplayedNames());
                 var next = fixture.Records[1];

@@ -37,6 +37,7 @@ public class HistoryTransferQueue : IDisposable
 
     // 事件：任务状态变化时触发
     public event EventHandler<TransferTask>? TaskStatusChanged;
+    internal int ActiveTaskCount => _activeTasks.Count;
 
     public HistoryTransferQueue(
         ILogger logger,

@@ -954,6 +954,9 @@ Shift + left click: Select a continuous range</value>
   <data name="HistorySearchPlaceholder" xml:space="preserve">
     <value>Search titles, text or filenames…</value>
   </data>
+  <data name="HistoryClearSearch" xml:space="preserve">
+    <value>Clear search</value>
+  </data>
   <data name="ScrollToTop" xml:space="preserve">
     <value>Scroll to top</value>
   </data>
@@ -1067,8 +1070,23 @@ This operation cannot be undone.</value>
   <data name="OnlyShowStarred" xml:space="preserve">
     <value>Show Starred Only</value>
   </data>
-  <data name="ShowStarredFilter" xml:space="preserve">
-    <value>Show Starred Category</value>
+  <data name="HistoryFilterLink" xml:space="preserve">
+    <value>Links</value>
+  </data>
+  <data name="HistoryCategories" xml:space="preserve">
+    <value>Categories</value>
+  </data>
+  <data name="HistoryCategoryManage" xml:space="preserve">
+    <value>Manage categories</value>
+  </data>
+  <data name="HistoryCategoryReorder" xml:space="preserve">
+    <value>Drag to reorder</value>
+  </data>
+  <data name="HistoryCategoryFallback" xml:space="preserve">
+    <value>If no categories are checked, all records are shown.</value>
+  </data>
+  <data name="HistoryCategoryDone" xml:space="preserve">
+    <value>Done</value>
   </data>
   <data name="CancelDownload" xml:space="preserve">
     <value>Cancel Download</value>
@@ -1079,11 +1097,20 @@ This operation cannot be undone.</value>
   <data name="ShowPreviewPanel" xml:space="preserve">
     <value>Show Preview Panel</value>
   </data>
-  <data name="CompactListWhenPreview" xml:space="preserve">
-    <value>Compact List When Preview</value>
+  <data name="HistoryListMode" xml:space="preserve">
+    <value>List mode</value>
   </data>
-  <data name="FontScale" xml:space="preserve">
-    <value>Font Scale</value>
+  <data name="HistoryListMultiLine" xml:space="preserve">
+    <value>Detailed</value>
+  </data>
+  <data name="HistoryListSingleLine" xml:space="preserve">
+    <value>Compact</value>
+  </data>
+  <data name="HistoryListSingleLineWhenPreview" xml:space="preserve">
+    <value>Compact when preview is open</value>
+  </data>
+  <data name="HistoryUiScale" xml:space="preserve">
+    <value>Interface scale</value>
   </data>
   <data name="SortByLastAccessed" xml:space="preserve">
     <value>Sort by Last Accessed</value>
@@ -1234,7 +1261,10 @@ Choose whether to use the default location or select another folder.</value>
     <value>Synced</value>
   </data>
   <data name="HistoryMultiSelectStatus" xml:space="preserve">
-    <value>{0} selected, {1} selected on this page</value>
+    <value>{0} selected</value>
+  </data>
+  <data name="HistoryMultiSelectFilteredStatus" xml:space="preserve">
+    <value>{0} selected · {1} in this view</value>
   </data>
   <data name="HistoryMultiSelectAll" xml:space="preserve">
     <value>Select all</value>
@@ -1410,6 +1440,15 @@ Choose whether to use the default location or select another folder.</value>
   </data>
   <data name="HistoryShortcutTogglePreview" xml:space="preserve">
     <value>Toggle preview panel</value>
+  </data>
+  <data name="HistoryShortcutZoomIn" xml:space="preserve">
+    <value>Zoom in</value>
+  </data>
+  <data name="HistoryShortcutZoomOut" xml:space="preserve">
+    <value>Zoom out</value>
+  </data>
+  <data name="HistoryZoomPrefix" xml:space="preserve">
+    <value>Interface zoom prefix</value>
   </data>
   <data name="HistoryShortcutTagAbove" xml:space="preserve">
     <value>Switch to tag above</value>
@@ -1829,8 +1868,8 @@ Choose whether to use the default location or select another folder.</value>
   <data name="RecordPasteShortcut" xml:space="preserve">
     <value>Set shortcut</value>
   </data>
-  <data name="QuickActionModifiersOnly" xml:space="preserve">
-    <value>Use one or more modifier keys for the quick action prefix.</value>
+  <data name="HistoryShortcutPrefixModifiersOnly" xml:space="preserve">
+    <value>Use one or more modifier keys for the prefix.</value>
   </data>
   <data name="HistoryRecordPasteBinding" xml:space="preserve">
     <value>Record shortcut</value>
@@ -1927,5 +1966,44 @@ Choose whether to use the default location or select another folder.</value>
   </data>
   <data name="ServerDismiss" xml:space="preserve">
     <value>Dismiss</value>
+  </data>
+  <data name="HistoryCategoryNew" xml:space="preserve">
+    <value>New category</value>
+  </data>
+  <data name="HistoryCategoryEdit" xml:space="preserve">
+    <value>Edit category</value>
+  </data>
+  <data name="HistoryCategoryDelete" xml:space="preserve">
+    <value>Delete category</value>
+  </data>
+  <data name="HistoryCategoryConfirm" xml:space="preserve">
+    <value>Delete “{0}”? Its records will be kept.</value>
+  </data>
+  <data name="HistoryCategoryName" xml:space="preserve">
+    <value>Category name</value>
+  </data>
+  <data name="HistoryCategoryTypes" xml:space="preserve">
+    <value>Content types</value>
+  </data>
+  <data name="HistoryCategoryAnyTags" xml:space="preserve">
+    <value>Match any</value>
+  </data>
+  <data name="HistoryCategoryAllTags" xml:space="preserve">
+    <value>Match all</value>
+  </data>
+  <data name="HistoryCategorySave" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="HistoryCategoryInvalid" xml:space="preserve">
+    <value>Enter a name and select at least one type.</value>
+  </data>
+  <data name="HistoryCategoryDuplicate" xml:space="preserve">
+    <value>This category name is already in use.</value>
+  </data>
+  <data name="HistoryEmpty" xml:space="preserve">
+    <value>No matching records</value>
+  </data>
+  <data name="HistoryCategoryTags" xml:space="preserve">
+    <value>Tags (optional)</value>
   </data>
 </root>

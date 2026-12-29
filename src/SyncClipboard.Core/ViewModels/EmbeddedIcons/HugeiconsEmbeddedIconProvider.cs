@@ -89,7 +89,7 @@ public static class HugeiconsEmbeddedIconProvider
             EmbeddedIconCategory.KeyFile => "file-locked.svg",
             EmbeddedIconCategory.Subtitle => "file-code.svg",
             EmbeddedIconCategory.DiskImage => "file-database.svg",
-            EmbeddedIconCategory.Text => "text-align-left-01.svg",
+            EmbeddedIconCategory.Text => "history-text.svg",
             EmbeddedIconCategory.TextFile => "file-02.svg",
             EmbeddedIconCategory.Image => "image-03.svg",
             EmbeddedIconCategory.ImageFile => "file-image.svg",
