@@ -21,6 +21,8 @@ public static class HistoryShortcutDescriptions
         HistoryShortcutAction.ToggleTopmost => Strings.HistoryShortcutToggleTopmost,
         HistoryShortcutAction.Delete => Strings.HistoryShortcutDelete,
         HistoryShortcutAction.TogglePreview => Strings.HistoryShortcutTogglePreview,
+        HistoryShortcutAction.ZoomIn => Strings.HistoryShortcutZoomIn,
+        HistoryShortcutAction.ZoomOut => Strings.HistoryShortcutZoomOut,
         HistoryShortcutAction.NextFilter => Strings.HistoryShortcutNextFilter,
         HistoryShortcutAction.PreviousFilter => Strings.HistoryShortcutPreviousFilter,
         HistoryShortcutAction.PreviousTag => Strings.HistoryShortcutPreviousTag,

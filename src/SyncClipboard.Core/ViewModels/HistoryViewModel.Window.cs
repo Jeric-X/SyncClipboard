@@ -90,6 +90,15 @@ public partial class HistoryViewModel
         }
     }
 
+    private void StepUiScale(bool increase)
+    {
+        var current = UiScalePercent;
+        var presets = HistoryWindowConfig.UiScalePresets;
+        UiScalePercent = increase
+            ? presets.FirstOrDefault(percent => percent > current, current)
+            : presets.LastOrDefault(percent => percent < current, current);
+    }
+
     public bool ShowPreviewPanel
     {
         get => runtimeConfig.GetConfig<HistoryWindowConfig>().ShowPreviewPanel;

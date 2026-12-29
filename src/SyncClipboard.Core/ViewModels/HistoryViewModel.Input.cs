@@ -48,7 +48,8 @@ public partial class HistoryViewModel
 
     private void UpdatePressedModifierHints(bool hasUntrackedModifier)
     {
-        if (pressedModifiers is { Count: > 0 } && (ShowingQuickActionHints || !hasUntrackedModifier))
+        if (!Filters.Categories.IsSettingsOpen && pressedModifiers is { Count: > 0 } &&
+            (ShowingQuickActionHints || !hasUntrackedModifier))
             UpdateQuickActionModifiers(new Hotkey(pressedModifiers));
         else
             ClearQuickActionHints();
@@ -64,9 +65,6 @@ public partial class HistoryViewModel
             HandleEscape();
             return true;
         }
-
-        if (Filters.Categories.IsSettingsOpen)
-            return false;
 
         pressedModifiers?.IntersectWith(modifiers.Keys);
         var isModifier = key is Key.Ctrl or Key.Shift or Key.Alt or Key.Meta;
@@ -112,14 +110,23 @@ public partial class HistoryViewModel
         }
 
         var config = _configManager.GetConfig<HistoryShortcutConfig>();
+        var action = isModifier ? null : config.Match(hotkey);
+        if (action is HistoryShortcutAction.ZoomIn or HistoryShortcutAction.ZoomOut)
+        {
+            StepUiScale(increase: action == HistoryShortcutAction.ZoomIn);
+            return true;
+        }
+        if (Filters.Categories.IsSettingsOpen)
+            return false;
+
         if (isModifier)
         {
             UpdateQuickActionPrefix(config, hotkey);
             return ShowingQuickActionHints;
         }
         UpdateQuickActionPrefix(config, modifiers);
-        if (config.Match(hotkey) is { } action)
-            return HandleShortcut(action, hotkey);
+        if (action.HasValue)
+            return HandleShortcut(action.Value, hotkey);
         return !Selection.IsMultiSelecting && Filters.SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey);
     }
 

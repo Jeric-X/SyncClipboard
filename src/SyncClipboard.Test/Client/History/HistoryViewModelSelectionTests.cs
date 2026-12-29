@@ -74,13 +74,13 @@ public class HistoryViewModelSelectionTests
 
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var page = browser.Loader.Run(_ => release.Task);
-        var pending = new PausedReload(browser.Reload);
+        var pending = new PausedContinuation(browser.Reload);
         try
         {
             if (supersedeReload)
             {
                 var superseded = pending;
-                pending = new PausedReload(browser.Reload);
+                pending = new PausedContinuation(browser.Reload);
                 await superseded.ResumeAsync(Token);
             }
         }
@@ -137,19 +137,53 @@ public class HistoryViewModelSelectionTests
         logger.VerifyNoOtherCalls();
     }
 
-    // Pause only the first continuation that waits for the previous page. Let the rest of the reload run normally.
-    private sealed class PausedReload : SynchronizationContext
+    [TestMethod]
+    public async Task LiveUpdatesDeferSelectionCountsUntilTheBatchEnds()
+    {
+        await using var fixture = await Fixture.CreateAsync(Token);
+        var model = fixture.ViewModel;
+        model.Filters.SearchText = "record";
+        await fixture.ReloadAsync();
+        await model.Selection.SetCurrentFilterSelectionAsync(true);
+        var changed = fixture.Records.Take(3).Select(row => row.ToHistoryRecord()).ToArray();
+        await fixture.SetRecordTextAsync(index => index < changed.Length ? "hidden" : $"record {index}");
+
+        var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.Selection.PropertyChanged += (_, _) =>
+        {
+            if (model.Selection.SelectedInCurrentFilterCount == 97)
+                refreshed.TrySetResult();
+        };
+        var batch = new PausedContinuation(() =>
+        {
+            foreach (var record in changed)
+            {
+                record.Text = "hidden";
+                fixture.Publish(new HistoryRecordVM(record));
+            }
+            return refreshed.Task;
+        });
+
+        Assert.AreEqual(100, model.Selection.SelectedInCurrentFilterCount);
+        await batch.ResumeAsync(Token);
+        Assert.AreEqual(97, model.Selection.SelectedInCurrentFilterCount);
+        Assert.AreEqual(100, model.Selection.SelectedHistoryCount);
+        fixture.Logger.VerifyNoOtherCalls();
+    }
+
+    // Pause only the first continuation. Let the rest of the operation run normally.
+    private sealed class PausedContinuation : SynchronizationContext
     {
         private readonly TaskCompletionSource<Action> continuation = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Task completion;
 
-        public PausedReload(Func<Task> reload)
+        public PausedContinuation(Func<Task> start)
         {
             var original = Current;
             try
             {
                 SetSynchronizationContext(this);
-                completion = reload();
+                completion = start();
             }
             finally
             {

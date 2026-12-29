@@ -64,9 +64,12 @@ public sealed partial record HistoryQueryPara
             records = records.Where(r => Enumerable.Contains(types, r.Type));
         }
 
-        // SQLite translates Regex.IsMatch to REGEXP before pagination.
+        // Keep Regex.IsMatch in the expression tree so SQLite applies REGEXP before pagination.
         if (LinksOnlyForText)
-            records = records.Where(r => r.Type != ProfileType.Text || Regex.IsMatch(r.Text, LinkPattern));
+        {
+            var pattern = LinkPattern;
+            records = records.Where(r => r.Type != ProfileType.Text || Regex.IsMatch(r.Text, pattern));
+        }
         if (Starred is { } starred)
             records = records.Where(r => r.Stared == starred);
         if (OnlyUntagged)

@@ -1441,6 +1441,12 @@ Choose whether to use the default location or select another folder.</value>
   <data name="HistoryShortcutTogglePreview" xml:space="preserve">
     <value>Toggle preview panel</value>
   </data>
+  <data name="HistoryShortcutZoomIn" xml:space="preserve">
+    <value>Zoom in</value>
+  </data>
+  <data name="HistoryShortcutZoomOut" xml:space="preserve">
+    <value>Zoom out</value>
+  </data>
   <data name="HistoryShortcutTagAbove" xml:space="preserve">
     <value>Switch to tag above</value>
   </data>

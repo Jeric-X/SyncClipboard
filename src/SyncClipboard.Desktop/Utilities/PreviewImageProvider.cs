@@ -117,14 +117,9 @@ internal static class PreviewImageProvider
         var displaySize = new Size(size.Width * displayRatio, size.Height * displayRatio);
         if (options.IsThumbnail)
         {
-            // UniformToFill crops the long edge. Preserve enough pixels on the other axis, even for narrow screenshots.
-            var fill = Math.Max(widthRatio, heightRatio) * options.Scale;
-            var edgeLimit = (double)options.MaxPixelWidth / Math.Max(size.Width, size.Height);
-            // Visible tiles cannot be evicted. Keep each static thumbnail near 5 MiB or less, including tall screenshots.
-            const int maxPixels = 5 * 1024 * 1024 / 4;
-            var areaLimit = Math.Sqrt((double)maxPixels / size.Width / size.Height);
-            var ratio = Math.Min(Math.Min(1, fill), Math.Min(edgeLimit, areaLimit));
-            return (displaySize, new PixelSize((int)Math.Ceiling(size.Width * ratio), (int)Math.Ceiling(size.Height * ratio)));
+            var (width, height) = ThumbnailSize.Fill(size.Width, size.Height, options.Bounds.Width, options.Bounds.Height,
+                options.Scale, options.MaxPixelWidth);
+            return (displaySize, new PixelSize(width, height));
         }
 
         var pixelRatio = Math.Min(Math.Min(1, displayRatio * options.Scale), (double)options.MaxPixelWidth / size.Width);

@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using Microsoft.Extensions.DependencyInjection;
@@ -177,7 +178,7 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         this.Activated += (_, _) =>
         {
             _viewModel.OnGotFocus();
-            _SearchTextBox.Focus();
+            FocusCurrentPage();
         };
 
         Height = _viewModel.Height;
@@ -252,9 +253,23 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         if (args.PropertyName == nameof(HistoryCategoriesViewModel.Options))
             _categoryDrag.Cancel();
         if (args.PropertyName == nameof(HistoryCategoriesViewModel.IsSettingsOpen))
+        {
             _SettingsTabs.SelectedIndex = 0;
+            Dispatcher.UIThread.Post(FocusCurrentPage, DispatcherPriority.Input);
+        }
         if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Filters.Categories.SelectedOption is { } selected)
             _Categories.ScrollIntoView(selected);
+    }
+
+    private void FocusCurrentPage()
+    {
+        if (!IsVisible || _viewModel.HasModalOperation)
+            return;
+
+        if (_viewModel.Filters.Categories.IsSettingsOpen)
+            _SettingsTabs.ContainerFromIndex(_SettingsTabs.SelectedIndex)?.Focus();
+        else
+            _SearchTextBox.Focus();
     }
 
     private async void HandleCategoryAction(HistoryCategoryRequest request) =>
@@ -499,7 +514,9 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         {
             menu.Items.Add(new ChoiceMenuItem(() => select(value))
             {
-                Text = text, Tag = value, IsChecked = Equals(current, value)
+                Text = text,
+                Tag = value,
+                IsChecked = Equals(current, value)
             });
         }
     }

@@ -75,7 +75,8 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.AreNotSame(previous, fixture.Records[2]);
                 Assert.AreEqual(4, list.SelectedItems!.Count);
-                foreach (var index in new[] { 0, 2, 3, 4 })
+                ReadOnlySpan<int> selectedIndices = [0, 2, 3, 4];
+                foreach (var index in selectedIndices)
                     Assert.IsTrue(list.SelectedItems!.Cast<object>().Any(row => ReferenceEquals(row, fixture.Records[index])));
 
                 selection.ExitMultiSelect();
@@ -95,15 +96,18 @@ public class HistoryBrowserTests
     }
 
     [TestMethod]
-    [DataRow(512)]
-    [DataRow(850)]
-    public async Task RowActionsOverlayContentOnHoverWithoutChangingLayout(int width)
+    [DataRow(512, 1)]
+    [DataRow(850, 1)]
+    [DataRow(512, 4)]
+    [DataRow(850, 4)]
+    public async Task RowActionsOverlayContentOnHoverWithoutChangingLayout(int width, int lines)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
         await fixture.LoadAsync();
         var record = fixture.Records[1];
-        record.Text = new string('A', 240);
+        fixture.ViewModel.ListMode = lines == 1 ? HistoryListMode.SingleLine : HistoryListMode.MultiLine;
+        record.Text = string.Join(Environment.NewLine, Enumerable.Repeat(new string('A', 240), lines));
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
         await session.Dispatch(() =>
         {
@@ -133,6 +137,12 @@ public class HistoryBrowserTests
                 Assert.IsTrue(actions.IsEffectivelyVisible);
                 Assert.AreEqual(contentSize, summary.Bounds.Size);
                 Assert.AreEqual(rowHeight, row.Bounds.Height);
+                var content = summary.FindAncestorOfType<Grid>()!;
+                var mask = actions.FindAncestorOfType<Border>()!;
+                Assert.IsNotNull(mask.Background);
+                Assert.AreEqual(content.Bounds.Height, mask.Bounds.Height);
+                var actionCenter = actions.TranslatePoint(new Rect(actions.Bounds.Size).Center, row)!.Value;
+                Assert.AreEqual(rowHeight / 2, actionCenter.Y, 1);
                 Assert.IsLessThan(contentSize.Width, actions.TranslatePoint(default, summary)!.Value.X);
                 Assert.IsLessThan(position.X, actions.TranslatePoint(new Point(actions.Bounds.Width, 0), list)!.Value.X);
                 Assert.AreEqual(position, time.TranslatePoint(default, list)!.Value);
@@ -153,6 +163,47 @@ public class HistoryBrowserTests
                 window.Content = null;
                 window.Close();
             }
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task ScaleShortcutsUpdateTheMenuAndKeepSearchFocused()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HistoryBrowserTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var window = new HistoryWindow(fixture.ViewModel, fixture.Logger.Object);
+            try
+            {
+                window.Show();
+                window.FocusSearch();
+                var menu = (FAMenuFlyout)window.FindControl<Button>("_MenuButton")!.Flyout!;
+                var scales = menu.Items.OfType<FAMenuFlyoutSubItem>().Single(item => item.Text == Strings.HistoryUiScale);
+                string? SelectedScale() => scales.Items.OfType<FARadioMenuFlyoutItem>().Single(item => item.IsChecked).Text;
+
+                window.KeyTextInput("record");
+                window.KeyPress(Key.LeftCtrl, RawInputModifiers.Control, PhysicalKey.ControlLeft, null);
+                window.KeyPress(Key.OemPlus, RawInputModifiers.Control, PhysicalKey.Equal, "=");
+                window.KeyRelease(Key.OemPlus, RawInputModifiers.Control, PhysicalKey.Equal, "=");
+                Assert.AreEqual("110%", SelectedScale());
+                window.KeyPress(Key.OemMinus, RawInputModifiers.Control, PhysicalKey.Minus, "-");
+                window.KeyRelease(Key.OemMinus, RawInputModifiers.Control, PhysicalKey.Minus, "-");
+                window.KeyRelease(Key.LeftCtrl, RawInputModifiers.None, PhysicalKey.ControlLeft, null);
+                Assert.AreEqual("100%", SelectedScale());
+                window.KeyTextInput(" 12");
+                Assert.AreEqual("record 12", fixture.ViewModel.Filters.SearchText);
+                await fixture.ReloadAsync();
+            }
+            finally
+            {
+                window.Close();
+                window.Content = null;
+            }
+            return true;
         }, token);
     }
 
@@ -202,6 +253,7 @@ public class HistoryBrowserTests
                 window.Content = null;
                 window.Close();
             }
+            return true;
         }, token);
     }
 
@@ -300,7 +352,8 @@ public class HistoryBrowserTests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 var axis = sidebar.Bounds.Width / 2;
-                foreach (var width in new[] { 600, 850, 600 })
+                ReadOnlySpan<int> widths = [600, 850, 600];
+                foreach (var width in widths)
                 {
                     window.Width = width;
                     Dispatcher.UIThread.RunJobs();
@@ -511,11 +564,15 @@ public class HistoryBrowserTests
                 Assert.IsTrue(content.IsEffectivelyVisible);
                 Assert.IsFalse(settings.IsEffectivelyVisible);
                 Assert.AreEqual(HistoryFilterType.Link, model.Filters.SelectedFilter);
+                owner.KeyTextInput("link");
+                Assert.AreEqual("link", model.Filters.SearchText);
                 Click(gear);
                 Assert.AreEqual(0, tabs.SelectedIndex);
-                Assert.IsTrue(model.HandleKeyPress(Core.Models.Keyboard.Key.Esc, Core.Models.Keyboard.Hotkey.Nothing));
+                owner.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsFalse(settings.IsEffectivelyVisible);
+                Assert.IsTrue(owner.FindControl<TextBox>("_SearchTextBox")!.IsFocused);
                 Assert.AreEqual(HistoryFilterType.Link, model.Filters.SelectedFilter);
                 await fixture.ReloadAsync();
             }
@@ -524,6 +581,7 @@ public class HistoryBrowserTests
                 owner.Close();
                 owner.Content = null;
             }
+            return true;
         }, token);
     }
 
@@ -585,6 +643,7 @@ public class HistoryBrowserTests
                 owner.Close();
                 owner.Content = null;
             }
+            return true;
         }, token);
     }
 
@@ -632,6 +691,7 @@ public class HistoryBrowserTests
             {
                 owner.Close();
             }
+            return true;
         }, token);
     }
 
@@ -979,7 +1039,7 @@ public class HistoryBrowserTests
                     var labels = list.ContainerFromIndex(index)!.GetVisualDescendants().OfType<TextBlock>().ToArray();
                     var name = labels.Single(label => label.Text == Path.GetFileName(record.PreviewImage));
                     var size = labels.Single(label => label.Text == "1 KB");
-                    Assert.IsTrue(name.TranslatePoint(default, size)!.Value.Y < 0);
+                    Assert.IsLessThan(0d, name.TranslatePoint(default, size)!.Value.Y);
                     foreach (var image in images)
                     {
                         var item = (HistoryRecordVM)image.DataContext!;

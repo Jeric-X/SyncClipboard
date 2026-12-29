@@ -24,7 +24,7 @@ public sealed partial class HistoryWindow
 
     private bool TagBarVisible => !_viewModel.Filters.Categories.IsSettingsOpen && _TagBar.Visibility == Visibility.Visible;
 
-    private void OnHistoryLayoutUpdated(object? sender, object args)
+    private void OnHistoryLayoutUpdated(object? _, object _1)
     {
         if (_disposed || !_HistoryWindowGrid.IsLoaded)
             return;

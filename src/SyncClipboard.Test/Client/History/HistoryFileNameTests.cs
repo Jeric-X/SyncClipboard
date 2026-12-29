@@ -33,6 +33,6 @@ public class HistoryFileNameTests
 
         Assert.StartsWith("Project-", visible);
         Assert.EndsWith("-2025.pdf", visible);
-        Assert.IsTrue(visible.Length <= 500);
+        Assert.IsLessThanOrEqualTo(500, visible.Length);
     }
 }

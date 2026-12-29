@@ -282,6 +282,27 @@ public class HistoryShortcutSettingTests
     }
 
     [TestMethod]
+    public async Task ResetAllKeyboardShortcuts_PreservesBindingsWhenARecordUsesTheDefaultZoomKey()
+    {
+        var zoom = HistoryShortcutAction.ZoomIn;
+        var keys = HistoryShortcutConfig.GetDefault(zoom);
+        config.SetConfig(new HistoryShortcutConfig
+        {
+            Shortcuts = { [zoom] = new Hotkey(Key.F4) },
+            RecordShortcuts = [new(new(default, "image"), keys)]
+        });
+        var before = config.GetConfig<HistoryShortcutConfig>();
+        dialog.Setup(service => service.ShowConfirmationAsync(Strings.ResetAllHistoryKeyboardShortcuts,
+            Strings.ResetAllHistoryKeyboardShortcutsConfirmMessage)).ReturnsAsync(true);
+
+        await viewModel.ResetHistoryShortcutsCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(before, config.GetConfig<HistoryShortcutConfig>());
+        dialog.Verify(service => service.ShowMessageAsync(Strings.ResetToDefault,
+            It.Is<string>(message => message.Contains(Strings.HistoryShortcutZoomIn))), Times.Once);
+    }
+
+    [TestMethod]
     public async Task ResetAllKeyboardShortcuts_WaitsForConfirmationAndPreservesSettingsOnCancel()
     {
         config.SetConfig(new HistoryShortcutConfig

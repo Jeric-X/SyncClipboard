@@ -99,8 +99,8 @@ public sealed partial class HistoryShortcutSettingsViewModel : ObservableObject,
             Strings.ResetAllHistoryKeyboardShortcutsConfirmMessage) || token.IsCancellationRequested)
             return;
 
-        var defaults = _current with { Shortcuts = [] };
-        foreach (var binding in defaults.RecordShortcuts)
+        var defaults = new HistoryShortcutConfig();
+        foreach (var binding in _current.RecordShortcuts)
         {
             var (error, action) = defaults.ValidateRecordShortcut(binding.Hotkey);
             if (error == HistoryShortcutError.None)
@@ -109,7 +109,7 @@ public sealed partial class HistoryShortcutSettingsViewModel : ObservableObject,
                 HistoryShortcutDescriptions.GetErrorMessage(binding.Hotkey, error, action));
             return;
         }
-        _configManager.SetConfig(defaults);
+        _configManager.SetConfig(_current with { Shortcuts = [] });
     }
 
     [RelayCommand]

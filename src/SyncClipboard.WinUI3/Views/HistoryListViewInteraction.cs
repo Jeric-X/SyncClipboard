@@ -58,7 +58,7 @@ internal sealed class HistoryListViewInteraction : HistoryListInteraction
     }
 
     protected override IList<object> SelectedItems => list.SelectedItems;
-    protected override void Post(Action update) => list.DispatcherQueue.TryEnqueue(() => update());
+    protected override void Post(Action update) => list.DispatcherQueue.TryEnqueue(update.Invoke);
 
     protected override void SetMultiSelect(bool enabled)
     {
@@ -123,8 +123,7 @@ internal sealed class HistoryListViewInteraction : HistoryListInteraction
             return;
 
         pressedItem = item;
-        if (dragSource is not null)
-            dragSource.CanDrag = !e.Handled;
+        dragSource?.CanDrag = !e.Handled;
 
         var clicks = dragSource is Image ? imageClicks : rowClicks;
         clicks.Press(row);
@@ -198,7 +197,7 @@ internal sealed class HistoryListViewInteraction : HistoryListInteraction
             previous = pair ? null : row;
             lastPress = now;
             if (pair)
-                doubleClick(row);
+                doubleClick.Invoke(row);
         }
     }
 }

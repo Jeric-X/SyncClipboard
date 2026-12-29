@@ -12,17 +12,17 @@ public sealed partial class HistoryShortcutSettingsView : UserControl
 
     public HistoryShortcutSettingsView() => InitializeComponent();
 
-    private void EditShortcutClick(object sender, RoutedEventArgs e)
+    private void EditShortcutClick(object sender, RoutedEventArgs _)
     {
         if (sender is Button { DataContext: HistoryShortcutSetting setting })
             EditRequested?.Invoke(setting);
     }
 
-    private void ResetShortcutClick(object sender, RoutedEventArgs e)
+    private void ResetShortcutClick(object sender, RoutedEventArgs _)
     {
         if (sender is Button { DataContext: HistoryShortcutSetting setting })
             ResetRequested?.Invoke(setting);
     }
 
-    private void ResetAllClick(object sender, RoutedEventArgs e) => ResetRequested?.Invoke(null);
+    private void ResetAllClick(object _, RoutedEventArgs _1) => ResetRequested?.Invoke(null);
 }

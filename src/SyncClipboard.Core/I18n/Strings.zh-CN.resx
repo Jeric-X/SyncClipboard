@@ -1441,6 +1441,12 @@ Shift + 左键：选中连续范围</value>
   <data name="HistoryShortcutTogglePreview" xml:space="preserve">
     <value>切换预览面板</value>
   </data>
+  <data name="HistoryShortcutZoomIn" xml:space="preserve">
+    <value>放大界面</value>
+  </data>
+  <data name="HistoryShortcutZoomOut" xml:space="preserve">
+    <value>缩小界面</value>
+  </data>
   <data name="HistoryShortcutTagAbove" xml:space="preserve">
     <value>切换到上方标签</value>
   </data>

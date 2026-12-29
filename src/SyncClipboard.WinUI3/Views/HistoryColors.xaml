@@ -5,7 +5,7 @@
             <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
             <LinearGradientBrush x:Key="HistoryRowActionBackground" MappingMode="Absolute" StartPoint="0,0" EndPoint="20,0">
                 <GradientStop Offset="0" Color="#00F7F7F7" />
-                <GradientStop Offset="1" Color="#F2F7F7F7" />
+                <GradientStop Offset="1" Color="#99F7F7F7" />
             </LinearGradientBrush>
             <Color x:Key="HistoryActiveCategoryColor">#E0E0E0</Color>
             <SolidColorBrush x:Key="GalleryButtonFill" Color="#EEFDFDFD" />
@@ -16,7 +16,7 @@
             <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
             <LinearGradientBrush x:Key="HistoryRowActionBackground" MappingMode="Absolute" StartPoint="0,0" EndPoint="20,0">
                 <GradientStop Offset="0" Color="#00353535" />
-                <GradientStop Offset="1" Color="#F2353535" />
+                <GradientStop Offset="1" Color="#99353535" />
             </LinearGradientBrush>
             <Color x:Key="HistoryActiveCategoryColor">#404040</Color>
             <SolidColorBrush x:Key="GalleryButtonFill" Color="#EE252628" />

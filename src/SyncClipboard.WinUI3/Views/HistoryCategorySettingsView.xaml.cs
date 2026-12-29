@@ -19,7 +19,7 @@ public sealed partial class HistoryCategorySettingsView : UserControl
             ActionRequested?.Invoke(request);
     }
 
-    private void Visibility_Click(object sender, RoutedEventArgs _) => Model?.SaveLayout();
+    private void Visibility_Click(object _, RoutedEventArgs _1) => Model?.SaveLayout();
 
     private void Rows_DragItemsCompleted(ListViewBase _, DragItemsCompletedEventArgs _1) => Model?.SaveLayout();
 }

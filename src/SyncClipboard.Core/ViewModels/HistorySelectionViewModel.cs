@@ -379,6 +379,10 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
 
     private async Task QuerySelectionCountsAsync(int version, CancellationToken token)
     {
+        // SQLite can complete synchronously. Coalesce this UI batch before copying keys and counting.
+        if (SynchronizationContext.Current is not null)
+            await Task.Yield();
+
         // Coalescing limits pending work. A running query can still finish after a filter change or exit.
         if (version != summaryVersion)
             return;

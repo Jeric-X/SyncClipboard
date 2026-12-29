@@ -181,7 +181,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             {
                 _isActive = true;
                 _viewModel.OnGotFocus();
-                _SearchTextBox.Focus(FocusState.Programmatic);
+                FocusCurrentPage();
             }
         };
 
@@ -256,9 +256,12 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         {
             var item = new RadioMenuFlyoutItem
             {
-                Text = text, Tag = value, GroupName = menu.Name, IsChecked = Equals(current, value)
+                Text = text,
+                Tag = value,
+                GroupName = menu.Name,
+                IsChecked = Equals(current, value)
             };
-            item.Click += (_, _) => select(value);
+            item.Click += (_, _) => select.Invoke(value);
             menu.Items.Add(item);
         }
     }
@@ -603,9 +606,23 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     private void OnCategoriesChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(HistoryCategoriesViewModel.IsSettingsOpen))
+        {
             _SettingsTabs.SelectedItem = _CategoryTab;
+            DispatcherQueue.TryEnqueue(FocusCurrentPage);
+        }
         if (args.PropertyName == nameof(HistoryCategoriesViewModel.SelectedOption) && _viewModel.Filters.Categories.SelectedOption is { } selected)
             _Categories.ScrollIntoView(selected);
+    }
+
+    private void FocusCurrentPage()
+    {
+        if (_disposed || !_isActive || _viewModel.HasModalOperation)
+            return;
+
+        if (_viewModel.Filters.Categories.IsSettingsOpen)
+            _SettingsTabs.SelectedItem?.Focus(FocusState.Programmatic);
+        else
+            _SearchTextBox.Focus(FocusState.Programmatic);
     }
 
     private async void HandleCategoryAction(HistoryCategoryRequest request) =>
@@ -955,7 +972,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         e.Handled = true;
     }
 
-    private void PreviewSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
+    private void PreviewSplitter_PointerMoved(object _, PointerRoutedEventArgs e)
     {
         var x = e.GetCurrentPoint(_MainContentGrid).Position.X;
         if (_viewModel.MoveSplitter(e.Pointer.PointerId, x, _MainContentGrid.ActualWidth) is not { } width)

@@ -119,7 +119,7 @@
                                 Margin="0,4"
                                 Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(PreviewImage), Mode=OneWay}">
                             <Image x:Name="RowThumbnail"
-                                   controls:PreviewImageLoader.FillTile="True"
+                                   controls:PreviewImageLoader.Tile="Row"
                                    Stretch="UniformToFill"
                                    controls:PreviewImageLoader.IsThumbnail="True"
                                    controls:PreviewImageLoader.UiScale="{x:Bind local:HistoryListModeProxy.Current.UiScale, Mode=OneWay}"
@@ -254,16 +254,19 @@
                                                                FontSize="13"
                                                                Visibility="{x:Bind vc:ConvertMethod.HistorySummaryVisibility(HasTitle, local:HistoryListModeProxy.Current.IsCompactListMode), Mode=OneWay}" />
                                 </StackPanel>
-                                <Viewbox x:Name="HoverActions"
-                                         Visibility="Collapsed"
-                                         HorizontalAlignment="Right"
-                                         VerticalAlignment="Center"
-                                         MaxHeight="34"
-                                         StretchDirection="DownOnly">
-                                    <Border Background="{ThemeResource HistoryRowActionBackground}" CornerRadius="6" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(local:HistoryListModeProxy.Current.IsMultiSelecting), Mode=OneWay}">
+                                <Border x:Name="HoverActions"
+                                        Visibility="Collapsed"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Stretch"
+                                        Background="{ThemeResource HistoryRowActionBackground}"
+                                        CornerRadius="6">
+                                    <Viewbox VerticalAlignment="Center"
+                                             MaxHeight="34"
+                                             StretchDirection="DownOnly"
+                                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(local:HistoryListModeProxy.Current.IsMultiSelecting), Mode=OneWay}">
                                         <local:RecordControlBar Margin="20,2,4,2" Record="{x:Bind}" Loaded="RecordControlBarLoaded" />
-                                    </Border>
-                                </Viewbox>
+                                    </Viewbox>
+                                </Border>
                             </Grid>
                         </toolkit:DockPanel>
                         <Border Grid.Column="3"
@@ -321,7 +324,7 @@
                                 <Image Stretch="UniformToFill"
                                        controls:PreviewImageLoader.IsThumbnail="True"
                                        controls:PreviewImageLoader.UiScale="{x:Bind local:HistoryListModeProxy.Current.UiScale, Mode=OneWay}"
-                                       controls:PreviewImageLoader.FillTile="True"
+                                       controls:PreviewImageLoader.Tile="Gallery"
                                        controls:PreviewImageLoader.FilePath="{x:Bind PreviewImage, Mode=OneWay}"
                                        DragStarting="Item_DragStarting"
                                        CanDrag="True" />

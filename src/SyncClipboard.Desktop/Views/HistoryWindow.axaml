@@ -30,7 +30,7 @@
                     <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
                     <LinearGradientBrush x:Key="HistoryRowActionBackground" StartPoint="0,0" EndPoint="20,0">
                         <GradientStop Offset="0" Color="#00F7F7F7" />
-                        <GradientStop Offset="1" Color="#F2F7F7F7" />
+                        <GradientStop Offset="1" Color="#99F7F7F7" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="GalleryButtonFill" Color="#EEFDFDFD" />
                     <SolidColorBrush x:Key="GalleryButtonHover" Color="#FFFFFF" />
@@ -43,7 +43,7 @@
                     <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
                     <LinearGradientBrush x:Key="HistoryRowActionBackground" StartPoint="0,0" EndPoint="20,0">
                         <GradientStop Offset="0" Color="#00353535" />
-                        <GradientStop Offset="1" Color="#F2353535" />
+                        <GradientStop Offset="1" Color="#99353535" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="GalleryButtonFill" Color="#EE252628" />
                     <SolidColorBrush x:Key="GalleryButtonHover" Color="#3E4145" />
@@ -199,19 +199,19 @@
                                     </controls:HistoryTextBlock.Text>
                                 </controls:HistoryTextBlock>
                             </StackPanel>
-                            <Viewbox Classes="RowActions"
-                                     Classes.Selecting="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}"
-                                     HorizontalAlignment="Right"
-                                     VerticalAlignment="Center"
-                                     MaxHeight="34"
-                                     StretchDirection="DownOnly">
-                                <Border Background="{DynamicResource HistoryRowActionBackground}" CornerRadius="6">
-                                    <views:RecordControlBar Margin="20,2,4,2"
-                                                            IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}"
-                                                            Record="{Binding .}"
-                                                            ViewModel="{Binding #_HistoryWindow.ViewModel}" />
-                                </Border>
-                            </Viewbox>
+                            <Border Classes="RowActions"
+                                    Classes.Selecting="{Binding #_HistoryWindow.ViewModel.Selection.IsMultiSelecting}"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Stretch"
+                                    Background="{DynamicResource HistoryRowActionBackground}"
+                                    CornerRadius="6">
+                                <Viewbox VerticalAlignment="Center"
+                                         MaxHeight="34"
+                                         StretchDirection="DownOnly"
+                                         IsVisible="{Binding !#_HistoryWindow.ViewModel.ShowPreviewPanel}">
+                                    <views:RecordControlBar Margin="20,2,4,2" Record="{Binding .}" ViewModel="{Binding #_HistoryWindow.ViewModel}" />
+                                </Viewbox>
+                            </Border>
                         </Grid>
                     </DockPanel>
                     <Border Grid.Column="3"
@@ -474,7 +474,7 @@
                     <Setter Property="Padding" Value="10,0" />
                     <Setter Property="Margin" Value="0,2" />
                 </Style>
-                <Style Selector="ListBox#_ListBox ListBoxItem:not(:pointerover) Viewbox.RowActions, Viewbox.RowActions.Selecting">
+                <Style Selector="ListBox#_ListBox ListBoxItem:not(:pointerover) Border.RowActions, Border.RowActions.Selecting">
                     <Setter Property="IsVisible" Value="False" />
                 </Style>
                 <Style Selector="Border.ThumbnailFrame">

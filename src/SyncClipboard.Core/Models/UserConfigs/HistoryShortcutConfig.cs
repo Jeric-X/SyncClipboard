@@ -7,7 +7,8 @@ public enum HistoryShortcutAction
 {
     Search, PreviousItem, NextItem, FirstItem, LastItem, ToggleStar, ToggleStarredFilter,
     ToggleTopmost, Delete, TogglePreview, NextFilter, PreviousFilter, CopyAndPaste, Copy, ExecuteRecommendedAction,
-    PreviousTag, NextTag, ToggleTagsExpanded, TagAbove, TagBelow, EditTags, EditTitle, QuickActionPrefix
+    PreviousTag, NextTag, ToggleTagsExpanded, TagAbove, TagBelow, EditTags, EditTitle, QuickActionPrefix,
+    ZoomIn, ZoomOut
 }
 
 public enum HistoryQuickAction
@@ -74,6 +75,8 @@ public record HistoryShortcutConfig
         HistoryShortcutAction.ToggleTopmost => new(Key.Ctrl, Key.Shift, Key.T),
         HistoryShortcutAction.Delete => new(Key.Ctrl, Key.D),
         HistoryShortcutAction.TogglePreview => new(Key.Ctrl, Key.P),
+        HistoryShortcutAction.ZoomIn => new(Key.Ctrl, Key.Equal),
+        HistoryShortcutAction.ZoomOut => new(Key.Ctrl, Key.Minus),
         HistoryShortcutAction.NextFilter => new(Key.Tab),
         HistoryShortcutAction.PreviousFilter => new(Key.Shift, Key.Tab),
         HistoryShortcutAction.PreviousTag => new(Key.Ctrl, Key.Left),
@@ -94,8 +97,18 @@ public record HistoryShortcutConfig
         return new(Key.Ctrl);
     }
 
-    public Hotkey GetShortcut(HistoryShortcutAction action) =>
-        Shortcuts.TryGetValue(action, out var hotkey) ? hotkey : GetDefault(action);
+    public Hotkey GetShortcut(HistoryShortcutAction action)
+    {
+        if (Shortcuts.TryGetValue(action, out var hotkey))
+            return hotkey;
+
+        var fallback = GetDefault(action);
+        // Older profiles may already use the new zoom defaults for another action or record.
+        if (action is HistoryShortcutAction.ZoomIn or HistoryShortcutAction.ZoomOut &&
+            (Shortcuts.ContainsValue(fallback) || RecordShortcuts.Any(binding => binding.Hotkey == fallback)))
+            return Hotkey.Nothing;
+        return fallback;
+    }
 
     public static bool IsReserved(Hotkey hotkey) => hotkey.Keys.Contains(Key.Esc)
         || hotkey == new Hotkey(Key.Ctrl, Key.W)
@@ -189,7 +202,16 @@ public record HistoryShortcutConfig
             if (action != HistoryShortcutAction.QuickActionPrefix && GetShortcut(action) == hotkey)
                 return action;
         }
-        return null;
+
+        // The shifted plus and keypad keys are alternatives only while the default binding is active.
+        HistoryShortcutAction? alias = hotkey.Keys switch
+        {
+            [Key.Ctrl, Key.Shift, Key.Equal] or [Key.Ctrl, Key.Add] => HistoryShortcutAction.ZoomIn,
+            [Key.Ctrl, Key.Subtract] => HistoryShortcutAction.ZoomOut,
+            _ => null
+        };
+        return alias is { } zoom && GetShortcut(zoom) == GetDefault(zoom) &&
+            !RecordShortcuts.Any(binding => binding.Hotkey == hotkey) ? zoom : null;
     }
 
     public virtual bool Equals(HistoryShortcutConfig? other) => other is not null

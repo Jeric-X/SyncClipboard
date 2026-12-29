@@ -24,6 +24,47 @@ public class HistoryShortcutConfigTests
     }
 
     [TestMethod]
+    public void ZoomAlternativesRespectExplicitBindingsAndClearedShortcuts()
+    {
+        var plus = new Hotkey(Key.Ctrl, Key.Shift, Key.Equal);
+        var add = new Hotkey(Key.Ctrl, Key.Add);
+        var subtract = new Hotkey(Key.Ctrl, Key.Subtract);
+        var config = new HistoryShortcutConfig();
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(plus));
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(add));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(subtract));
+        Assert.IsNull(config.Match(new Hotkey(Key.Ctrl, Key.Alt, Key.Equal)));
+
+        config.Shortcuts[HistoryShortcutAction.Search] = plus;
+        Assert.AreEqual(HistoryShortcutAction.Search, config.Match(plus));
+        config.Shortcuts[HistoryShortcutAction.ZoomIn] = new(Key.F4);
+        config.Shortcuts[HistoryShortcutAction.ZoomOut] = Hotkey.Nothing;
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, config.Match(new Hotkey(Key.F4)));
+        Assert.IsNull(config.Match(add));
+        Assert.IsNull(config.Match(subtract));
+        Assert.IsNull(config.Match(new Hotkey(Key.Ctrl, Key.Minus)));
+    }
+
+    [TestMethod]
+    public void ZoomDefaultsLeaveExistingRecordAndActionShortcutsAvailable()
+    {
+        var primary = new Hotkey(Key.Ctrl, Key.Equal);
+        var keypad = new Hotkey(Key.Ctrl, Key.Subtract);
+        var config = new HistoryShortcutConfig
+        {
+            Shortcuts = { [HistoryShortcutAction.Search] = primary },
+            RecordShortcuts = [new(new(default, "first"), keypad)]
+        };
+        Assert.AreEqual(HistoryShortcutAction.Search, config.Match(primary));
+        Assert.AreEqual(Hotkey.Nothing, config.GetShortcut(HistoryShortcutAction.ZoomIn));
+        Assert.IsNull(config.Match(keypad));
+        var minus = new Hotkey(Key.Ctrl, Key.Minus);
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.Match(minus));
+        config = config.SetRecordShortcut(new(default, "second"), minus);
+        Assert.IsNull(config.Match(minus));
+    }
+
+    [TestMethod]
     public void QuickActionPrefix_UsesPlatformDefaultOrConfiguredModifiers()
     {
         const HistoryShortcutAction action = HistoryShortcutAction.QuickActionPrefix;

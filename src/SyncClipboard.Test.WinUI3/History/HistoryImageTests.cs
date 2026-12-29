@@ -41,6 +41,21 @@ public class HistoryImageTests
     }
 
     [TestMethod]
+    [DataRow(1000, 10000, 1, 328, 3280)]
+    [DataRow(1000, 10000, 2, 363, 3621)]
+    [DataRow(10000, 1000, 2, 2440, 244)]
+    [DataRow(1000, 100000, 2, 52, 5120)]
+    [DataRow(32, 16, 1, 32, 16)]
+    public void GalleryDecodeCoversTileWithoutUpscalingOrExceedingTheEdgeLimit(
+        int width, int height, int scale, int expectedWidth, int expectedHeight)
+    {
+        var tile = new PreviewImageKey("image", 0, 0, 328, 122, scale, 5120, false, IsThumbnail: true, FillTile: true);
+        var size = PreviewImageSize.Calculate((uint)width, (uint)height, true, scale, tile);
+        Assert.AreEqual(expectedWidth, size.PixelWidth);
+        Assert.AreEqual(expectedHeight, size.PixelHeight);
+    }
+
+    [TestMethod]
     [DataRow(0, 100)]
     [DataRow(100, 0)]
     [DataRow(1, 100000)]
@@ -353,6 +368,10 @@ public class HistoryImageTests
         using var thumbnail = await cache.AcquireAsync(PreviewImageKey.Create(path, 5120, 200, 1, 5120, false, isThumbnail: true), CancellationToken.None);
         Assert.AreNotSame(fresh.Image.Bitmap, thumbnail.Image.Bitmap);
         Assert.AreEqual(200, thumbnail.Image.Bitmap!.DecodePixelHeight);
+        var tileKey = PreviewImageKey.Create(path, 328, 122, 1, 5120, false, isThumbnail: true, fillTile: true);
+        using var tile = await cache.AcquireAsync(tileKey, CancellationToken.None);
+        Assert.AreEqual(488, tile.Image.Bitmap!.DecodePixelWidth);
+        Assert.AreEqual(122, tile.Image.Bitmap.DecodePixelHeight);
     }
 
     private static async Task VerifyCachedDimensionsAsync(string path)

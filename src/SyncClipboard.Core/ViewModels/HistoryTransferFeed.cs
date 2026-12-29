@@ -13,27 +13,33 @@ internal sealed class HistoryTransferFeed(HistoryTransferQueue queue, IThreadDis
 
     public async Task StartAsync(bool includeActive, CancellationToken token)
     {
+        var feedToken = lifetime.Token;
         if (includeActive)
         {
-            await queue.ActiveTaskAddMutex.WaitAsync(token);
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(token, feedToken);
+            List<TransferTask> snapshot;
+            await queue.ActiveTaskAddMutex.WaitAsync(startup.Token);
             try
             {
-                // Queue notifications during the snapshot but start displaying them only afterwards.
+                startup.Token.ThrowIfCancellationRequested();
                 queue.TaskStatusChanged += Enqueue;
-                foreach (var task in await queue.GetAllActiveTasks(token))
-                    updates.Writer.TryWrite(task);
+                // Resume off the UI thread so each row gets its own dispatcher turn, just like live updates.
+                snapshot = await queue.GetAllActiveTasks(startup.Token).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             }
             finally
             {
                 queue.ActiveTaskAddMutex.Release();
             }
+
+            // Keep loading until existing transfers are visible. Live changes wait in the channel.
+            foreach (var task in snapshot)
+                await DispatchAsync(task, startup.Token);
         }
         else
         {
             queue.TaskStatusChanged += Enqueue;
         }
 
-        var feedToken = lifetime.Token;
         _ = Task.Run(() => ConsumeAsync(feedToken), CancellationToken.None);
     }
 
@@ -44,29 +50,29 @@ internal sealed class HistoryTransferFeed(HistoryTransferQueue queue, IThreadDis
         try
         {
             await foreach (var task in updates.Reader.ReadAllAsync(token))
-            {
-                token.ThrowIfCancellationRequested();
-                try
-                {
-                    await DispatchAsync(task, token);
-                }
-                catch (Exception ex) when (!token.IsCancellationRequested)
-                {
-                    await logger.WriteAsync("Failed to apply history transfer update:", ex.ToString());
-                }
-            }
+                await DispatchAsync(task, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    internal Task DispatchAsync(TransferTask task, CancellationToken token) =>
-        dispatcher.RunOnMainThreadAsync(async () =>
+    internal async Task DispatchAsync(TransferTask task, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var current = queue.GetTaskByProfileId(task.ProfileId, task.Type);
-            if (current is null || ReferenceEquals(current, task))
-                await apply(task, token);
-        });
+            await dispatcher.RunOnMainThreadAsync(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                var current = queue.GetTaskByProfileId(task.ProfileId, task.Type);
+                if (current is null || ReferenceEquals(current, task))
+                    await apply(task, token);
+            });
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            await logger.WriteAsync("Failed to apply history transfer update:", ex.ToString());
+        }
+    }
 
     public void Dispose()
     {

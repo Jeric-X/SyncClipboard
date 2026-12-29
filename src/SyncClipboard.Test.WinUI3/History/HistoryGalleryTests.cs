@@ -327,7 +327,10 @@ public class HistoryGalleryTests
         var titleBar = (FrameworkElement)root.FindName("_TitleBar");
         var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
         {
-            Type = ProfileType.Text, Hash = new string('D', 64), Text = "Sample", Timestamp = DateTime.UtcNow
+            Type = ProfileType.Text,
+            Hash = new string('D', 64),
+            Text = "Sample",
+            Timestamp = DateTime.UtcNow
         }));
         var scales = MenuOptions(root, Strings.HistoryUiScale);
         var modes = MenuOptions(root, Strings.HistoryListMode);
@@ -363,7 +366,10 @@ public class HistoryGalleryTests
         var root = await ShowHistoryAsync(model);
         var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
         {
-            Type = ProfileType.Text, Hash = new string('C', 64), Text = "First\r\nSecond", Timestamp = DateTime.UtcNow
+            Type = ProfileType.Text,
+            Hash = new string('C', 64),
+            Text = "First\r\nSecond",
+            Timestamp = DateTime.UtcNow
         }));
         var options = MenuOptions(root, Strings.HistoryListMode);
         var summary = Descendants<TextBlock>(row).Single(label => label.Text.Contains("First"));
@@ -393,7 +399,11 @@ public class HistoryGalleryTests
         var name = "project-" + new string('w', 240) + "-2025.pdf";
         var record = new HistoryRecordVM(new HistoryRecord
         {
-            Type = ProfileType.File, Hash = new string('F', 64), Text = name, Title = "title-" + name, Timestamp = DateTime.UtcNow
+            Type = ProfileType.File,
+            Hash = new string('F', 64),
+            Text = name,
+            Title = "title-" + name,
+            Timestamp = DateTime.UtcNow
         });
         var row = await AddSelectedItemAsync(root, record);
         var labels = Descendants<TextBlock>(row).Select(label => label.Text).ToArray();
@@ -411,7 +421,10 @@ public class HistoryGalleryTests
         var text = new string('A', 240);
         var row = await AddSelectedItemAsync(root, new HistoryRecordVM(new HistoryRecord
         {
-            Type = ProfileType.Text, Hash = new string('B', 64), Text = text, Timestamp = DateTime.UtcNow
+            Type = ProfileType.Text,
+            Hash = new string('B', 64),
+            Text = text,
+            Timestamp = DateTime.UtcNow
         }));
         var actions = Descendants<RecordControlBar>(row).Single();
         var summary = Descendants<TextBlock>(row).Single(label => label.Text == text);
@@ -479,9 +492,9 @@ public class HistoryGalleryTests
         var name = labels.Single(label => label.Text == "Image");
         var size = labels.Single(label => label.Text == "1 KB");
         var time = labels.Single(label => label.Text == record.RelativeTime);
-        Assert.IsTrue(name.TransformToVisual(size).TransformPoint(default).Y < 0);
-        Assert.IsTrue(size.TransformToVisual(tile).TransformPoint(default).X
-            < time.TransformToVisual(tile).TransformPoint(default).X);
+        Assert.IsLessThan(0d, name.TransformToVisual(size).TransformPoint(default).Y);
+        Assert.IsLessThan(time.TransformToVisual(tile).TransformPoint(default).X,
+            size.TransformToVisual(tile).TransformPoint(default).X);
         record.Title = "";
         record.Size = 2048;
         root.UpdateLayout();

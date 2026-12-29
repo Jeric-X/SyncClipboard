@@ -579,6 +579,39 @@ public class HistoryViewModelPagingTests
     }
 
     [TestMethod]
+    public async Task TransferListStaysLoadingUntilTheInitialRowsAreVisible()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        var queue = fixture.PauseTransfers();
+        await queue.EnqueueUpload(new TextProfile("upload"), ct: token);
+        fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task>>())).Returns<Func<Task>>(async apply =>
+        {
+            pending.TrySetResult();
+            await resume.Task;
+            await apply();
+        });
+
+        var reload = fixture.ReloadAsync();
+        try
+        {
+            await pending.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.IsTrue(fixture.ViewModel.Browser.IsLoading);
+            Assert.IsFalse(fixture.ViewModel.Browser.IsEmpty);
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await reload.WaitAsync(TimeSpan.FromSeconds(5), token);
+        }
+        Assert.IsFalse(fixture.ViewModel.Browser.IsLoading);
+        Assert.AreEqual("upload", fixture.Records.Single().Text);
+    }
+
+    [TestMethod]
     public async Task TransferBadgeCountsDistinctQueuedTasksOutsideTheCurrentCategoryAndClearsOnCancellation()
     {
         var token = TestContext.CancellationTokenSource.Token;
@@ -705,6 +738,7 @@ public class HistoryViewModelPagingTests
                     return Task.CompletedTask;
                 });
             ViewModel = services.GetRequiredService<HistoryViewModel>();
+            Window.Setup(value => value.GetVisibleHistoryRecords()).Returns([]);
             Window.Setup(value => value.GetScrollViewMetrics(out It.Ref<double>.IsAny, out It.Ref<double>.IsAny,
                 out It.Ref<double>.IsAny)).Returns((out double offset, out double viewport, out double extent) =>
                 {
