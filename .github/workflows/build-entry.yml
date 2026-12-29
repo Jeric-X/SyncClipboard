@@ -1,7 +1,8 @@
 name: build
 
 permissions:
-    contents: write
+  contents: read
+
 on:
   push:
     branches:
@@ -22,15 +23,21 @@ jobs:
       checkout-ref: ${{ github.ref }}
 
   build-win:
+    permissions:
+      contents: write
     needs: prebuild
     uses: ./.github/workflows/win-release.yml
 
   build-server:
+    permissions:
+      contents: write
     needs: webui-test
     uses: ./.github/workflows/server-release.yml
     secrets: inherit
 
   build-linux:
+    permissions:
+      contents: write
     needs: prebuild
     uses: ./.github/workflows/linux-release.yml
     with:
@@ -38,6 +45,8 @@ jobs:
       checkout-ref: ${{ github.ref }}
     
   build-mac:
+    permissions:
+      contents: write
     needs: prebuild
     uses: ./.github/workflows/mac-release.yml
     with:
@@ -45,10 +54,14 @@ jobs:
       checkout-ref: ${{ github.ref }}
   
   create-gh-release-draft:
+    permissions:
+      contents: write
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     uses: ./.github/workflows/release-draft.yml
 
   create-gh-release-formal:
+    permissions:
+      contents: write
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     needs: [create-gh-release-draft, build-win, build-server, build-linux, build-mac, webui-test, windows-test, macos-test, linux-test, windows-updater-smoke-test, macos-updater-smoke-test, linux-updater-smoke-test]
     uses: ./.github/workflows/release-formal.yml
