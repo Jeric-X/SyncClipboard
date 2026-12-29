@@ -36,6 +36,7 @@ public sealed class HistoryInlineTagsView : Panel
     }
 
     public DataTemplate OverflowTemplate { get; set; } = null!;
+    public Style? OverflowPresenterStyle { get; set; }
     internal HistoryViewModel? ViewModel { get; set; }
 
     private HistoryPreviewTag[] _tags = [];
@@ -225,17 +226,11 @@ public sealed class HistoryInlineTagsView : Panel
             return;
         var tags = new WrapPanel { MaxWidth = 224, HorizontalSpacing = 5, VerticalSpacing = 5 };
         FillOverflow(tags);
-        var presenter = new Style(typeof(FlyoutPresenter))
-        {
-            BasedOn = (Style)Application.Current.Resources["DefaultFlyoutPresenterStyle"]
-        };
-        presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8)));
-        presenter.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0d));
         var flyout = new Flyout
         {
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
             ShowMode = FlyoutShowMode.Transient,
-            FlyoutPresenterStyle = presenter,
+            FlyoutPresenterStyle = OverflowPresenterStyle,
             Content = new ScrollViewer
             {
                 Content = tags,

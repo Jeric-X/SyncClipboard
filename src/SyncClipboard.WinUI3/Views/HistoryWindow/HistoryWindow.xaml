@@ -24,6 +24,15 @@
               RowDefinitions="Auto,Auto,*"
               ColumnDefinitions="Auto,*">
             <Grid.Resources>
+                <Style x:Key="HistoryMenuPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+                    <Setter Property="SystemBackdrop" Value="{x:Null}" />
+                    <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
+                </Style>
+                <Style x:Key="HistoryTagOverflowPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                    <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
+                    <Setter Property="Padding" Value="8" />
+                    <Setter Property="MinWidth" Value="0" />
+                </Style>
                 <DataTemplate x:Key="HistoryKeycapTemplate" x:DataType="vms:HistoryKeycap">
                     <Border MinWidth="20"
                             Height="21"
@@ -248,6 +257,7 @@
                             <controls:HistoryInlineTagsView toolkit:DockPanel.Dock="Right"
                                                             Tags="{x:Bind PreviewTags, Mode=OneWay}"
                                                             OverflowTemplate="{StaticResource HistoryTagOverflowTemplate}"
+                                                            OverflowPresenterStyle="{StaticResource HistoryTagOverflowPresenterStyle}"
                                                             Loaded="InlineTagsLoaded" />
                             <Grid>
                                 <StackPanel Margin="10,4,0,4" VerticalAlignment="Center">
@@ -571,7 +581,7 @@
                     <Button x:Name="_MenuButton" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE10C;" />
                         <Button.Flyout>
-                            <MenuFlyout Placement="Bottom" Opening="HistoryFlyout_Opening">
+                            <MenuFlyout Placement="Bottom" MenuFlyoutPresenterStyle="{StaticResource HistoryMenuPresenterStyle}" Opening="HistoryFlyout_Opening">
                                 <MenuFlyoutItem Text="{x:Bind i18n:Strings.OperationInstructions}" Command="{x:Bind _viewModel.ShowOperationInstructionsCommand}" />
                                 <MenuFlyoutSeparator />
                                 <ToggleMenuFlyoutItem Text="{x:Bind i18n:Strings.ScrollToTopOnReopen}" IsChecked="{x:Bind _viewModel.ScrollToTopOnReopen, Mode=TwoWay}" />
@@ -780,7 +790,7 @@
                       Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.HasTagFilters), Mode=OneWay}"
                       Background="Transparent">
                     <Grid.ContextFlyout>
-                        <MenuFlyout Opening="HistoryFlyout_Opening">
+                        <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource HistoryMenuPresenterStyle}" Opening="HistoryFlyout_Opening">
                             <MenuFlyoutItem Text="{x:Bind i18n:Strings.HistoryTagBarEditPins}" Click="TagBarSettings_Click" />
                         </MenuFlyout>
                     </Grid.ContextFlyout>
@@ -814,7 +824,7 @@
                                                                   FontSize="12"
                                                                   ToolTipService.ToolTip="{x:Bind Text, Mode=OneWay}">
                                         <controls:HistoryFilterButton.ContextFlyout>
-                                            <MenuFlyout Opening="TagContextFlyout_Opening" />
+                                            <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource HistoryMenuPresenterStyle}" Opening="TagContextFlyout_Opening" />
                                         </controls:HistoryFilterButton.ContextFlyout>
                                     </controls:HistoryFilterButton>
                                 </DataTemplate>
@@ -935,6 +945,11 @@
                                     IsDynamicOverflowEnabled="True"
                                     OverflowButtonVisibility="Auto"
                                     Background="Transparent">
+                            <CommandBar.CommandBarOverflowPresenterStyle>
+                                <Style TargetType="CommandBarOverflowPresenter" BasedOn="{StaticResource DefaultCommandBarOverflowPresenterStyle}">
+                                    <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
+                                </Style>
+                            </CommandBar.CommandBarOverflowPresenterStyle>
                             <CommandBar.Content>
                                 <TextBlock Text="{x:Bind _viewModel.Selection.SelectionStatus, Mode=OneWay}"
                                            ToolTipService.ToolTip="{x:Bind _viewModel.Selection.SelectionStatus, Mode=OneWay}"

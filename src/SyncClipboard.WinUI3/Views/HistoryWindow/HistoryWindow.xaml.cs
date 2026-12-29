@@ -475,7 +475,10 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         if (entries is null || !ReferenceEquals(container.Content, record))
             return;
 
-        var flyout = new MenuFlyout();
+        var flyout = new MenuFlyout
+        {
+            MenuFlyoutPresenterStyle = (Style)_HistoryWindowGrid.Resources["HistoryMenuPresenterStyle"]
+        };
         flyout.Opening += HistoryFlyout_Opening;
         SetMenuItems(flyout, entries);
         if (hasPosition)

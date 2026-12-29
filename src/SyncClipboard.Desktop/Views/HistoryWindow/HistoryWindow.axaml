@@ -28,6 +28,7 @@
                     <SolidColorBrush x:Key="HistoryActiveCategory" Color="#E0E0E0" />
                     <SolidColorBrush x:Key="HistoryCanvas" Color="#F3F3F3" />
                     <SolidColorBrush x:Key="HistorySurface" Color="#FFFFFF" />
+                    <StaticResource x:Key="CommandBarOverflowPresenterBackground" ResourceKey="HistorySurface" />
                     <LinearGradientBrush x:Key="HistoryRowActionBackground" StartPoint="0,0" EndPoint="20,0">
                         <GradientStop Offset="0" Color="#00F7F7F7" />
                         <GradientStop Offset="1" Color="#D9F7F7F7" />
@@ -41,6 +42,7 @@
                     <SolidColorBrush x:Key="HistoryActiveCategory" Color="#404040" />
                     <SolidColorBrush x:Key="HistoryCanvas" Color="#1C1C1C" />
                     <SolidColorBrush x:Key="HistorySurface" Color="#292929" />
+                    <StaticResource x:Key="CommandBarOverflowPresenterBackground" ResourceKey="HistorySurface" />
                     <LinearGradientBrush x:Key="HistoryRowActionBackground" StartPoint="0,0" EndPoint="20,0">
                         <GradientStop Offset="0" Color="#00353535" />
                         <GradientStop Offset="1" Color="#D9353535" />
@@ -423,6 +425,9 @@
               ColumnDefinitions="Auto,*"
               Background="{DynamicResource HistoryCanvas}">
             <Grid.Styles>
+                <Style Selector="ui|FAMenuFlyoutPresenter, FlyoutPresenter">
+                    <Setter Property="Background" Value="{DynamicResource HistorySurface}" />
+                </Style>
                 <Style Selector="Button.HistoryTagOverflow">
                     <Setter Property="Background" Value="Transparent" />
                     <Setter Property="BorderThickness" Value="0" />
