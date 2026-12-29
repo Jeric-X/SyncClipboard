@@ -1,5 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using NativeNotification.Interface;
+using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Shared;
 
 namespace SyncClipboard.Test.Client.Clipboard;
@@ -8,11 +14,39 @@ namespace SyncClipboard.Test.Client.Clipboard;
 public class ClipboardLoggingTests
 {
     [TestMethod]
+    public void SystemSettingsPersistContentLoggingIndependentlyOfDiagnoseMode()
+    {
+        using var migration = new ConfigurationTestServices();
+        using var services = new ServiceCollection().AddSingleton(Mock.Of<ILogger>()).BuildServiceProvider();
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "config.json");
+            var config = new ConfigManager(path, migration.Upgrader);
+            var settings = new SystemSettingViewModel(config, new StaticConfig(Mock.Of<INotificationManager>()), services)
+            {
+                DiagnoseMode = true
+            };
+            Assert.IsFalse(config.GetConfig<ProgramConfig>().LogClipboardContent);
+
+            settings.LogClipboardContent = true;
+            settings.DiagnoseMode = false;
+            var saved = new ConfigManager(path, migration.Upgrader).GetConfig<ProgramConfig>();
+            Assert.IsTrue(saved.LogClipboardContent);
+            Assert.IsFalse(saved.DiagnoseMode);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [TestMethod]
     [DataRow(false, false, false)]
     [DataRow(true, true, false)]
     [DataRow(true, false, true)]
     [DataRow(true, true, true)]
-    public void DefaultAndExcludedLogsContainOnlyMetadata(bool diagnoseMode, bool excludeSync, bool excludeHistory)
+    public void DefaultAndExcludedLogsContainOnlyMetadata(bool includeContent, bool excludeSync, bool excludeHistory)
     {
         var meta = new ClipboardMetaInfomation
         {
@@ -26,7 +60,7 @@ public class ClipboardLoggingTests
             ExcludeForHistory = excludeHistory
         };
 
-        var log = meta.ToLogString(diagnoseMode);
+        var log = meta.ToLogString(includeContent);
 
         Assert.DoesNotContain("private", log);
         Assert.DoesNotContain("private", meta.ToString());
@@ -37,12 +71,12 @@ public class ClipboardLoggingTests
     }
 
     [TestMethod]
-    public void DiagnoseModeLimitsPreviewsToOneLineAndPreservesTheClipboard()
+    public void ContentLoggingLimitsPreviewsToOneLineAndPreservesTheClipboard()
     {
         string text = "first\r\nsecond" + new string('x', 100) + "tail";
         var meta = new ClipboardMetaInfomation { Text = text, Html = "<p>" + text + "</p>", Files = ["first.txt", "second.txt"] };
 
-        var log = meta.ToLogString(diagnoseMode: true);
+        var log = meta.ToLogString(includeContent: true);
 
         Assert.Contains("first second", log);
         Assert.Contains("<p>", log);

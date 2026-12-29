@@ -468,6 +468,12 @@
   <data name="DiagnoseMode" xml:space="preserve">
     <value>Diagnose Mode</value>
   </data>
+  <data name="LogClipboardContent" xml:space="preserve">
+    <value>Log clipboard content</value>
+  </data>
+  <data name="LogClipboardContentDescription" xml:space="preserve">
+    <value>Logs may include previews of text, HTML, and file paths. Check for sensitive information before sharing.</value>
+  </data>
   <data name="Diagnose" xml:space="preserve">
     <value>Diagnose</value>
   </data>

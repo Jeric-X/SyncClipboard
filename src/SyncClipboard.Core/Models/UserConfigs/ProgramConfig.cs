@@ -19,6 +19,7 @@ public record ProgramConfig
     public bool HideWindowOnStartup { get; set; } = false;
     public bool StartUpAsAdministrator { get; set; } = false;
     public bool DiagnoseMode { get; set; } = false;
+    public bool LogClipboardContent { get; set; } = false;
     public bool DiagnosePageAutoRefresh { get; set; } = false;
     public LinuxMode LinuxInputMode { get; set; } = LinuxMode.AutoXRecord;
     public string Theme { get; set; } = "";

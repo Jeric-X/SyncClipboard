@@ -73,17 +73,20 @@ public class ClipboardFactoryReadTests
 
     [TestMethod]
     [TestCategory("PlatformWindows")]
-    [DataRow(false, false, false)]
-    [DataRow(true, false, true)]
-    [DataRow(true, true, false)]
-    public async Task CopyRead_LogsTextOnlyForNonExcludedDiagnostics(bool diagnoseMode, bool excluded, bool expectLogged)
+    [DataRow(false, false, false, false)]
+    [DataRow(true, false, false, false)]
+    [DataRow(false, true, false, true)]
+    [DataRow(true, true, false, true)]
+    [DataRow(false, true, true, false)]
+    public async Task CopyRead_LogsTextOnlyWhenEnabledAndNotExcluded(
+        bool diagnoseMode, bool logContent, bool excluded, bool expectLogged)
     {
         if (!OperatingSystem.IsWindows())
             Assert.Inconclusive("WinRT clipboard formats require Windows.");
 
         using var services = CreateServices();
-        if (diagnoseMode)
-            services.GetRequiredService<ConfigManager>().SetConfig(new ProgramConfig { DiagnoseMode = true });
+        var config = new ProgramConfig { DiagnoseMode = diagnoseMode, LogClipboardContent = logContent };
+        services.GetRequiredService<ConfigManager>().SetConfig(config);
 
         const string text = "clipboard-privacy-test";
         using var marker = new InMemoryRandomAccessStream();

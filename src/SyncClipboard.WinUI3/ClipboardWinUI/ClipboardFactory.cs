@@ -236,8 +236,8 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
         }
 
         SetClipboardOwner(meta);
-        var diagnoseMode = Config.GetConfig<ProgramConfig>().DiagnoseMode;
-        await Logger.WriteAsync(LOG_TAG, $"Read clipboard: {meta.ToLogString(diagnoseMode)}");
+        var logClipboardContent = Config.GetConfig<ProgramConfig>().LogClipboardContent;
+        await Logger.WriteAsync(LOG_TAG, $"Read clipboard: {meta.ToLogString(logClipboardContent)}");
         return meta;
     }
 

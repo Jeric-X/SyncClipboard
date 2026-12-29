@@ -78,6 +78,9 @@
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.DiagnoseMode}">
                     <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.DiagnoseMode, Mode=TwoWay}" />
                 </ui:SettingsCard>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.LogClipboardContent}" Description="{x:Bind i18n:Strings.LogClipboardContentDescription}">
+                    <ToggleSwitch OnContent="{x:Bind i18n:Strings.On}" OffContent="{x:Bind i18n:Strings.Off}" IsOn="{x:Bind _viewModel.LogClipboardContent, Mode=TwoWay}" />
+                </ui:SettingsCard>
             </ui:SettingsExpander.Items>
         </ui:SettingsExpander>
     </StackPanel>

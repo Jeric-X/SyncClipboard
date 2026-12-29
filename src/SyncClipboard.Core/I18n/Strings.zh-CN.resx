@@ -468,6 +468,12 @@
   <data name="DiagnoseMode" xml:space="preserve">
     <value>诊断模式</value>
   </data>
+  <data name="LogClipboardContent" xml:space="preserve">
+    <value>记录剪贴板内容</value>
+  </data>
+  <data name="LogClipboardContentDescription" xml:space="preserve">
+    <value>日志可能包含文本、HTML 和文件路径的预览。分享日志前请检查是否含有敏感信息。</value>
+  </data>
   <data name="Diagnose" xml:space="preserve">
     <value>诊断</value>
   </data>

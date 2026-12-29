@@ -78,9 +78,9 @@ public record class ClipboardMetaInfomation
         $"TextLength={Text?.Length} HtmlLength={Html?.Length} FileCount={_files?.Length ?? 0} HasImage={Image is not null} " +
         $"DragDropEffects={Effects} ExcludeForSync={ExcludeForSync} ExcludeForHistory={ExcludeForHistory}";
 
-    public string ToLogString(bool diagnoseMode)
+    public string ToLogString(bool includeContent)
     {
-        if (!diagnoseMode || ExcludeForSync == true || ExcludeForHistory == true)
+        if (!includeContent || ExcludeForSync == true || ExcludeForHistory == true)
             return ToString();
 
         return $"{this} Text={Preview(Text)} Html={Preview(Html)} FirstFile={Preview(_files?.FirstOrDefault())}";

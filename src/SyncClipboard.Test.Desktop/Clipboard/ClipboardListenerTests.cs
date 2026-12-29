@@ -89,13 +89,15 @@ public class ClipboardListenerTests
     }
 
     [TestMethod]
-    [DataRow(false, null, false)]
-    [DataRow(true, null, true)]
-    [DataRow(true, "org.nspasteboard.ConcealedType", false)]
-    [DataRow(true, "org.nspasteboard.TransientType", false)]
-    public void LogsTextOnlyForNonExcludedItemsInDiagnoseMode(bool diagnoseMode, string? marker, bool expectedText)
+    [DataRow(false, false, null, false)]
+    [DataRow(true, false, null, false)]
+    [DataRow(false, true, null, true)]
+    [DataRow(true, true, null, true)]
+    [DataRow(true, true, "org.nspasteboard.ConcealedType", false)]
+    [DataRow(false, true, "org.nspasteboard.TransientType", false)]
+    public void LogsTextOnlyWhenEnabledAndNotExcluded(bool diagnoseMode, bool logContent, string? marker, bool expectedText)
     {
-        _config.SetConfig(new ProgramConfig { DiagnoseMode = diagnoseMode });
+        _config.SetConfig(new ProgramConfig { DiagnoseMode = diagnoseMode, LogClipboardContent = logContent });
         _marker = marker;
 
         _listener.TriggerClipboardChangedEvent();

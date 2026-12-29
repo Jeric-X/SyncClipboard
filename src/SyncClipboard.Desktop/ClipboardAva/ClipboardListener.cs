@@ -88,8 +88,8 @@ internal class ClipboardListener(
             {
                 ClipboardFactory.SetClipboardOwner(_meta);
                 _ = Task.Run(() => _action?.Invoke(meta));
-                var diagnoseMode = config.GetConfig<ProgramConfig>().DiagnoseMode;
-                _ = _logger.WriteAsync($"Clipboard changed to {meta.ToLogString(diagnoseMode)}");
+                var logClipboardContent = config.GetConfig<ProgramConfig>().LogClipboardContent;
+                _ = _logger.WriteAsync($"Clipboard changed to {meta.ToLogString(logClipboardContent)}");
             }
         }
         catch { }
