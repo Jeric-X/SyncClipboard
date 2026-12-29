@@ -2,17 +2,14 @@ name: build-pr
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
 
 jobs:
   code-style:
-    if: &run-checks github.event.action != 'edited' || github.event.changes.base != null
     uses: ./.github/workflows/code-style.yml
 
+  # Temporary: skip product builds for server-dev PRs. Remove both guards before merging to master.
   prebuild:
-    if: &build-products >-
-      (github.base_ref == 'master' || github.base_ref == 'dev') &&
-      (github.event.action != 'edited' || github.event.changes.base != null)
+    if: github.base_ref != 'codex/server-dev'
     uses: ./.github/workflows/prebuild.yml
     with:
       checkout-repo: ${{ github.repository }}
@@ -23,7 +20,7 @@ jobs:
     needs: prebuild
 
   build-server:
-    if: *build-products
+    if: github.base_ref != 'codex/server-dev'
     uses: ./.github/workflows/server-build.yml
 
   build-linux:
@@ -41,11 +38,9 @@ jobs:
       checkout-ref: ${{ github.ref }}
 
   webui-test:
-    if: *run-checks
     uses: ./.github/workflows/webui-test.yml
 
   windows-test:
-    if: *run-checks
     uses: ./.github/workflows/windows-test.yml
 
   windows-updater-smoke-test:
@@ -53,7 +48,6 @@ jobs:
     uses: ./.github/workflows/windows-updater-smoke-test.yml
 
   macos-test:
-    if: *run-checks
     uses: ./.github/workflows/macos-test.yml
 
   macos-updater-smoke-test:
@@ -61,7 +55,6 @@ jobs:
     uses: ./.github/workflows/macos-updater-smoke-test.yml
 
   linux-test:
-    if: *run-checks
     uses: ./.github/workflows/linux-test.yml
 
   linux-updater-smoke-test:

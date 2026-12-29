@@ -1,7 +1,7 @@
 name: win-release
 
 permissions:
-  contents: read
+  contents: write
 
 on:
   workflow_call:
@@ -11,8 +11,6 @@ jobs:
     uses: ./.github/workflows/win-package.yml
 
   release-windows:
-    permissions:
-      contents: write
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     strategy:
       matrix:
