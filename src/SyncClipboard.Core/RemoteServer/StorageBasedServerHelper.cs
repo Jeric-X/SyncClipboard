@@ -4,7 +4,6 @@ using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.RemoteServer.Adapter;
-using SyncClipboard.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json;
@@ -133,7 +132,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.Write($"[PULL] Failed to backfill remote profile hash: {ex.ToLogSummary()}");
+            _logger.Write($"[PULL] Failed to backfill remote profile hash: {ex}");
         }
     }
 
@@ -226,7 +225,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         {
             statusMessage = $"{message}\n{innerException.GetType()}: {innerException.Message}";
         }
-        _logger.Write(innerException is null ? statusMessage : $"{message}: {innerException.ToLogSummary()}");
+        _logger.Write(statusMessage);
         _trayIcon.SetStatusString(ServerConstants.StatusName, statusMessage);
     }
 

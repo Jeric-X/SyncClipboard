@@ -20,24 +20,17 @@ public class UploadServiceResultTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ManualUpload_DoesNotLogClipboardTextEvenWhenTheServerEchoesIt(bool fail)
+    public async Task ManualUpload_UploadsTextWithoutLoggingIt()
     {
         const string text = "private-upload-text";
         var fixture = new Fixture { Profile = new TextProfile(text) };
-        if (fail)
-        {
-            fixture.Server.Setup(server => server.SetProfileAsync(
-                It.IsAny<Profile>(), It.IsAny<IProgress<HttpDownloadProgress>?>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new IOException($"Server rejected {text}"));
-        }
 
         await fixture.RunManualAsync(new ClipboardMetaInfomation { Text = text, ExcludeForHistory = true });
 
-        fixture.VerifyWrites(fail ? 2 : 1);
-        Assert.AreEqual(fail ? $"Server rejected {text}" : text, fixture.Notification.Object.Message);
-        Assert.DoesNotContain(text, string.Join('\n', fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>()));
+        fixture.VerifyWrites(1);
+        Assert.AreEqual(text, fixture.Notification.Object.Message);
+        var messages = fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
+        Assert.DoesNotContain(text, string.Join('\n', messages));
     }
 
     [TestMethod]

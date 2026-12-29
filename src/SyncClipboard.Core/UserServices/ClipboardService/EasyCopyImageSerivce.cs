@@ -46,7 +46,7 @@ public partial class EasyCopyImageSerivce : ClipboardHander
         }
         catch (Exception ex)
         {
-            await Logger.WriteAsync(LOG_TAG, ex.ToLogSummary());
+            await Logger.WriteAsync(LOG_TAG, ex.Message);
         }
     }
 

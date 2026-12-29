@@ -268,7 +268,7 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
                 if (rpcFailure && changeToken.IsSuperseded)
                     return false;
 
-                await Logger.WriteAsync(LOG_TAG, $"{handler.Method.Name} failed: {ex.GetType().Name} (0x{ex.HResult:X8})");
+                await Logger.WriteAsync(LOG_TAG, ex.ToString());
                 if (i < maxAttempts - 1)
                     await Task.Delay(100, token);
 

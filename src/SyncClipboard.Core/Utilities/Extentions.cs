@@ -9,12 +9,6 @@ namespace SyncClipboard.Core.Utilities;
 
 public static class Extentions
 {
-    // Clipboard and transfer errors can include file paths, input data or response bodies in Message.
-    internal static string ToLogSummary(this Exception error) =>
-        error is HttpRequestException { StatusCode: { } status }
-            ? $"{error.GetType().Name} (HTTP {(int)status})"
-            : $"{error.GetType().Name} (0x{error.HResult:X8})";
-
     public static LocaleString<T> Match<T>(this IEnumerable<LocaleString<T>> localeStrings, T obj)
     {
         if (!localeStrings.Any())

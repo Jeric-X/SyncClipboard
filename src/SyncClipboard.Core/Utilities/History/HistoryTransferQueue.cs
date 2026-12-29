@@ -277,7 +277,7 @@ public class HistoryTransferQueue : IDisposable
         }
         catch (AggregateException ex)
         {
-            _logger.Write($"任务 {task.TaskId} 的取消回调失败: {ex.ToLogSummary()}");
+            _logger.Write($"任务 {task.TaskId} 的取消回调失败: {ex}");
         }
         finally
         {
@@ -509,7 +509,7 @@ public class HistoryTransferQueue : IDisposable
             if (task.Status == TransferTaskStatus.Failed)
                 RemoveTask(task);
         }
-        _logger.Write($"任务 {task.TaskId} 失败 (连续失败: {currentFailures}/5): {ex.ToLogSummary()}");
+        _logger.Write($"任务 {task.TaskId} 失败 (连续失败: {currentFailures}/5): {ex.Message}");
         if (currentFailures >= 5)
         {
             MarkAllQueuedTasksAsFailed();
@@ -531,7 +531,7 @@ public class HistoryTransferQueue : IDisposable
             catch (Exception persistException)
             {
                 _logger.Write(
-                    $"任务 {task.TaskId} 标记本地文件不可用失败: {persistException.ToLogSummary()}");
+                    $"任务 {task.TaskId} 标记本地文件不可用失败: {persistException.Message}");
             }
         }
         lock (task)
@@ -544,7 +544,7 @@ public class HistoryTransferQueue : IDisposable
             task.CompletedTime = DateTime.Now;
             RemoveTask(task);
         }
-        _logger.Write($"任务 {task.TaskId} 因本地文件缺失失败: {ex.ToLogSummary()}");
+        _logger.Write($"任务 {task.TaskId} 因本地文件缺失失败: {ex.Message}");
         NotifyStatusChanged(task);
     }
 

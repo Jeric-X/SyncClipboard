@@ -278,7 +278,7 @@ public class DownloadService : Service
         }
         catch (Exception ex)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Error handling remote profile change: {ex.ToLogSummary()}");
+            await _logger.WriteAsync(LOG_TAG, $"Error handling remote profile change: {ex.Message}");
         }
     }
 
@@ -383,7 +383,7 @@ public class DownloadService : Service
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Failed to localize history cache: {ex.ToLogSummary()}");
+            await _logger.WriteAsync(LOG_TAG, $"Failed to localize history cache: {ex.Message}");
             throw;
         }
         return null;
@@ -417,7 +417,7 @@ public class DownloadService : Service
         }
         catch (RemoteServerException ex)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Error downloading remote profile: {ex.ToLogSummary()}");
+            await _logger.WriteAsync(LOG_TAG, $"Error downloading remote profile: {ex.Message}");
             _trayIcon.SetStatusString(SERVICE_NAME, $"Remote server Exception\n{ex.Message}", true);
             _notificationManager.ShowText(I18n.Strings.FailedToDownloadClipboard, ex.Message);
         }
@@ -425,7 +425,7 @@ public class DownloadService : Service
         {
             _nonServerErrorTimes++;
             _trayIcon.SetStatusString(SERVICE_NAME, $"Error. Failed times: {_nonServerErrorTimes}.\n{ex.Message}", true);
-            await _logger.WriteAsync(LOG_TAG, ex.ToLogSummary());
+            await _logger.WriteAsync(LOG_TAG, ex.Message);
 
             if (_nonServerErrorTimes > _syncConfig.RetryTimes)
             {
@@ -523,7 +523,7 @@ public class DownloadService : Service
                 _toastReporter?.CancelSicent();
                 _toastReporter = null;
                 _trayIcon.SetStatusString(SERVICE_NAME, string.Format(I18n.Strings.UploadFailedStatus, i + 1, ex.Message), true);
-                await _logger.WriteAsync(LOG_TAG, $"Download attempt {i + 1} failed: {ex.ToLogSummary()}");
+                await _logger.WriteAsync(LOG_TAG, $"Download attempt {i + 1} failed: {ex.Message}");
                 await Task.Delay(TimeSpan.FromSeconds(_syncConfig.IntervalTime), cancelToken);
             }
             finally
@@ -591,7 +591,7 @@ public class DownloadService : Service
         }
         catch (Exception ex)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Quick download failed: {ex.ToLogSummary()}");
+            await _logger.WriteAsync(LOG_TAG, $"Quick download failed: {ex.Message}");
             _notificationManager.ShowText(I18n.Strings.FailedToDownloadClipboard, ex.Message);
         }
     }
