@@ -93,32 +93,32 @@ internal sealed class HistoryCategoryDrag
         var from = list.Items.IndexOf(category);
         if (from < 0 || ClosestRow() is not { } closest)
             return false;
-        var (row, top) = closest;
+        var (row, bounds) = closest;
         var index = list.IndexFromContainer(row);
-        var middle = top + row.Bounds.Height / 2;
+        var middle = bounds.Center.Y;
         // Dropping on the exact midpoint moves the source into the hovered row's slot.
         var after = index > from ? position.Y >= middle : position.Y > middle;
-        var edge = after ? top + row.Bounds.Height + row.Margin.Bottom : top - row.Margin.Top;
+        var edge = after ? bounds.Bottom + row.Margin.Bottom : bounds.Top - row.Margin.Top;
         var gap = after ? index + 1 : index;
         target = gap > from ? gap - 1 : gap;
         markerPosition.Y = Math.Clamp(edge - 1, 0, Math.Max(0, height - 2));
         return target != from;
     }
 
-    private (Control Row, double Top)? ClosestRow()
+    private (Control Row, Rect Bounds)? ClosestRow()
     {
-        (Control Row, double Top)? closest = null;
+        (Control Row, Rect Bounds)? closest = null;
         var distance = double.MaxValue;
         foreach (var row in list.GetRealizedContainers())
         {
             if (row.TranslatePoint(default, list) is not { } point)
                 continue;
-            var middle = point.Y + row.Bounds.Height / 2;
-            var delta = Math.Abs(middle - position.Y);
+            var bounds = new Rect(point, row.Bounds.Size);
+            var delta = Math.Abs(bounds.Center.Y - position.Y);
             if (delta >= distance)
                 continue;
             distance = delta;
-            closest = (row, point.Y);
+            closest = (row, bounds);
         }
         return closest;
     }

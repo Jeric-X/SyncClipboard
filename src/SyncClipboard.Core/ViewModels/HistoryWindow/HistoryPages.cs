@@ -104,7 +104,7 @@ internal sealed class HistoryPages(ObservableCollection<HistoryRecordVM> items, 
         int low = 0, high = items.Count;
         while (low < high)
         {
-            var mid = low + (high - low) / 2;
+            var mid = low + ((high - low) / 2);
             var order = Time(items[mid]).CompareTo(Time(row));
             if (order < 0 || (order == 0 && items[mid].Id <= row.Id))
                 high = mid;

@@ -74,13 +74,11 @@ internal sealed class HistoryListBoxInteraction : HistoryListInteraction
             is not { DataContext: HistoryRecordVM row } item)
             return;
 
-        PointerPointProperties? buttons = e.Pointer.Type == PointerType.Mouse ? e.GetCurrentPoint(item).Properties : null;
-        var primary = buttons?.IsLeftButtonPressed ?? true;
-        var right = buttons?.IsRightButtonPressed == true;
+        var (primary, right, middle) = GetPressedButtons(e, item);
         if (!right && IsInteractive(source, item))
             return;
 
-        e.Handled = PressRow(row, primary, right, middle: buttons?.IsMiddleButtonPressed == true,
+        e.Handled = PressRow(row, primary, right, middle,
             ctrl: e.KeyModifiers.HasFlag(KeyModifiers.Control), shift: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         if (!primary || e.Handled)
             return;
@@ -89,6 +87,15 @@ internal sealed class HistoryListBoxInteraction : HistoryListInteraction
         // The thumbnail needs its own double-tap. Movement still bubbles through the list.
         if (!OperatingSystem.IsLinux())
             e.Pointer.Capture(source is PreviewImage thumbnail ? thumbnail : item);
+    }
+
+    private static (bool Primary, bool Right, bool Middle) GetPressedButtons(PointerPressedEventArgs e, ListBoxItem item)
+    {
+        if (e.Pointer.Type != PointerType.Mouse)
+            return (true, false, false);
+
+        var buttons = e.GetCurrentPoint(item).Properties;
+        return (buttons.IsLeftButtonPressed, buttons.IsRightButtonPressed, buttons.IsMiddleButtonPressed);
     }
 
     private static bool IsInteractive(Visual source, ListBoxItem item)

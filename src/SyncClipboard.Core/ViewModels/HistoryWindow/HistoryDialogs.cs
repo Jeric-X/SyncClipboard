@@ -103,23 +103,32 @@ public sealed class HistoryDialogs(HistoryViewModel history, HistoryManager mana
             await show(editor, () => manager.EditTagsAsync(keys, editor.Added, editor.Removed));
         }, focusSearch);
 
+    private HistoryRecordVM? GetTagPickerRow(HistoryRecordVM? original = null)
+    {
+        if (history.Selection.IsMultiSelecting)
+            return null;
+
+        // A refresh can replace the row with a new instance for the same key.
+        var current = history.Selection.SelectedItem;
+        if (original is not null && current?.Key != original.Key)
+            return null;
+        return current;
+    }
+
     public Task ShowTagPickerAsync(Func<HistoryRecordVM, HistoryTagPickerViewModel, CancellationToken, Task> show)
     {
-        if (history.Selection.IsMultiSelecting || history.Selection.SelectedItem is not { } record)
+        if (GetTagPickerRow() is not { } record)
             return Task.CompletedTask;
         return RunAsync(Strings.HistoryTagsEdit, async () =>
         {
-            // A refresh can replace the row with a new instance for the same key.
-            HistoryRecordVM? CurrentRow() => !history.Selection.IsMultiSelecting && history.Selection.SelectedItem?.Key == record.Key
-                ? history.Selection.SelectedItem : null;
             var picker = await history.Filters.CreateTagPickerAsync(record.Key);
-            if (picker is null || CurrentRow() is not { } current)
+            if (picker is null || GetTagPickerRow(record) is not { } current)
                 return;
 
             using var lifetime = new CancellationTokenSource();
             void SelectionChanged(object? sender, PropertyChangedEventArgs args)
             {
-                if (CurrentRow() is null)
+                if (GetTagPickerRow(record) is null)
                     lifetime.Cancel();
             }
             history.Selection.PropertyChanged += SelectionChanged;

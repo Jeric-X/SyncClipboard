@@ -136,7 +136,29 @@ public record HistoryShortcutConfig
         Validate(action, hotkey).Error == HistoryShortcutError.None;
 
     public (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) Validate(
-        HistoryShortcutAction action, Hotkey hotkey) => ValidateBinding(action, hotkey);
+        HistoryShortcutAction action, Hotkey hotkey) => Validate(action, hotkey, out _);
+
+    internal (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) Validate(
+        HistoryShortcutAction action, Hotkey hotkey, out Hotkey checkedHotkey)
+    {
+        checkedHotkey = hotkey;
+        var result = ValidateBinding(action, hotkey);
+        if (action != HistoryShortcutAction.ZoomPrefix || result.Error != HistoryShortcutError.None || hotkey == Hotkey.Nothing)
+            return result;
+
+        // Only the two main keys are required. Explicit bindings on alternate keys still take priority.
+        foreach (var zoom in new[] { HistoryShortcutAction.ZoomIn, HistoryShortcutAction.ZoomOut })
+        {
+            var shortcut = ZoomShortcut(hotkey, zoom);
+            var conflict = FindBindingConflict(zoom, shortcut);
+            if (conflict.Error != HistoryShortcutError.None)
+            {
+                checkedHotkey = shortcut;
+                return conflict;
+            }
+        }
+        return result;
+    }
 
     public (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) ValidateRecordShortcut(Hotkey hotkey) =>
         ValidateBinding(null, hotkey);
@@ -163,7 +185,8 @@ public record HistoryShortcutConfig
         return FindBindingConflict(action, hotkey);
     }
 
-    private (HistoryShortcutError, HistoryShortcutAction?) FindBindingConflict(HistoryShortcutAction? action, Hotkey hotkey)
+    private (HistoryShortcutError Error, HistoryShortcutAction? ConflictingAction) FindBindingConflict(
+        HistoryShortcutAction? action, Hotkey hotkey)
     {
         if (action.HasValue && RecordShortcuts.Any(binding => binding.Hotkey == hotkey))
             return (HistoryShortcutError.RecordConflict, null);
@@ -224,6 +247,11 @@ public record HistoryShortcutConfig
                 return action;
         }
 
+        return MatchZoomShortcut(hotkey);
+    }
+
+    private HistoryShortcutAction? MatchZoomShortcut(Hotkey hotkey)
+    {
         // Explicit bindings take priority on each physical key.
         var key = hotkey.Keys[^1];
         if (key is not (Key.Equal or Key.Add or Key.Minus or Key.Subtract) ||

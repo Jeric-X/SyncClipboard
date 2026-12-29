@@ -298,7 +298,7 @@ public class HistoryBrowserTests
                     var manageTop = manage.TranslatePoint(default, window)!.Value.Y;
                     Assert.IsTrue(manage.IsEffectivelyVisible);
                     Assert.IsTrue(manageTop >= window.Bounds.Height - 48 && manageTop < window.Bounds.Height);
-                    var gap = manageTop - (center.Y + transfers.Bounds.Height / 2);
+                    var gap = manageTop - (center.Y + (transfers.Bounds.Height / 2));
                     Assert.IsTrue(gap is >= 0 and <= 8, $"Unexpected gap between sidebar buttons: {gap}.");
                     // Hit testing uses the last rendered frame, which can predate the resize.
                     var rendered = false;
@@ -1183,19 +1183,21 @@ public class HistoryBrowserTests
                 window.UpdateLayout();
                 AssertOutlinedTiles(fixture.Records[0]);
                 // Include the partially visible bottom row and a full screen beyond it.
-                var nextScreenEnd = (int)Math.Ceiling(2 * screen / rowHeight) * columns - 1;
+                var prefetchHeight = 2 * screen;
+                int FirstTileBelow(double y) => (int)Math.Ceiling(y / rowHeight) * columns;
+                var nextScreenEnd = FirstTileBelow(prefetchHeight) - 1;
                 Assert.AreEqual(nextScreenEnd + 1, ((IHistoryWindow)window).GetPrefetchItemCount(0, screen));
                 var preloaded = ThumbnailAt(list, nextScreenEnd).Source;
                 Assert.IsNotNull(preloaded);
                 scroll.Offset = new Vector(0, screen);
-                await CheckTileAsync((int)Math.Ceiling(screen / rowHeight) * columns);
+                await CheckTileAsync(FirstTileBelow(screen));
                 Assert.AreSame(preloaded, ThumbnailAt(list, nextScreenEnd).Source);
 
                 scroll.Offset = new Vector(0, scroll.ScrollBarMaximum.Y / 2);
-                await CheckTileAsync((int)Math.Ceiling(scroll.Offset.Y / rowHeight) * columns);
+                await CheckTileAsync(FirstTileBelow(scroll.Offset.Y));
                 AssertOutlinedTiles();
                 var above = (int)Math.Floor((scroll.Offset.Y - screen) / rowHeight) * columns;
-                var below = (int)Math.Ceiling((scroll.Offset.Y + 2 * screen) / rowHeight) * columns - 1;
+                var below = FirstTileBelow(scroll.Offset.Y + prefetchHeight) - 1;
                 Assert.IsNotNull(ThumbnailAt(list, above).Source);
                 Assert.IsNotNull(ThumbnailAt(list, below).Source);
 

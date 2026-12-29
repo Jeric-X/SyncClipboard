@@ -21,6 +21,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     private readonly Timer relativeTimeTimer = new(TimeSpan.FromMinutes(1));
     private HistoryPages? pages;
     private HistoryTransferFeed? transferFeed;
+    private bool showingTransfers;
     private int pendingReloads;
     private IHistoryWindow? window;
 
@@ -127,9 +128,13 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         }
     }
 
-    private bool NeedsMoreRows() => Rows.Mutable.Count == 0
-        || window is not null && window.GetScrollViewMetrics(out var offset, out var viewport, out var extent)
+    private bool NeedsMoreRows()
+    {
+        if (Rows.Mutable.Count == 0)
+            return true;
+        return window is not null && window.GetScrollViewMetrics(out var offset, out var viewport, out var extent)
             && NeedsPage(offset, viewport, extent, scrolling: false);
+    }
 
     private bool NeedsPage(double offset, double viewport, double extent, bool scrolling)
     {
@@ -183,7 +188,8 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         // Refresh and startup can outlive the window while waiting for tag counts.
         if (window is null)
             return;
-        Selection.RequestSelectionSummaryRefresh();
+        // Database filters can query all matches immediately. Transfers depend on the new rows.
+        Selection.SetFilterSelectionAvailable(Filters.SelectedFilter != HistoryFilterType.Transferring);
         Interlocked.Increment(ref pendingReloads);
         try
         {
@@ -207,13 +213,18 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         StopTransferUpdates();
         Selection.ClearSelectedItem();
         pages = null;
+        showingTransfers = Filters.SelectedFilter == HistoryFilterType.Transferring;
         Rows.Clear();
         if (window is null)
             return;
         window.ScrollToTop();
-        var transfersOnly = Filters.SelectedFilter == HistoryFilterType.Transferring;
-        await StartTransferUpdatesAsync(transfersOnly, token);
-        if (!transfersOnly)
+        await StartTransferUpdatesAsync(token);
+        if (showingTransfers)
+        {
+            token.ThrowIfCancellationRequested();
+            Selection.SetFilterSelectionAvailable(true);
+        }
+        else
             await LoadPagesAsync(token);
     }
 
@@ -232,7 +243,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     internal void RecordUpdated(HistoryRecordVM row)
     {
         Selection.ApplySelectionToRecord(row);
-        if (Filters.SelectedFilter == HistoryFilterType.Transferring)
+        if (showingTransfers)
             Rows.Mutable.FirstOrDefault(item => item == row)?.Update(row);
         else
             pages?.Update(row);
@@ -282,13 +293,13 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         transferFeed = null;
     }
 
-    private async Task StartTransferUpdatesAsync(bool transfersOnly, CancellationToken token)
+    private async Task StartTransferUpdatesAsync(CancellationToken token)
     {
         transferFeed = Transfers.CreateFeed(ApplyTransferAsync, logger);
-        IsLoadingLocal = transfersOnly;
+        IsLoadingLocal = showingTransfers;
         try
         {
-            await transferFeed.StartAsync(transfersOnly, token);
+            await transferFeed.StartAsync(showingTransfers, token);
             Transfers.RefreshActiveCount();
         }
         catch
@@ -306,7 +317,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
     {
         Transfers.RefreshActiveCount();
         var row = Rows.UpdateTransfer(task, out var key);
-        if (Filters.SelectedFilter != HistoryFilterType.Transferring)
+        if (!showingTransfers)
             return;
         if (row is not null)
         {
@@ -315,15 +326,19 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
             return;
         }
 
-        if (!task.IsActive || key is not { } id)
-            return;
+        if (task.IsActive && key is { } id)
+            await AddTransferRowAsync(task, id, token);
+    }
+
+    private async Task AddTransferRowAsync(TransferTask task, HistoryRecordKey id, CancellationToken token)
+    {
         var record = await historyManager.GetHistoryRecord(id.Hash, id.Type, token)
             ?? await HistoryManager.ToRemoteHistoryRecord(task.Profile, token);
         token.ThrowIfCancellationRequested();
         if (!task.IsActive)
             return;
 
-        row = new HistoryRecordVM(record) { SortByLastAccessed = Filters.SortByLastAccessed };
+        var row = new HistoryRecordVM(record) { SortByLastAccessed = Filters.SortByLastAccessed };
         row.UpdateFromTask(task);
         Selection.ApplySelectionToRecord(row);
         Rows.Mutable.Add(row);

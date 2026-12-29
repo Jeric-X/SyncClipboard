@@ -322,6 +322,87 @@ public class HistoryShortcutSettingTests
     }
 
     [TestMethod]
+    [DataRow(Key.Equal, "Ctrl+=")]
+    [DataRow(Key.Minus, "Ctrl+-")]
+    public async Task ZoomPrefix_EditAndResetReportTheFullDefaultKeyBoundToARecord(Key key, string expected)
+    {
+        config.SetConfig(new HistoryShortcutConfig
+        {
+            Shortcuts = { [HistoryShortcutAction.ZoomPrefix] = new Hotkey(Key.Alt) },
+            RecordShortcuts = [new(new(default, "image"), new Hotkey(Key.Ctrl, key))]
+        });
+        var before = config.GetConfig<HistoryShortcutConfig>();
+        var zoom = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.ZoomPrefix);
+
+        viewModel.BeginEditShortcut(zoom);
+        viewModel.EditingShortcut = new Hotkey(Key.Ctrl);
+        Assert.IsFalse(viewModel.SaveShortcutCommand.CanExecute(null));
+        Assert.AreEqual(string.Format(Strings.HistoryShortcutConflict, expected, Strings.HistoryRecordPasteBinding),
+            viewModel.ShortcutErrorMessage);
+
+        await viewModel.ResetShortcutCommand.ExecuteAsync(zoom);
+
+        Assert.AreEqual(before, config.GetConfig<HistoryShortcutConfig>());
+        dialog.Verify(service => service.ShowMessageAsync(Strings.ResetToDefault,
+            string.Format(Strings.HistoryShortcutResetConflict, expected, Strings.HistoryRecordPasteBinding)), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task ResetZoomPrefix_BlocksAnActionConflictUntilBothBindingsAreResetTogether()
+    {
+        var keys = new Hotkey(Key.Ctrl, Key.Minus);
+        config.SetConfig(new HistoryShortcutConfig
+        {
+            Shortcuts =
+            {
+                [HistoryShortcutAction.ZoomPrefix] = new Hotkey(Key.Alt),
+                [HistoryShortcutAction.Search] = keys
+            }
+        });
+        var zoom = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.ZoomPrefix);
+
+        await viewModel.ResetShortcutCommand.ExecuteAsync(zoom);
+
+        Assert.AreEqual(new Hotkey(Key.Alt), zoom.Hotkey);
+        Assert.AreEqual(HistoryShortcutAction.Search, config.GetConfig<HistoryShortcutConfig>().Match(keys));
+        dialog.Verify(service => service.ShowMessageAsync(Strings.ResetToDefault,
+            string.Format(Strings.HistoryShortcutResetConflict, "Ctrl+-", Strings.HistoryShortcutSearch)), Times.Once);
+
+        dialog.Setup(service => service.ShowConfirmationAsync(Strings.ResetAllHistoryKeyboardShortcuts,
+            Strings.ResetAllHistoryKeyboardShortcutsConfirmMessage)).ReturnsAsync(true);
+        await viewModel.ResetHistoryShortcutsCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, config.GetConfig<HistoryShortcutConfig>().Match(keys));
+    }
+
+    [TestMethod]
+    public async Task ResetZoomPrefix_PreservesExplicitBindingsOnAlternativeKeys()
+    {
+        var plus = new Hotkey(Key.Ctrl, Key.Shift, Key.Equal);
+        var subtract = new Hotkey(Key.Ctrl, Key.Subtract);
+        config.SetConfig(new HistoryShortcutConfig
+        {
+            Shortcuts =
+            {
+                [HistoryShortcutAction.ZoomPrefix] = new Hotkey(Key.Alt),
+                [HistoryShortcutAction.Search] = plus
+            },
+            RecordShortcuts = [new(new(default, "image"), subtract)]
+        });
+        var zoom = viewModel.ShortcutSettings.Single(row => row.Action == HistoryShortcutAction.ZoomPrefix);
+
+        await viewModel.ResetShortcutCommand.ExecuteAsync(zoom);
+
+        var saved = config.GetConfig<HistoryShortcutConfig>();
+        Assert.AreEqual(HistoryShortcutAction.ZoomIn, saved.Match(new Hotkey(Key.Ctrl, Key.Equal)));
+        Assert.AreEqual(HistoryShortcutAction.ZoomOut, saved.Match(new Hotkey(Key.Ctrl, Key.Minus)));
+        Assert.AreEqual(HistoryShortcutAction.Search, saved.Match(plus));
+        Assert.AreEqual(subtract, saved.RecordShortcuts.Single().Hotkey);
+        Assert.IsNull(saved.Match(subtract));
+        dialog.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
     public async Task ResetAllKeyboardShortcuts_PreservesBindingsWhenARecordUsesTheDefaultZoomKey()
     {
         var keys = HistoryShortcutConfig.GetDefault(HistoryShortcutAction.ZoomIn);

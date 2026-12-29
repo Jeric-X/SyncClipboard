@@ -239,7 +239,7 @@ public class HistoryGalleryTests
             var count = 0;
             foreach (var tag in Descendants<HistoryFilterButton>(tags))
             {
-                var y = tag.TransformToVisual(scroll).TransformPoint(default).Y + tag.ActualHeight / 2;
+                var y = tag.TransformToVisual(scroll).TransformPoint(default).Y + (tag.ActualHeight / 2);
                 if (y < 0 || y >= scroll.ActualHeight)
                     continue;
                 Assert.IsFalse(Draggable(tag), tag.Content.ToString());

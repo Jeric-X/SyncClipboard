@@ -21,8 +21,10 @@ public partial class HistoryViewModel
         }
 
         // Clamp the row first so pressing Up or Down at an edge keeps the current column.
-        var row = Math.Clamp(index / columns + direction, 0, (count - 1) / columns);
-        ScrollTo(Math.Min(row * columns + index % columns, count - 1));
+        var (row, column) = Math.DivRem(index, columns);
+        var targetRow = Math.Clamp(row + direction, 0, (count - 1) / columns);
+        var rowStart = targetRow * columns;
+        ScrollTo(Math.Min(rowStart + column, count - 1));
     }
 
     [RelayCommand]
@@ -142,6 +144,11 @@ public partial class HistoryViewModel
         if (!Selection.IsMultiSelecting && Filters.SelectedFilter != HistoryFilterType.Transferring && TryStartQuickAction(config, hotkey))
             return true;
 
+        return TryNavigateGalleryHorizontally(hotkey);
+    }
+
+    private bool TryNavigateGalleryHorizontally(Hotkey hotkey)
+    {
         if (hotkey.Keys is not [Key.Left or Key.Right] || !ShowImageGallery || window.IsEditingSearch)
             return false;
 

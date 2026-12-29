@@ -579,28 +579,43 @@ public class HistoryViewModelPagingTests
     }
 
     [TestMethod]
-    public async Task TransferListStaysLoadingUntilTheInitialRowsAreVisible()
+    [DataRow(0)]
+    [DataRow(1)]
+    public async Task TransferListStaysLoadingUntilTheInitialRowsAreVisible(int loadedRows)
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
         var queue = fixture.PauseTransfers();
-        await queue.EnqueueUpload(new TextProfile("upload"), ct: token);
+        string[] uploads = ["upload", "second upload"];
+        foreach (var text in uploads)
+            await queue.EnqueueUpload(new TextProfile(text), ct: token);
         fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
         var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task>>())).Returns<Func<Task>>(async apply =>
         {
-            pending.TrySetResult();
-            await resume.Task;
+            if (fixture.Records.Count == loadedRows)
+            {
+                pending.TrySetResult();
+                await resume.Task;
+            }
             await apply();
         });
 
+        var selection = fixture.ViewModel.Selection;
         var reload = fixture.ReloadAsync();
         try
         {
             await pending.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
             Assert.IsTrue(fixture.ViewModel.Browser.IsLoading);
             Assert.IsFalse(fixture.ViewModel.Browser.IsEmpty);
+            Assert.IsFalse(selection.ToggleCurrentFilterSelectionCommand.CanExecute(null));
+            if (loadedRows == 1)
+            {
+                selection.EnterMultiSelect(fixture.Records.Single());
+                await selection.SetCurrentFilterSelectionAsync(false);
+                Assert.AreEqual(1, selection.SelectedHistoryCount);
+            }
         }
         finally
         {
@@ -608,7 +623,14 @@ public class HistoryViewModelPagingTests
             await reload.WaitAsync(TimeSpan.FromSeconds(5), token);
         }
         Assert.IsFalse(fixture.ViewModel.Browser.IsLoading);
-        Assert.AreEqual("upload", fixture.Records.Single().Text);
+        CollectionAssert.AreEquivalent(uploads, fixture.Records.Select(row => row.Text).ToArray());
+        Assert.AreEqual(loadedRows, selection.SelectedInCurrentFilterCount);
+        Assert.IsTrue(selection.ToggleCurrentFilterSelectionCommand.CanExecute(null));
+        if (!selection.IsMultiSelecting)
+            selection.EnterMultiSelect(fixture.Records[0]);
+        await selection.ToggleCurrentFilterSelectionCommand.ExecuteAsync(null);
+        Assert.AreEqual(2, selection.SelectedHistoryCount);
+        Assert.IsTrue(selection.IsCurrentFilterFullySelected);
     }
 
     [TestMethod]

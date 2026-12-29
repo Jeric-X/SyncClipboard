@@ -194,10 +194,13 @@ public class HistoryMultiSelectionTests
     {
         var token = TestContext.CancellationTokenSource.Token;
         await using var fixture = await Fixture.CreateAsync(token);
-        await fixture.LoadAsync();
+        var queue = fixture.PauseTransfers();
+        await queue.EnqueueUpload(new TextProfile("upload"), ct: token);
+        fixture.Logger.Invocations.Clear();
+        fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
+        await fixture.ReloadAsync();
         var model = fixture.ViewModel;
-        model.Selection.EnterMultiSelect(model.Browser.HistoryItems[0]);
-        await model.Selection.SetCurrentFilterSelectionAsync(true);
+        model.Selection.EnterMultiSelect(fixture.Records.Single());
 
         fixture.SetFilterWithoutReload(HistoryFilterType.Image);
         await fixture.DatabaseLock.WaitAsync(token);
@@ -214,7 +217,7 @@ public class HistoryMultiSelectionTests
             await pending.WaitAsync(TimeSpan.FromSeconds(5), token);
         }
 
-        Assert.AreEqual(20, model.Selection.SelectedInCurrentFilterCount);
+        Assert.AreEqual(1, model.Selection.SelectedInCurrentFilterCount);
         Assert.IsTrue(model.Selection.IsCurrentFilterFullySelected);
         fixture.Logger.VerifyNoOtherCalls();
     }

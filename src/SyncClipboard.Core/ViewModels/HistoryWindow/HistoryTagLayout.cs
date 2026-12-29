@@ -33,7 +33,7 @@ public sealed class HistoryTagLayout
             if (y <= maximum + Tolerance)
                 lastRow = rows.Count - 1;
         }
-        cells.Add(new(tag, x + width / 2, y, bottom, rows.Count - 1));
+        cells.Add(new(tag, x + (width / 2), y, bottom, rows.Count - 1));
     }
 
     public (bool CanExpand, double MaxHeight) Measure(bool expanded)

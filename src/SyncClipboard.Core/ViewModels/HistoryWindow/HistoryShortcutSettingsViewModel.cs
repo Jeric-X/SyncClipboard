@@ -74,8 +74,8 @@ public sealed partial class HistoryShortcutSettingsViewModel : ObservableObject,
 
     private void ValidateEditingShortcut()
     {
-        var (error, conflictingAction) = _current.Validate(_editingAction, EditingShortcut);
-        ShortcutErrorMessage = HistoryShortcutDescriptions.GetErrorMessage(EditingShortcut, error, conflictingAction);
+        var (error, conflictingAction) = _current.Validate(_editingAction, EditingShortcut, out var hotkey);
+        ShortcutErrorMessage = HistoryShortcutDescriptions.GetErrorMessage(hotkey, error, conflictingAction);
     }
 
     [RelayCommand(CanExecute = nameof(CanSaveShortcut))]
@@ -120,12 +120,12 @@ public sealed partial class HistoryShortcutSettingsViewModel : ObservableObject,
         if (config.GetShortcut(setting.Action) == defaultHotkey)
             return;
 
-        var (error, conflictingAction) = config.Validate(setting.Action, defaultHotkey);
+        var (error, conflictingAction) = config.Validate(setting.Action, defaultHotkey, out var hotkey);
         if (error != HistoryShortcutError.None)
         {
             var conflictingName = conflictingAction.HasValue
                 ? HistoryShortcutDescriptions.GetActionName(conflictingAction.Value) : Strings.HistoryRecordPasteBinding;
-            var keys = HistoryShortcutDescriptions.Format(defaultHotkey);
+            var keys = HistoryShortcutDescriptions.Format(hotkey);
             await _dialog.ShowMessageAsync(Strings.ResetToDefault,
                 string.Format(Strings.HistoryShortcutResetConflict, keys, conflictingName));
             return;

@@ -29,13 +29,16 @@ public class HistoryViewModelSelectionTests
     }
 
     [TestMethod]
-    public async Task ReloadWaitsForCanceledPageBeforeResettingTheList()
+    public async Task SwitchingToTransfersCannotSelectOldRowsWhileWaitingForACanceledPage()
     {
         await using var fixture = await Fixture.CreateAsync(Token);
         await fixture.LoadAsync();
         var browser = fixture.ViewModel.Browser;
         var first = fixture.Records[0];
-        fixture.SetFilterWithoutReload(HistoryFilterType.Transferring);
+        var selection = fixture.ViewModel.Selection;
+        selection.EnterMultiSelect(first);
+        var reloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        browser.ReloadFinished += () => reloaded.TrySetResult();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken pageToken = default;
         var page = browser.Loader.Run(token =>
@@ -44,19 +47,25 @@ public class HistoryViewModelSelectionTests
             return release.Task;
         });
 
-        var reload = browser.Reload();
+        fixture.ViewModel.Filters.Categories.ShowTransfersCommand.Execute(null);
         try
         {
             Assert.IsTrue(pageToken.IsCancellationRequested);
-            Assert.IsFalse(reload.IsCompleted);
+            Assert.IsFalse(reloaded.Task.IsCompleted);
             Assert.AreSame(first, fixture.Records[0]);
+            await selection.SetCurrentFilterSelectionAsync(true);
+            CollectionAssert.AreEqual(new[] { first.Key }, selection.GetTagEditSelection());
+            Assert.IsFalse(selection.ToggleCurrentFilterSelectionCommand.CanExecute(null));
+            Assert.AreEqual(0, selection.SelectedInCurrentFilterCount);
         }
         finally
         {
             release.TrySetResult();
-            await Task.WhenAll(page, reload).WaitAsync(Timeout, Token);
+            await Task.WhenAll(page, reloaded.Task).WaitAsync(Timeout, Token);
         }
         Assert.IsEmpty(fixture.Records);
+        CollectionAssert.AreEqual(new[] { first.Key }, selection.GetTagEditSelection());
+        Assert.AreEqual(0, selection.SelectedInCurrentFilterCount);
         fixture.Logger.VerifyNoOtherCalls();
     }
 

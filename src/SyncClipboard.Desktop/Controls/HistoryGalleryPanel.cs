@@ -15,7 +15,8 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
     public const double CaptionHeight = 46;
     public const double TileHeight = ThumbnailHeight + CaptionHeight;
     // Each side has the tile margin (3) and ListBoxItem margin (4).
-    private const double RowHeight = TileHeight + 2 * (3 + 4);
+    private const double VerticalMargins = 2 * (3 + 4);
+    private const double RowHeight = TileHeight + VerticalMargins;
     private const double MinimumColumnWidth = 164;
 
     // The widest single column is just below the point where a second column fits.
@@ -43,7 +44,11 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
     private static (int First, int End) Rows(Rect viewport) =>
         (Math.Max(0, (int)Math.Floor((viewport.Top - viewport.Height) / RowHeight)), EndRow(viewport.Top, viewport.Height));
 
-    private static int EndRow(double offset, double height) => Math.Max(1, (int)Math.Ceiling((offset + 2 * height) / RowHeight));
+    private static int EndRow(double offset, double height)
+    {
+        var prefetchHeight = 2 * height;
+        return Math.Max(1, (int)Math.Ceiling((offset + prefetchHeight) / RowHeight));
+    }
 
     internal int GetPrefetchItemCount(double offset, double height) => EndRow(offset, height) * _columns;
 
@@ -108,8 +113,8 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
         var generator = ItemContainerGenerator!;
         var spare = RetainVisibleTiles(pending);
         // On a large scroll jump, start loading visible rows before the surrounding rows.
-        var centerRow = _viewport.Center.Y / RowHeight - 0.5;
-        foreach (var (item, index) in pending.OrderBy(pair => Math.Abs(pair.Value / _columns - centerRow)))
+        var centerRow = (_viewport.Center.Y / RowHeight) - 0.5;
+        foreach (var (item, index) in pending.OrderBy(pair => Math.Abs(RowIndex(pair.Value) - centerRow)))
         {
             generator.NeedsContainer(item, index, out var key);
             var reuse = key is not null && spare.TryPeek(out var next) && Equals(next.RecycleKey, key);
@@ -126,10 +131,13 @@ public sealed class HistoryGalleryPanel : VirtualizingPanel
             RemoveInternalChild(tile.Container);
     }
 
+    private int RowIndex(int index) => index / _columns;
+
     private Rect Cell(int index, double width)
     {
         var columnWidth = width / _columns;
-        return new Rect(index % _columns * columnWidth, index / _columns * RowHeight, columnWidth, RowHeight);
+        var column = index % _columns;
+        return new Rect(column * columnWidth, RowIndex(index) * RowHeight, columnWidth, RowHeight);
     }
 
     protected override Size ArrangeOverride(Size finalSize)

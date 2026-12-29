@@ -117,7 +117,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
             ClearSelectedItem();
 
         // Paging changes which instances are visible, never the database-wide counts.
-        if (filters.SelectedFilter == HistoryFilterType.Transferring)
+        if (CanSelectCurrentFilter && filters.SelectedFilter == HistoryFilterType.Transferring)
             RequestSelectionSummaryRefresh();
 
         if (e.Action != NotifyCollectionChangedAction.Add || items.Count != 1)
@@ -233,8 +233,23 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
         UserSelectionChanged();
     }
 
+    private bool CanSelectCurrentFilter { get; set; } = true;
+
+    internal void SetFilterSelectionAvailable(bool available)
+    {
+        if (CanSelectCurrentFilter != available)
+        {
+            CanSelectCurrentFilter = available;
+            ToggleCurrentFilterSelectionCommand.NotifyCanExecuteChanged();
+        }
+        RequestSelectionSummaryRefresh();
+    }
+
     public async Task SetCurrentFilterSelectionAsync(bool select)
     {
+        if (!CanSelectCurrentFilter)
+            return;
+
         var version = summaryVersion;
         var count = await selectedHistoryRecords.SetFilterSelectionAsync(select, GetSelectionTargetsAsync, items);
         if (count is not int total)
@@ -269,7 +284,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
         UserSelectionChanged();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSelectCurrentFilter))]
     private Task ToggleCurrentFilterSelectionAsync() => SetCurrentFilterSelectionAsync(IsCurrentFilterFullySelected != true);
 
     internal event Action? ExportOpening;
@@ -366,7 +381,7 @@ public sealed partial class HistorySelectionViewModel : ObservableObject
     internal Task RefreshSelectionSummaryAsync()
     {
         var version = ++summaryVersion;
-        if (!HasSelectedRecords)
+        if (!CanSelectCurrentFilter || !HasSelectedRecords)
             SetFilterCounts(0, 0);
         else if (filters.SelectedFilter == HistoryFilterType.Transferring)
             SetFilterCounts(items.Count, items.Count(selectedHistoryRecords.Contains));
