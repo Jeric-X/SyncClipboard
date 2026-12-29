@@ -509,7 +509,7 @@ public class HistoryTransferQueue : IDisposable
             if (task.Status == TransferTaskStatus.Failed)
                 RemoveTask(task);
         }
-        _logger.Write($"任务 {task.TaskId} 失败 (连续失败: {currentFailures}/5): {_logger.Redact(ex)}");
+        _logger.Write($"任务 {task.TaskId} 失败 (连续失败: {currentFailures}/5): {ex.Message}");
         if (currentFailures >= 5)
         {
             MarkAllQueuedTasksAsFailed();
@@ -544,7 +544,7 @@ public class HistoryTransferQueue : IDisposable
             task.CompletedTime = DateTime.Now;
             RemoveTask(task);
         }
-        _logger.Write($"任务 {task.TaskId} 因本地文件缺失失败: {_logger.Redact(ex)}");
+        _logger.Write($"任务 {task.TaskId} 因本地文件缺失失败: {ex.Message}");
         NotifyStatusChanged(task);
     }
 

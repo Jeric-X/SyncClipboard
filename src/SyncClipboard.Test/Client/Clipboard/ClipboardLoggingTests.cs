@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NativeNotification.Interface;
 using SyncClipboard.Core.Commons;
-using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -104,43 +103,15 @@ public class ClipboardLoggingTests
         var directory = Path.Combine(Env.AppDataDirectory, "file", "history", "item");
         var path = Path.Combine(directory, "private.txt");
         var meta = new ClipboardMetaInfomation { Text = path, Html = $"<a href='{path}'>", Files = [path] };
-        var error = new FileNotFoundException($"Cannot open {path}", path);
 
         var masked = logger.Redact(path);
         Assert.AreEqual(directory, Path.GetDirectoryName(masked));
         Assert.DoesNotContain("private.txt", masked);
         Assert.Contains(masked, logger.Redact(meta));
         Assert.DoesNotContain("private.txt", logger.Redact(meta));
-        Assert.DoesNotContain("private.txt", logger.Redact(error));
 
         options.LogClipboardContent = true;
         Assert.AreEqual(path, logger.Redact(path));
-    }
-
-    [TestMethod]
-    public void TransferErrorsDoNotRevealArchiveEntriesOrRemotePaths()
-    {
-        using var logger = new Logger(new LoggerOption());
-        var invalidData = new InvalidDataException("Transfer data contains a dot path segment: ../private.txt");
-        var invalidEntry = new InvalidOperationException("Transfer data is invalid with entry: /private.txt");
-        var remoteError = new RemoteServerException("Upload failed: /server/remote/private.txt");
-
-        Assert.DoesNotContain("private.txt", logger.Redact(invalidData));
-        Assert.DoesNotContain("private.txt", logger.Redact(invalidEntry));
-        Assert.DoesNotContain("private.txt", logger.Redact(remoteError));
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ImageConversionErrorsHidePathsInNestedMessages(bool logClipboardContent)
-    {
-        using var logger = new Logger(new LoggerOption { LogClipboardContent = logClipboardContent });
-        var error = new AggregateException(new Exception("Cannot read /user/private.webp"));
-
-        var message = logger.Redact(error);
-        Assert.Contains(nameof(AggregateException), message);
-        Assert.DoesNotContain("private.webp", message);
     }
 
     [TestMethod]

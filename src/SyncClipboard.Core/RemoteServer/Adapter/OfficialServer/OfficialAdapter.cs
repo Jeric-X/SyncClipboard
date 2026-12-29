@@ -553,7 +553,7 @@ public sealed class OfficialAdapter(
         }
         catch (Exception ex)
         {
-            _logger.Write($"[OFFICIAL_ADAPTER] Failed to upload history {dto.Type}/{dto.Hash}: {_logger.Redact(ex)}");
+            _logger.Write($"[OFFICIAL_ADAPTER] Failed to upload history {dto.Type}/{dto.Hash}: {ex.Message}");
             throw;
         }
     }
@@ -645,7 +645,7 @@ public sealed class OfficialAdapter(
         }
         catch (Exception ex)
         {
-            _logger.Write($"[OFFICIAL_ADAPTER] Failed to download history data for {profileId}: {_logger.Redact(ex)}");
+            _logger.Write($"[OFFICIAL_ADAPTER] Failed to download history data for {profileId}: {ex.Message}");
             throw;
         }
     }

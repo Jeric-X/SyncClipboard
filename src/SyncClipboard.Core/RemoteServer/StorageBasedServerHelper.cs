@@ -226,7 +226,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         {
             statusMessage = $"{message}\n{innerException.GetType()}: {innerException.Message}";
         }
-        _logger.Write(innerException is null ? statusMessage : $"{message}\n{_logger.Redact(innerException)}");
+        _logger.Write(statusMessage);
         _trayIcon.SetStatusString(ServerConstants.StatusName, statusMessage);
     }
 

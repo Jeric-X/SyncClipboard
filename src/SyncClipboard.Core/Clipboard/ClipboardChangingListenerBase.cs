@@ -98,8 +98,7 @@ public abstract class ClipboardChangingListenerBase : IClipboardChangingListener
         }
         catch (Exception ex)
         {
-            var logger = AppCore.Current?.Logger;
-            logger?.Write($"Clipboard handler unhandled exception {logger.Redact(ex)}\n{ex.StackTrace}");
+            AppCore.Current?.Logger.Write($"Clipboard handler unhandled exception {ex.Message}\n{ex.StackTrace}");
         }
     }
 

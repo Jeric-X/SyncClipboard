@@ -2,7 +2,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SyncClipboard.Core;
-using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.Utilities.Images;
 using Microsoft.Extensions.DependencyInjection;
 using static SyncClipboard.WinUI3.Utilities.PreviewImageProvider;
@@ -208,8 +207,7 @@ public static class PreviewImageLoader
             }
             catch (Exception ex)
             {
-                var logger = AppCore.TryGetCurrent()?.Logger;
-                logger?.Write(nameof(PreviewImageLoader), $"Failed to load preview: {logger.Redact(ex)}");
+                AppCore.TryGetCurrent()?.Logger.Write(nameof(PreviewImageLoader), $"Failed to load preview: {ex.Message}");
             }
             finally
             {
