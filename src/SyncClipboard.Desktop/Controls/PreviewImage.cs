@@ -269,7 +269,7 @@ public sealed class PreviewImage : AnimatedImage
         catch (Exception ex)
         {
             var logger = AppCore.TryGetCurrent()?.Logger;
-            logger?.Write("PreviewImage", $"Failed to load preview: {logger.Redact(ex, path)}");
+            logger?.Write("PreviewImage", $"Failed to load preview: {logger.Redact(ex)}");
         }
         finally
         {

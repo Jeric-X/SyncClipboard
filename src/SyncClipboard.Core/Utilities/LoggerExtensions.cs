@@ -23,16 +23,14 @@ public static class LoggerExtensions
     public static string Redact(this ILogger logger, string path) =>
         logger.LogClipboardContent ? path : MaskPath(path);
 
-    public static string Redact(this ILogger logger, Exception error, string? path = null)
+    public static string Redact(this ILogger logger, Exception error)
     {
-        if (logger.LogClipboardContent && !string.IsNullOrEmpty(path))
-            return error.Message;
-
-        // Without a known path we cannot distinguish excluded files or individual archive entries.
-        if (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        // File and archive errors can contain excluded paths after the clipboard flags are lost.
+        if (!logger.LogClipboardContent ||
+            error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
             return $"{error.GetType().Name} (0x{error.HResult:X8})";
 
-        return string.IsNullOrEmpty(path) ? error.Message : error.Message.Replace(path, MaskPath(path));
+        return error.Message;
     }
 
     internal static string MaskPath(string path)

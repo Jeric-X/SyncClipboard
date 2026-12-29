@@ -209,7 +209,7 @@ public static class PreviewImageLoader
             catch (Exception ex)
             {
                 var logger = AppCore.TryGetCurrent()?.Logger;
-                logger?.Write(nameof(PreviewImageLoader), $"Failed to load preview: {logger.Redact(ex, path)}");
+                logger?.Write(nameof(PreviewImageLoader), $"Failed to load preview: {logger.Redact(ex)}");
             }
             finally
             {

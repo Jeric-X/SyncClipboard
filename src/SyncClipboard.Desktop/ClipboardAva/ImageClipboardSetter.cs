@@ -49,7 +49,7 @@ internal class ImageClipboardSetter(ILogger logger) : FileClipboardSetter, IClip
         }
         catch (Exception ex)
         {
-            _ = _logger.WriteAsync(LOG_TAG, $"Failed to load image: {_logger.Redact(imagePath)}, {_logger.Redact(ex, imagePath)}");
+            _ = _logger.WriteAsync(LOG_TAG, $"Failed to load image: {_logger.Redact(imagePath)}, {_logger.Redact(ex)}");
         }
 
         if (OperatingSystem.IsLinux())

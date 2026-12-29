@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NativeNotification.Interface;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -114,18 +115,19 @@ public class ClipboardLoggingTests
 
         options.LogClipboardContent = true;
         Assert.AreEqual(path, logger.Redact(path));
-        Assert.AreEqual(error.Message, logger.Redact(error, path));
     }
 
     [TestMethod]
-    public void ArchiveErrorsDoNotRevealEntryNames()
+    public void TransferErrorsDoNotRevealArchiveEntriesOrRemotePaths()
     {
         using var logger = new Logger(new LoggerOption());
         var invalidData = new InvalidDataException("Transfer data contains a dot path segment: ../private.txt");
         var invalidEntry = new InvalidOperationException("Transfer data is invalid with entry: /private.txt");
+        var remoteError = new RemoteServerException("Upload failed: /server/remote/private.txt");
 
         Assert.DoesNotContain("private.txt", logger.Redact(invalidData));
         Assert.DoesNotContain("private.txt", logger.Redact(invalidEntry));
+        Assert.DoesNotContain("private.txt", logger.Redact(remoteError));
     }
 
     [TestMethod]
