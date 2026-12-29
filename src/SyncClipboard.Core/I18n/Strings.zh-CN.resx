@@ -472,7 +472,7 @@
     <value>在日志中隐藏剪贴板内容</value>
   </data>
   <data name="HideClipboardContentInLogsDescription" xml:space="preserve">
-    <value>关闭后，日志可能包含文本、HTML 和文件路径的预览。分享日志前请检查是否含有敏感信息。</value>
+    <value>关闭后，日志可能包含文本、HTML 和文件路径。分享日志前请检查是否含有敏感信息。</value>
   </data>
   <data name="Diagnose" xml:space="preserve">
     <value>诊断</value>
