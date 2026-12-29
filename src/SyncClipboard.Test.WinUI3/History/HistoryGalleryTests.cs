@@ -181,8 +181,8 @@ public class HistoryGalleryTests
             AssertSolid(list.Background, surface);
             AssertSolid(((Border)preview.Content).Background, surface);
             var background = (LinearGradientBrush)hover.Background;
-            Assert.AreEqual(1d, background.Opacity);
-            Assert.AreEqual(byte.MaxValue, background.GradientStops.Last().Color.A);
+            var actionOpacity = background.Opacity * background.GradientStops.Last().Color.A / byte.MaxValue;
+            Assert.AreEqual(0.85, actionOpacity, 0.005);
             Assert.IsGreaterThanOrEqualTo(background.EndPoint.X, actions.TransformToVisual(hover).TransformPoint(default).X);
         }
 
