@@ -11,13 +11,29 @@ using SyncClipboard.Shared.Profiles;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-namespace SyncClipboard.Test;
+namespace SyncClipboard.Test.Client.Clipboard;
 
 [TestClass]
 [DoNotParallelize]
 public class UploadServiceResultTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public async Task Upload_SendsTextWithoutLoggingIt()
+    {
+        const string text = "private-upload-text";
+        var fixture = new Fixture { Profile = new TextProfile(text) };
+        fixture.Logger.SetupGet(logger => logger.LogClipboardContent).Returns(true);
+        var meta = new ClipboardMetaInfomation { Text = text, ExcludeForHistory = true };
+
+        var result = await fixture.RunAsync(TestContext.CancellationTokenSource.Token, meta: meta);
+
+        Assert.IsTrue(result.Success);
+        fixture.VerifyWrites(1);
+        var messages = fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
+        Assert.DoesNotContain(text, string.Join('\n', messages));
+    }
 
     [TestMethod]
     [DataRow(false, false)]
@@ -228,6 +244,7 @@ public class UploadServiceResultTests
         public Profile Profile { get; set; } = new TextProfile("local clipboard");
         public SyncConfig Config { get; } = new() { RetryTimes = 1, IntervalTime = 0, NotifyOnManualUpload = true };
         public Mock<IRemoteClipboardServer> Server { get; } = new();
+        public Mock<ILogger> Logger { get; } = new();
         public Mock<INotification> Notification { get; } = new();
         public Mock<INotificationManager> Notifications { get; } = new();
         public int StartCount { get; private set; }
@@ -253,7 +270,7 @@ public class UploadServiceResultTests
             _download = (DownloadService)RuntimeHelpers.GetUninitializedObject(typeof(DownloadService));
             SetField(_download, "_remoteProfileCache", _previousProfile);
             _upload = (UploadService)RuntimeHelpers.GetUninitializedObject(typeof(UploadService));
-            SetField(_upload, "_logger", Mock.Of<ILogger>());
+            SetField(_upload, "_logger", Logger.Object);
             SetField(_upload, "_trayIcon", Mock.Of<ITrayIcon>());
             SetField(_upload, "_notificationManager", Notifications.Object);
             SetField(_upload, "_clipboardFactory", clipboard.Object);

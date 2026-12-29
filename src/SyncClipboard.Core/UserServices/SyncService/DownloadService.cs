@@ -270,7 +270,7 @@ public class DownloadService : Service
     private async void OnRemoteProfileChanged(object? sender, ProfileChangedEventArgs e)
     {
         var remoteProfile = e.NewProfile;
-        await _logger.WriteAsync(LOG_TAG, $"Remote profile changed: {remoteProfile}");
+        await _logger.WriteAsync(LOG_TAG, $"Remote profile changed: {remoteProfile.Type}");
 
         try
         {
@@ -455,7 +455,7 @@ public class DownloadService : Service
             if (cachedProfile is not null)
             {
                 remoteProfile = cachedProfile;
-                await _logger.WriteAsync(SERVICE_NAME, $"Loaded from cache: {cachedProfile}");
+                await _logger.WriteAsync(SERVICE_NAME, $"Loaded from cache: {cachedProfile.Type}");
             }
             else
             {
@@ -483,7 +483,7 @@ public class DownloadService : Service
         {
             await _localClipboardSetter.Set(remoteProfile, cancelToken, false);
             _localProfileCache = remoteProfile;
-            await _logger.WriteAsync(SERVICE_NAME, "Success set Local clipboard with remote profile: " + remoteProfile.ShortDisplayText);
+            await _logger.WriteAsync(SERVICE_NAME, $"Applied remote profile: {remoteProfile.Type}");
 
             await Task.Delay(TimeSpan.FromMilliseconds(50), cancelToken);   // 设置本地剪贴板可能有延迟，延迟发送事件
             if (_syncConfig.NotifyOnDownloaded)
@@ -501,7 +501,7 @@ public class DownloadService : Service
 
     private async Task DownloadFileProfileData(Profile profile, CancellationToken cancelToken)
     {
-        await _logger.WriteAsync($"Downloading: {profile.ShortDisplayText}");
+        await _logger.WriteAsync($"Downloading: {profile.Type}");
 
         for (int i = 0; i <= _syncConfig.RetryTimes; i++)
         {

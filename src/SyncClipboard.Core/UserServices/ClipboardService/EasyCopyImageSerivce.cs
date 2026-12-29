@@ -219,7 +219,7 @@ public partial class EasyCopyImageSerivce : ClipboardHander
         if (match.Success) // 是从浏览器复制的图片
         {
             TrayIcon.SetStatusString(SERVICE_NAME, "Downloading web image.");
-            await _logger.WriteAsync(LOG_TAG, "http image url: " + match.Groups["imgUrl"].Value);
+            await _logger.WriteAsync(LOG_TAG, "Downloading web image.");
 
             try
             {

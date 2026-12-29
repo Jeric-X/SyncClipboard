@@ -266,7 +266,7 @@ public class UploadService : ClipboardHander
     protected async Task<UploadResult> CheckAndUpload(
         ClipboardMetaInfomation meta, Profile profile, bool contentControl, CancellationToken token, bool notifyFailure = false)
     {
-        await _logger.WriteAsync(LOG_TAG, "New Push started, meta: " + meta);
+        await _logger.WriteAsync(LOG_TAG, $"Checking upload: {profile.Type} {_logger.Redact(meta)}");
         UploadResult result;
 
         try
@@ -359,7 +359,7 @@ public class UploadService : ClipboardHander
 
                 if (!await Profile.Same(remoteProfile, profile, cancelToken))
                 {
-                    await _logger.WriteAsync(LOG_TAG, "Start: " + profile.DisplayText);
+                    await _logger.WriteAsync(LOG_TAG, $"Uploading: {profile.Type}");
                     if (profile.HasTransferData)
                     {
                         toastReporter = new ProgressToastReporter(

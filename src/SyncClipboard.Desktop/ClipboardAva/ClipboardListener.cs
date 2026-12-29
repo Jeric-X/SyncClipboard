@@ -1,6 +1,7 @@
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Utilities;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -85,7 +86,7 @@ internal class ClipboardListener(
             {
                 ClipboardFactory.SetClipboardOwner(_meta);
                 _ = Task.Run(() => _action?.Invoke(meta));
-                _ = _logger.WriteAsync($"Clipboard changed to {meta}");
+                _ = _logger.WriteAsync($"Clipboard changed to {_logger.Redact(meta)}");
             }
         }
         catch { }

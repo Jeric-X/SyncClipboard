@@ -4,6 +4,7 @@ using ImageMagick;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Utilities;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -48,7 +49,7 @@ internal class ImageClipboardSetter(ILogger logger) : FileClipboardSetter, IClip
         }
         catch (Exception ex)
         {
-            _ = _logger.WriteAsync(LOG_TAG, $"Failed to load image: {imagePath}, {ex.Message}");
+            _ = _logger.WriteAsync(LOG_TAG, $"Failed to load image: {_logger.Redact(imagePath)}, {ex.Message}");
         }
 
         if (OperatingSystem.IsLinux())

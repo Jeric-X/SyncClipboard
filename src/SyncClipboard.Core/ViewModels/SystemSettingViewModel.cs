@@ -6,6 +6,7 @@ using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.Options;
 using SyncClipboard.Core.Utilities.Instances;
 using SyncClipboard.Core.Utilities;
 using System.Diagnostics;
@@ -26,9 +27,30 @@ public partial class SystemSettingViewModel : ObservableObject
     private bool diagnoseMode;
     partial void OnDiagnoseModeChanged(bool value) => ProgramConfig = ProgramConfig with { DiagnoseMode = value };
 
+    public bool HideClipboardContentInLogs
+    {
+        get => !ProgramConfig.LogClipboardContent;
+        set => ProgramConfig = ProgramConfig with { LogClipboardContent = !value };
+    }
+
     [ObservableProperty]
     private uint logRemainDays;
     partial void OnLogRemainDaysChanged(uint value) => ProgramConfig = ProgramConfig with { LogRemainDays = value };
+
+    [RelayCommand]
+    private async Task OpenLogFolderAsync()
+    {
+        try
+        {
+            var path = _services.GetRequiredService<LoggerOption>().Path;
+            Directory.CreateDirectory(path);
+            Sys.OpenFolderInFileManager(path);
+        }
+        catch (Exception ex)
+        {
+            await _services.GetRequiredService<IMainWindowDialog>().ShowMessageAsync(Strings.OpenLogFolder, ex.Message);
+        }
+    }
 
     [ObservableProperty]
     private uint tempFileRemainDays;
@@ -58,6 +80,7 @@ public partial class SystemSettingViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HideClipboardContentInLogs))]
     private ProgramConfig programConfig;
     partial void OnProgramConfigChanged(ProgramConfig value)
     {

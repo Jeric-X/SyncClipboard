@@ -252,6 +252,9 @@
   <data name="LogRemainDays" xml:space="preserve">
     <value>Log Remain Days</value>
   </data>
+  <data name="OpenLogFolder" xml:space="preserve">
+    <value>Open Log Folder</value>
+  </data>
   <data name="RunAtSystemStartup" xml:space="preserve">
     <value>Run at System Startup</value>
   </data>
@@ -467,6 +470,12 @@
   </data>
   <data name="DiagnoseMode" xml:space="preserve">
     <value>Diagnose Mode</value>
+  </data>
+  <data name="HideClipboardContentInLogs" xml:space="preserve">
+    <value>Hide clipboard content in logs</value>
+  </data>
+  <data name="HideClipboardContentInLogsDescription" xml:space="preserve">
+    <value>We recommend turning this off only when troubleshooting. Check for sensitive information before sharing logs.</value>
   </data>
   <data name="Diagnose" xml:space="preserve">
     <value>Diagnose</value>

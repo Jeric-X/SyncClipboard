@@ -6,6 +6,7 @@ using Amazon.S3.Model;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.Utilities;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -192,7 +193,7 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
             TotalBytesToReceive = (ulong)localStream.Length,
             End = true
         });
-        _logger.Write($"[S3] Upload completed for {fileName}");
+        _logger.Write("[S3] Upload completed.");
     }
 
     public async Task DownloadFileAsync(string fileName, string localPath, IProgress<HttpDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -243,7 +244,7 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
             TotalBytesToReceive = totalBytes,
             End = true
         });
-        _logger.Write($"[S3] Downloaded {fileName} to {localPath}");
+        _logger.Write($"[S3] Downloaded {_logger.Redact(localPath)}");
     }
 
     public async Task CleanupTempFilesAsync(CancellationToken cancellationToken = default)

@@ -65,10 +65,14 @@ namespace SyncClipboard.Core
             AccountConfigRegistry.EnsureInitialized();
             ConfigManager = serviceProvider.GetRequiredService<ConfigManager>();
             var loggerOption = serviceProvider.GetRequiredService<LoggerOption>();
-            ConfigManager.GetAndListenConfig<ProgramConfig>(config =>
+            void UpdateLoggerOptions()
             {
+                var config = ConfigManager.GetConfig<ProgramConfig>();
                 loggerOption.FlushImmediately = config.DiagnoseMode;
-            });
+                loggerOption.LogClipboardContent = config.LogClipboardContent;
+            }
+            ConfigManager.ConfigChanged += UpdateLoggerOptions;
+            UpdateLoggerOptions();
 
             _current = this;
         }

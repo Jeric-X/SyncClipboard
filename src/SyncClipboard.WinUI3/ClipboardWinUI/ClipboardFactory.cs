@@ -234,8 +234,8 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
                 return null;
         }
 
-        await Logger.WriteAsync(LOG_TAG, "Text: " + meta.Text ?? "");
         SetClipboardOwner(meta);
+        await Logger.WriteAsync(LOG_TAG, $"Read clipboard: {Logger.Redact(meta)}");
         return meta;
     }
 

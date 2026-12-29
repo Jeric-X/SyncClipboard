@@ -1,6 +1,7 @@
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.Utilities.Web;
 using System.Net;
 
@@ -113,7 +114,7 @@ public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedS
     {
         var remotePath = BuildRemoteFilePath(fileName);
         await _webDav.PutFile(remotePath, localPath, progress, cancellationToken);
-        _logger.Write($"[WEBDAV] Upload completed for {fileName}");
+        _logger.Write("[WEBDAV] Upload completed.");
     }
 
     public async Task DownloadFileAsync(string fileName, string localPath, IProgress<HttpDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -127,7 +128,7 @@ public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedS
         }
 
         await _webDav.GetFile(remotePath, localPath, progress, cancellationToken);
-        _logger.Write($"[WEBDAV] Downloaded {fileName} to {localPath}");
+        _logger.Write($"[WEBDAV] Downloaded {_logger.Redact(localPath)}");
     }
 
     private static string BuildRemoteFilePath(string fileName)

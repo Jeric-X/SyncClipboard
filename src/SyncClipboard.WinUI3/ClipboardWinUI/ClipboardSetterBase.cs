@@ -33,7 +33,8 @@ internal abstract class ClipboardSetterBase<ProfileType> : IClipboardSetter<Prof
 
     public async Task SetLocalClipboard(ClipboardMetaInfomation metaInfomation, CancellationToken ctk)
     {
-        await AppCore.Current.Logger.WriteAsync("Clip Setter", "Clipboard setted, meta: " + metaInfomation);
+        // A converted image may no longer carry the original clipboard exclusion flags.
+        await AppCore.Current.Logger.WriteAsync("Clip Setter", $"Setting clipboard: {metaInfomation}");
         var package = new DataPackage();
         await FillPackage(package, metaInfomation);
         await SetPackageToClipboard(package, ctk);

@@ -7,6 +7,7 @@ using SyncClipboard.Shared.Profiles;
 using SyncClipboard.WinUI3.ClipboardWinUI;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Streams;
 
 namespace SyncClipboard.Test.WinUI3.Clipboard;
 
@@ -61,6 +62,36 @@ public class ClipboardFactoryReadTests
         text.SetText("next copy");
         var views = new Queue<DataPackageView>([empty, text.GetView()]);
         return views.Dequeue;
+    }
+
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    [DataRow(false, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, false)]
+    public async Task CopyRead_LogsTextOnlyWhenEnabledAndNotExcluded(bool logContent, bool excluded, bool expectLogged)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinRT clipboard formats require Windows.");
+
+        using var services = CreateServices();
+        var logger = Mock.Get(services.GetRequiredService<ILogger>());
+        logger.SetupGet(value => value.LogClipboardContent).Returns(logContent);
+
+        const string text = "clipboard-privacy-test";
+        using var marker = new InMemoryRandomAccessStream();
+        var package = new DataPackage();
+        package.SetText(text);
+        if (excluded)
+            package.SetData("ExcludeClipboardContentFromMonitorProcessing", marker);
+        var factory = new ClipboardFactory(services, package.GetView);
+
+        var meta = await factory.GetMetaInfomation(TestContext.CancellationTokenSource.Token);
+
+        Assert.AreEqual(text, meta.Text);
+        Assert.AreEqual(excluded, meta.ExcludeForSync == true);
+        var messages = logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
+        Assert.AreEqual(expectLogged, messages.Any(message => message.Contains(text)));
     }
 
     private static ServiceProvider CreateServices()

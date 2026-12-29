@@ -252,6 +252,9 @@
   <data name="LogRemainDays" xml:space="preserve">
     <value>日志保留时长（日）</value>
   </data>
+  <data name="OpenLogFolder" xml:space="preserve">
+    <value>打开日志文件夹</value>
+  </data>
   <data name="RunAtSystemStartup" xml:space="preserve">
     <value>开机启动</value>
   </data>
@@ -467,6 +470,12 @@
   </data>
   <data name="DiagnoseMode" xml:space="preserve">
     <value>诊断模式</value>
+  </data>
+  <data name="HideClipboardContentInLogs" xml:space="preserve">
+    <value>在日志中隐藏剪贴板内容</value>
+  </data>
+  <data name="HideClipboardContentInLogsDescription" xml:space="preserve">
+    <value>建议仅在定位问题时关闭，分享日志前请检查是否含有敏感信息。</value>
   </data>
   <data name="Diagnose" xml:space="preserve">
     <value>诊断</value>
