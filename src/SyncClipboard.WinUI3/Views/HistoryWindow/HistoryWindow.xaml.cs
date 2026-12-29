@@ -30,6 +30,7 @@ using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
 using WinUIEx;
+using User32 = Vanara.PInvoke.User32;
 using XamlWindowSizeChangedEventArgs = Microsoft.UI.Xaml.WindowSizeChangedEventArgs;
 
 // To learn more about WinUI, the WinUI project structure,
@@ -114,6 +115,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     }
 
     private readonly HistoryViewModel _viewModel;
+    private readonly ConfigManager _configManager;
     private readonly HistoryListViewInteraction _listInteraction;
     public HistoryViewModel ViewModel => _viewModel;
     private bool _windowLoaded = false;
@@ -127,6 +129,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     public HistoryWindow(ConfigManager configManager, HistoryViewModel viewModel, ICaretPositionProvider caretPositionProvider, ILogger logger)
     {
         _viewModel = viewModel;
+        _configManager = configManager;
         _windowManager = WindowManager.Get(this);
         _caretPositionProvider = caretPositionProvider;
         _logger = logger;
@@ -391,20 +394,43 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _InfoBar.Margin = new Thickness(0, 0, 0, e.NewSize.Height * 0.2);
     }
 
-    private void Grid_KeyDown(object _, KeyRoutedEventArgs e)
+    private void Grid_KeyDown(object _, KeyRoutedEventArgs e) =>
+        e.Handled = HandleHistoryKeyDown(e.Key, e.OriginalKey, e.KeyStatus.ScanCode, GetModifiers(), e.KeyStatus.WasKeyDown);
+
+    internal bool HandleHistoryKeyDown(VirtualKey virtualKey, VirtualKey originalKey, uint scanCode, Hotkey modifiers, bool isRepeat)
     {
-        if (_viewModel.HasModalOperation || e.Key == VirtualKey.None)
-            return;
+        if (_viewModel.HasModalOperation)
+            return false;
 
-        var key = KeyboardMap.ConvertFromVirtualKey(e.Key);
+        var key = KeyboardMap.ConvertFromVirtualKey(virtualKey);
+        if (key.HasValue && _viewModel.HandleKeyPress(key.Value, modifiers, isRepeat))
+            return true;
+        if (!key.HasValue && virtualKey != VirtualKey.None)
+            _logger.Write($"WinUI3 VirtualKey '{virtualKey}' is not supported by KeyboardMap. Please add mapping for this key.");
 
-        if (!key.HasValue)
+        // An IME can mask the OEM key, or WinUI can miss the initial Ctrl press.
+        // Recover only zoom, without arming clipboard shortcuts for an untracked modifier.
+        if (modifiers.Keys is not ([Key.Ctrl] or [Key.Ctrl, Key.Shift]))
+            return false;
+        if (key is null or Key.PROCESSKEY)
         {
-            _logger.Write($"WinUI3 VirtualKey '{e.Key}' is not supported by KeyboardMap. Please add mapping for this key.");
-            return;
+            key = KeyboardMap.ConvertFromVirtualKey(originalKey);
+            if (key is null or Key.PROCESSKEY)
+                key = KeyboardMap.ConvertFromVirtualKey((VirtualKey)User32.MapVirtualKey(scanCode, User32.MAPVK.MAPVK_VSC_TO_VK));
         }
+        if (key is not (Key.Equal or Key.Minus or Key.Add or Key.Subtract))
+            return false;
 
-        e.Handled = _viewModel.HandleKeyPress(key.Value, GetModifiers(), e.KeyStatus.WasKeyDown);
+        var action = _configManager.GetConfig<HistoryShortcutConfig>().Match(new Hotkey([.. modifiers.Keys, key.Value]));
+        if (action is not (HistoryShortcutAction.ZoomIn or HistoryShortcutAction.ZoomOut))
+            return false;
+
+        var current = _viewModel.UiScalePercent;
+        var presets = HistoryViewModel.UiScaleOptions.Select(option => option.Percent);
+        _viewModel.UiScalePercent = action == HistoryShortcutAction.ZoomIn
+            ? presets.FirstOrDefault(percent => percent > current, current)
+            : presets.LastOrDefault(percent => percent < current, current);
+        return true;
     }
 
     private void Grid_KeyUp(object _, KeyRoutedEventArgs e) =>

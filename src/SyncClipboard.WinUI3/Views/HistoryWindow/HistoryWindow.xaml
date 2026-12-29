@@ -263,6 +263,7 @@
                                 </StackPanel>
                                 <Border x:Name="HoverActions"
                                         Visibility="Collapsed"
+                                        Padding="20,0,0,0"
                                         HorizontalAlignment="Right"
                                         VerticalAlignment="Stretch"
                                         Background="{ThemeResource HistoryRowActionBackground}"
@@ -271,7 +272,7 @@
                                              MaxHeight="34"
                                              StretchDirection="DownOnly"
                                              Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(local:HistoryListModeProxy.Current.IsMultiSelecting), Mode=OneWay}">
-                                        <local:RecordControlBar Margin="20,2,4,2" Record="{x:Bind}" Loaded="RecordControlBarLoaded" />
+                                        <local:RecordControlBar Margin="0,2,4,2" Record="{x:Bind}" Loaded="RecordControlBarLoaded" />
                                     </Viewbox>
                                 </Border>
                             </Grid>
