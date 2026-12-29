@@ -281,7 +281,12 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _windowManager.MinHeight = 300 * scale;
     }
 
-    private void HistoryFlyout_Opening(object? sender, object args) => _viewModel.OnPopupOpened();
+    private void HistoryFlyout_Opening(object? sender, object args)
+    {
+        if (sender is MenuFlyout menu)
+            menu.MenuFlyoutPresenterStyle ??= (Style)_HistoryWindowGrid.Resources["HistoryMenuPresenterStyle"];
+        _viewModel.OnPopupOpened();
+    }
 
     private void HistoryWindow_SizeChanged(object _, XamlWindowSizeChangedEventArgs __)
     {
@@ -499,9 +504,9 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
     private async void EditTags_Click(object _, RoutedEventArgs __) =>
         await EditTagsAsync();
 
-    private void TagContextFlyout_Opening(object sender, object _)
+    private void TagContextFlyout_Opening(object sender, object args)
     {
-        _viewModel.OnPopupOpened();
+        HistoryFlyout_Opening(sender, args);
         if (sender is not MenuFlyout flyout)
             return;
         var tag = flyout.Target?.DataContext as HistoryTagFilter;

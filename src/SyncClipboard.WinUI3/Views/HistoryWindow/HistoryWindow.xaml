@@ -24,6 +24,10 @@
               RowDefinitions="Auto,Auto,*"
               ColumnDefinitions="Auto,*">
             <Grid.Resources>
+                <Style x:Key="HistoryMenuPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+                    <Setter Property="SystemBackdrop" Value="{x:Null}" />
+                    <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
+                </Style>
                 <DataTemplate x:Key="HistoryKeycapTemplate" x:DataType="vms:HistoryKeycap">
                     <Border MinWidth="20"
                             Height="21"
@@ -935,6 +939,11 @@
                                     IsDynamicOverflowEnabled="True"
                                     OverflowButtonVisibility="Auto"
                                     Background="Transparent">
+                            <CommandBar.CommandBarOverflowPresenterStyle>
+                                <Style TargetType="CommandBarOverflowPresenter" BasedOn="{StaticResource DefaultCommandBarOverflowPresenterStyle}">
+                                    <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
+                                </Style>
+                            </CommandBar.CommandBarOverflowPresenterStyle>
                             <CommandBar.Content>
                                 <TextBlock Text="{x:Bind _viewModel.Selection.SelectionStatus, Mode=OneWay}"
                                            ToolTipService.ToolTip="{x:Bind _viewModel.Selection.SelectionStatus, Mode=OneWay}"
