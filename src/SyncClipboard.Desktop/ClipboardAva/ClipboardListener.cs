@@ -66,15 +66,14 @@ internal class ClipboardListener(
             _cts?.Dispose();
             _cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            var token = _cts.Token;
-            var currentFingerprint = await _fingerprintProvider.GetClipboardFingerprint(token);
+            var currentFingerprint = await _fingerprintProvider.GetClipboardFingerprint(_cts.Token);
 
             if (currentFingerprint is not null && currentFingerprint == _lastFingerprint)
             {
                 return;
             }
 
-            var meta = await ((ClipboardFactory)ClipboardFactory).GetMetaInfomation(currentFingerprint, token);
+            var meta = await ((ClipboardFactory)ClipboardFactory).GetMetaInfomation(currentFingerprint, _cts.Token);
             if (!meta.Empty())
             {
                 _lastFingerprint = currentFingerprint;
@@ -89,8 +88,8 @@ internal class ClipboardListener(
             {
                 ClipboardFactory.SetClipboardOwner(_meta);
                 _ = Task.Run(() => _action?.Invoke(meta));
-                var logDetails = await CanLogDetailsAsync(currentFingerprint, token);
-                _ = _logger.WriteAsync($"Clipboard changed to {meta.ToLogString(logDetails)}");
+                var diagnoseMode = config.GetConfig<ProgramConfig>().DiagnoseMode;
+                _ = _logger.WriteAsync($"Clipboard changed to {meta.ToLogString(diagnoseMode)}");
             }
         }
         catch { }
@@ -98,15 +97,5 @@ internal class ClipboardListener(
         {
             _tickSemaphore.Release();
         }
-    }
-
-    private async Task<bool> CanLogDetailsAsync(int? fingerprint, CancellationToken token)
-    {
-        // Only the macOS reader currently handles clipboard exclusion flags in Avalonia.
-        if (!OperatingSystem.IsMacOS() || fingerprint is null || !config.GetConfig<ProgramConfig>().DiagnoseMode)
-            return false;
-
-        // Formats and data are fetched in separate reads. Only log details from the same pasteboard item.
-        return fingerprint == await _fingerprintProvider.GetClipboardFingerprint(token);
     }
 }

@@ -20,15 +20,16 @@ public class UploadServiceResultTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public async Task ManualUpload_UploadsTextWithoutLoggingIt()
+    public async Task Upload_SendsTextWithoutLoggingIt()
     {
         const string text = "private-upload-text";
         var fixture = new Fixture { Profile = new TextProfile(text) };
+        var meta = new ClipboardMetaInfomation { Text = text, ExcludeForHistory = true };
 
-        await fixture.RunManualAsync(new ClipboardMetaInfomation { Text = text, ExcludeForHistory = true });
+        var result = await fixture.RunAsync(TestContext.CancellationTokenSource.Token, meta: meta);
 
+        Assert.IsTrue(result.Success);
         fixture.VerifyWrites(1);
-        Assert.AreEqual(text, fixture.Notification.Object.Message);
         var messages = fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
         Assert.DoesNotContain(text, string.Join('\n', messages));
     }
@@ -289,9 +290,9 @@ public class UploadServiceResultTests
 
         public void CancelUpload() => _upload.CancelProcess();
 
-        public Task RunManualAsync(ClipboardMetaInfomation? meta = null)
+        public Task RunManualAsync()
             => (Task)typeof(UploadService).GetMethod("QuickUploadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(_upload, [false, meta ?? new ClipboardMetaInfomation(), Profile])!;
+                .Invoke(_upload, [false, new ClipboardMetaInfomation(), Profile])!;
 
         public void VerifyWrites(int count)
             => Server.Verify(server => server.SetProfileAsync(

@@ -102,16 +102,4 @@ public class ClipboardListenerTests
 
         Assert.AreEqual(expectedText, _logs.Single().Contains(ClipboardText));
     }
-
-    [TestMethod]
-    public void DiagnoseModeOmitsTextWhenClipboardChangesBetweenFormatAndContentReads()
-    {
-        _config.SetConfig(new ProgramConfig { DiagnoseMode = true });
-        _reader.Setup(value => value.GetTextAsync(It.IsAny<CancellationToken>()))
-            .Callback(() => _currentFingerprint = 2).ReturnsAsync(ClipboardText);
-
-        _listener.TriggerClipboardChangedEvent();
-
-        Assert.DoesNotContain(ClipboardText, _logs.Single());
-    }
 }
