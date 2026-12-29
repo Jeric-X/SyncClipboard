@@ -192,7 +192,7 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
             TotalBytesToReceive = (ulong)localStream.Length,
             End = true
         });
-        _logger.Write("[S3] File upload completed");
+        _logger.Write($"[S3] Upload completed for {fileName}");
     }
 
     public async Task DownloadFileAsync(string fileName, string localPath, IProgress<HttpDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -243,7 +243,7 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
             TotalBytesToReceive = totalBytes,
             End = true
         });
-        _logger.Write("[S3] File download completed");
+        _logger.Write($"[S3] Downloaded {fileName}");
     }
 
     public async Task CleanupTempFilesAsync(CancellationToken cancellationToken = default)

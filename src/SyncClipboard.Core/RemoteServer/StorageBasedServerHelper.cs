@@ -55,7 +55,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             {
                 await FillBackRemoteProfile(profile, cancellationToken);
             }
-            _logger.Write($"[PULL] Downloaded data for {profile.Type}");
+            _logger.Write($"[PULL] Downloaded {fileName}");
             _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -300,7 +300,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
 
             var fileName = Path.GetFileName(localDataPath);
             await _serverAdapter.UploadFileAsync(fileName, localDataPath, progress, cancellationToken);
-            _logger.Write($"[PUSH] Uploaded data for {profile.Type}");
+            _logger.Write($"[PUSH] Upload completed for {fileName}");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

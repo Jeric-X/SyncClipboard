@@ -256,9 +256,9 @@ public class UploadService : ClipboardHander
         }
     }
 
-    private async Task<UploadResult> SkipUpload(string reason, string? logMessage = null)
+    private async Task<UploadResult> SkipUpload(string reason)
     {
-        await _logger.WriteAsync(LOG_TAG, logMessage ?? reason);
+        await _logger.WriteAsync(LOG_TAG, reason);
         _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, reason, false);
         return new(false, reason);
     }
@@ -290,7 +290,7 @@ public class UploadService : ClipboardHander
                 var reason = await GetContentControlSkipReasonAsync(meta, profile, token);
                 if (reason is not null)
                 {
-                    return await SkipUpload(reason, "Skipped by content control.");
+                    return await SkipUpload(reason);
                 }
             }
 
