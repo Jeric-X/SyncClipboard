@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities;
 using System;
 using System.Collections.Generic;
@@ -27,6 +28,8 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
     private readonly IThreadDispatcher _dispatcher;
     private readonly Func<DataPackageView> _getContent;
     private const string LOG_TAG = nameof(ClipboardFactory);
+    private const string HistoryPermissionFormat = "CanIncludeInClipboardHistory";
+    private const string UploadPermissionFormat = "CanUploadToCloudClipboard";
 
     internal delegate Task FormatHandler(DataPackageView ClipboardData, ClipboardMetaInfomation meta, CancellationToken ctk);
     private static readonly List<KeyValuePair<string, FormatHandler>> FormatHandlerlist =
@@ -41,8 +44,8 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
         new ("Preferred DropEffect", HanleDropEffect),
         new ("Object Descriptor", HanleObjectDescriptor),
         new ("ExcludeClipboardContentFromMonitorProcessing", HandleExclueMonitorProcessing),
-        new ("CanIncludeInClipboardHistory", HandleExclueHistory),
-        new ("CanUploadToCloudClipboard", HandleExclueUpload),
+        new (HistoryPermissionFormat, HandleExclueHistory),
+        new (UploadPermissionFormat, HandleExclueUpload),
     ];
 
     private static Task HandleExclueMonitorProcessing(DataPackageView ClipboardData, ClipboardMetaInfomation meta, CancellationToken ctk)
@@ -63,12 +66,12 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
 
     private static async Task HandleExclueHistory(DataPackageView ClipboardData, ClipboardMetaInfomation meta, CancellationToken ctk)
     {
-        meta.ExcludeForHistory |= !await HandleU32ToBool(ClipboardData, "CanIncludeInClipboardHistory", ctk);
+        meta.ExcludeForHistory |= !await HandleU32ToBool(ClipboardData, HistoryPermissionFormat, ctk);
     }
 
     private static async Task HandleExclueUpload(DataPackageView ClipboardData, ClipboardMetaInfomation meta, CancellationToken ctk)
     {
-        meta.ExcludeForSync |= !await HandleU32ToBool(ClipboardData, "CanUploadToCloudClipboard", ctk);
+        meta.ExcludeForSync |= !await HandleU32ToBool(ClipboardData, UploadPermissionFormat, ctk);
     }
 
     private static async Task<byte[]> RandomStreamToBytes(IRandomAccessStream randomStream, CancellationToken ctk)
@@ -234,8 +237,11 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
                 return null;
         }
 
-        await Logger.WriteAsync(LOG_TAG, "Text: " + meta.Text ?? "");
         SetClipboardOwner(meta);
+        // An unreadable permission flag looks the same as an explicit allowance after format retries.
+        bool logDetails = !formats.Contains(HistoryPermissionFormat) && !formats.Contains(UploadPermissionFormat) &&
+            Config.GetConfig<ProgramConfig>().DiagnoseMode;
+        await Logger.WriteAsync(LOG_TAG, $"Read clipboard: {meta.ToLogString(logDetails)}");
         return meta;
     }
 
@@ -262,7 +268,7 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
                 if (rpcFailure && changeToken.IsSuperseded)
                     return false;
 
-                await Logger.WriteAsync(LOG_TAG, ex.ToString());
+                await Logger.WriteAsync(LOG_TAG, $"{handler.Method.Name} failed: {ex.GetType().Name} (0x{ex.HResult:X8})");
                 if (i < maxAttempts - 1)
                     await Task.Delay(100, token);
 

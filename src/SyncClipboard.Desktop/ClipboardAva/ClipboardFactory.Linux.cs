@@ -68,7 +68,7 @@ internal partial class ClipboardFactory
                 }
                 catch (Exception ex) when (token.IsCancellationRequested is false)
                 {
-                    await Logger.WriteAsync(ex.Message);
+                    await Logger.WriteAsync(LOG_TAG, $"Failed to read {handlerMapping.Key}: {ex.GetType().Name}");
                     hasExcoption = true;
                 }
             }
@@ -107,7 +107,7 @@ internal partial class ClipboardFactory
         }
         catch (Exception ex) when (token.IsCancellationRequested is false)
         {
-            await Logger.WriteAsync(ex.Message);
+            await Logger.WriteAsync(LOG_TAG, $"Failed to read clipboard timestamp: {ex.GetType().Name}");
         }
     }
 
@@ -170,7 +170,7 @@ internal partial class ClipboardFactory
             }
             catch (Exception ex) when (token.IsCancellationRequested is false)
             {
-                await Logger.WriteAsync(ex.Message);
+                await Logger.WriteAsync(LOG_TAG, $"Failed to read clipboard image: {ex.GetType().Name}");
             }
         }
     }

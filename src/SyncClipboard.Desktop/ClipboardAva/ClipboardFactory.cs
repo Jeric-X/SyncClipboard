@@ -76,7 +76,7 @@ internal partial class ClipboardFactory : ClipboardFactoryBase
             }
             catch (Exception ex) when (ctk.IsCancellationRequested is false)
             {
-                await Logger.WriteAsync(ex.Message);
+                await Logger.WriteAsync(LOG_TAG, $"Failed to read clipboard: {ex.GetType().Name}");
             }
             finally
             {

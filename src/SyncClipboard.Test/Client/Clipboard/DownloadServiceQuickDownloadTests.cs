@@ -33,6 +33,19 @@ public class DownloadServiceQuickDownloadTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public async Task QuickDownload_AppliesTextWithoutWritingItToLogs()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        fixture.RemoteText = "private-download-text";
+
+        await fixture.DownloadAsync(token);
+
+        Assert.AreEqual(fixture.RemoteText, fixture.LocalText);
+        Assert.DoesNotContain(fixture.RemoteText, fixture.Log);
+    }
+
+    [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
@@ -274,6 +287,7 @@ public class DownloadServiceQuickDownloadTests
         private readonly Mock<IClipboardMoniter> _monitor = new();
         private readonly Mock<IClipboardChangingListener> _listener = new();
         private readonly Mock<ILogger> _logger = new();
+        public string Log => string.Join('\n', _logger.Invocations.SelectMany(call => call.Arguments).OfType<string>());
 
         public Mock<IStorageBasedServerAdapter> Adapter { get; } = new();
         public string RemoteText { get; set; } = "remote first";

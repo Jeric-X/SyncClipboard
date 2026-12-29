@@ -256,9 +256,9 @@ public class UploadService : ClipboardHander
         }
     }
 
-    private async Task<UploadResult> SkipUpload(string reason)
+    private async Task<UploadResult> SkipUpload(string reason, string? logMessage = null)
     {
-        await _logger.WriteAsync(LOG_TAG, reason);
+        await _logger.WriteAsync(LOG_TAG, logMessage ?? reason);
         _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, reason, false);
         return new(false, reason);
     }
@@ -266,7 +266,7 @@ public class UploadService : ClipboardHander
     protected async Task<UploadResult> CheckAndUpload(
         ClipboardMetaInfomation meta, Profile profile, bool contentControl, CancellationToken token, bool notifyFailure = false)
     {
-        await _logger.WriteAsync(LOG_TAG, "New Push started, meta: " + meta);
+        await _logger.WriteAsync(LOG_TAG, $"Checking upload: {profile.Type} {meta}");
         UploadResult result;
 
         try
@@ -290,7 +290,7 @@ public class UploadService : ClipboardHander
                 var reason = await GetContentControlSkipReasonAsync(meta, profile, token);
                 if (reason is not null)
                 {
-                    return await SkipUpload(reason);
+                    return await SkipUpload(reason, "Skipped by content control.");
                 }
             }
 
@@ -308,7 +308,7 @@ public class UploadService : ClipboardHander
         }
         catch (Exception ex)
         {
-            await _logger.WriteAsync(LOG_TAG, $"Upload failed: {ex.Message}\n{ex.StackTrace}");
+            await _logger.WriteAsync(LOG_TAG, $"Upload failed: {ex.ToLogSummary()}\n{ex.StackTrace}");
             _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, I18n.Strings.FailedToUpload + ex.Message, true);
             result = new(false, ex.Message);
         }
@@ -347,7 +347,7 @@ public class UploadService : ClipboardHander
     private async Task<UploadResult> UploadLoop(Profile profile, CancellationToken cancelToken)
     {
         string errMessage = "";
-        string? stackTrace = null;
+        string? errorSummary = null;
         for (int i = 0; i <= _syncConfig.RetryTimes; i++)
         {
             ProgressToastReporter? toastReporter = null;
@@ -359,7 +359,7 @@ public class UploadService : ClipboardHander
 
                 if (!await Profile.Same(remoteProfile, profile, cancelToken))
                 {
-                    await _logger.WriteAsync(LOG_TAG, "Start: " + profile.DisplayText);
+                    await _logger.WriteAsync(LOG_TAG, $"Uploading: {profile.Type}");
                     if (profile.HasTransferData)
                     {
                         toastReporter = new ProgressToastReporter(
@@ -388,11 +388,12 @@ public class UploadService : ClipboardHander
                 cancelToken.ThrowIfCancellationRequested();
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, string.Format(I18n.Strings.UploadFailedStatusTimeout, i + 1), true);
                 errMessage = I18n.Strings.Timeout;
+                errorSummary = errMessage;
             }
             catch (Exception ex)
             {
                 errMessage = ex.Message;
-                stackTrace = ex.StackTrace;
+                errorSummary = $"{ex.ToLogSummary()}\n{ex.StackTrace}";
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, string.Format(I18n.Strings.UploadFailedStatus, i + 1, errMessage), true);
             }
             finally
@@ -407,7 +408,7 @@ public class UploadService : ClipboardHander
         }
         var status = profile.ShortDisplayText;
         _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, $"{I18n.Strings.FailedToUpload}{status[..Math.Min(status.Length, 200)]}\n{errMessage}", true);
-        await _logger.WriteAsync(LOG_TAG, $"Upload failed after {_syncConfig.RetryTimes + 1} times, last error: {errMessage}\n{stackTrace}");
+        await _logger.WriteAsync(LOG_TAG, $"Upload failed after {_syncConfig.RetryTimes + 1} attempts: {errorSummary}");
         return new(false, errMessage);
     }
 

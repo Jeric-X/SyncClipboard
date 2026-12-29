@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Utilities;
 
 namespace SyncClipboard.Core.UserServices.ClipboardService;
 
@@ -101,7 +102,7 @@ abstract public class ClipboardHander : Service
             }
             catch (Exception ex)
             {
-                Logger.Write(LOG_TAG, $"Error: {SERVICE_NAME} {nameof(HandleClipboard)} {ex.Message}");
+                Logger.Write(LOG_TAG, $"Error: {SERVICE_NAME} {nameof(HandleClipboard)} {ex.ToLogSummary()}");
             }
         }
     }

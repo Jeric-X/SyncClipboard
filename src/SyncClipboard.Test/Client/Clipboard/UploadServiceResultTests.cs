@@ -11,13 +11,34 @@ using SyncClipboard.Shared.Profiles;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-namespace SyncClipboard.Test;
+namespace SyncClipboard.Test.Client.Clipboard;
 
 [TestClass]
 [DoNotParallelize]
 public class UploadServiceResultTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ManualUpload_DoesNotLogClipboardTextEvenWhenTheServerEchoesIt(bool fail)
+    {
+        const string text = "private-upload-text";
+        var fixture = new Fixture { Profile = new TextProfile(text) };
+        if (fail)
+        {
+            fixture.Server.Setup(server => server.SetProfileAsync(
+                It.IsAny<Profile>(), It.IsAny<IProgress<HttpDownloadProgress>?>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new IOException($"Server rejected {text}"));
+        }
+
+        await fixture.RunManualAsync(new ClipboardMetaInfomation { Text = text, ExcludeForHistory = true });
+
+        fixture.VerifyWrites(fail ? 2 : 1);
+        Assert.AreEqual(fail ? $"Server rejected {text}" : text, fixture.Notification.Object.Message);
+        Assert.DoesNotContain(text, string.Join('\n', fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>()));
+    }
 
     [TestMethod]
     [DataRow(false, false)]
@@ -228,6 +249,7 @@ public class UploadServiceResultTests
         public Profile Profile { get; set; } = new TextProfile("local clipboard");
         public SyncConfig Config { get; } = new() { RetryTimes = 1, IntervalTime = 0, NotifyOnManualUpload = true };
         public Mock<IRemoteClipboardServer> Server { get; } = new();
+        public Mock<ILogger> Logger { get; } = new();
         public Mock<INotification> Notification { get; } = new();
         public Mock<INotificationManager> Notifications { get; } = new();
         public int StartCount { get; private set; }
@@ -253,7 +275,7 @@ public class UploadServiceResultTests
             _download = (DownloadService)RuntimeHelpers.GetUninitializedObject(typeof(DownloadService));
             SetField(_download, "_remoteProfileCache", _previousProfile);
             _upload = (UploadService)RuntimeHelpers.GetUninitializedObject(typeof(UploadService));
-            SetField(_upload, "_logger", Mock.Of<ILogger>());
+            SetField(_upload, "_logger", Logger.Object);
             SetField(_upload, "_trayIcon", Mock.Of<ITrayIcon>());
             SetField(_upload, "_notificationManager", Notifications.Object);
             SetField(_upload, "_clipboardFactory", clipboard.Object);
@@ -274,9 +296,9 @@ public class UploadServiceResultTests
 
         public void CancelUpload() => _upload.CancelProcess();
 
-        public Task RunManualAsync()
+        public Task RunManualAsync(ClipboardMetaInfomation? meta = null)
             => (Task)typeof(UploadService).GetMethod("QuickUploadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(_upload, [false, new ClipboardMetaInfomation(), Profile])!;
+                .Invoke(_upload, [false, meta ?? new ClipboardMetaInfomation(), Profile])!;
 
         public void VerifyWrites(int count)
             => Server.Verify(server => server.SetProfileAsync(

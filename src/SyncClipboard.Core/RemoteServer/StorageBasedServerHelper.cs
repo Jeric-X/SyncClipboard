@@ -4,6 +4,7 @@ using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.RemoteServer.Adapter;
+using SyncClipboard.Core.Utilities;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json;
@@ -55,7 +56,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             {
                 await FillBackRemoteProfile(profile, cancellationToken);
             }
-            _logger.Write($"[PULL] Downloaded {fileName} to {dataPath}");
+            _logger.Write($"[PULL] Downloaded data for {profile.Type}");
             _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -132,7 +133,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.Write($"[PULL] Failed to backfill remote profile hash: {ex}");
+            _logger.Write($"[PULL] Failed to backfill remote profile hash: {ex.ToLogSummary()}");
         }
     }
 
@@ -225,7 +226,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         {
             statusMessage = $"{message}\n{innerException.GetType()}: {innerException.Message}";
         }
-        _logger.Write(statusMessage);
+        _logger.Write(innerException is null ? statusMessage : $"{message}: {innerException.ToLogSummary()}");
         _trayIcon.SetStatusString(ServerConstants.StatusName, statusMessage);
     }
 
@@ -273,7 +274,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             var profileDto = await profile.ToProfileDto(cancellationToken);
             await _serverAdapter.SetProfileAsync(profileDto, cancellationToken);
 
-            _logger.Write($"[PUSH] Profile metadata updated: {JsonSerializer.Serialize(profileDto)}");
+            _logger.Write($"[PUSH] Profile updated: Type={profileDto.Type} Size={profileDto.Size}");
             _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -300,7 +301,7 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
 
             var fileName = Path.GetFileName(localDataPath);
             await _serverAdapter.UploadFileAsync(fileName, localDataPath, progress, cancellationToken);
-            _logger.Write($"[PUSH] Upload completed for {fileName}");
+            _logger.Write($"[PUSH] Uploaded data for {profile.Type}");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

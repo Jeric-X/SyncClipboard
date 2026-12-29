@@ -1,19 +1,27 @@
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SyncClipboard.Core.Clipboard;
+using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Commons.ConfigMigration;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.WinUI3.ClipboardWinUI;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Streams;
 
 namespace SyncClipboard.Test.WinUI3.Clipboard;
 
 [TestClass]
 public class ClipboardFactoryReadTests
 {
+    private DirectoryInfo? _directory;
     public TestContext TestContext { get; set; } = null!;
+
+    [TestCleanup]
+    public void Cleanup() => _directory?.Delete(recursive: true);
 
     [TestMethod]
     [TestCategory("PlatformWindows")]
@@ -63,12 +71,46 @@ public class ClipboardFactoryReadTests
         return views.Dequeue;
     }
 
-    private static ServiceProvider CreateServices()
+    [TestMethod]
+    [TestCategory("PlatformWindows")]
+    [DataRow(false, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, false)]
+    public async Task CopyRead_LogsTextOnlyForNonExcludedDiagnostics(bool diagnoseMode, bool excluded, bool expectLogged)
     {
+        if (!OperatingSystem.IsWindows())
+            Assert.Inconclusive("WinRT clipboard formats require Windows.");
+
+        using var services = CreateServices();
+        if (diagnoseMode)
+            services.GetRequiredService<ConfigManager>().SetConfig(new ProgramConfig { DiagnoseMode = true });
+
+        const string text = "clipboard-privacy-test";
+        using var marker = new InMemoryRandomAccessStream();
+        var package = new DataPackage();
+        package.SetText(text);
+        if (excluded)
+            package.SetData("ExcludeClipboardContentFromMonitorProcessing", marker);
+        var factory = new ClipboardFactory(services, package.GetView);
+
+        var meta = await factory.GetMetaInfomation(TestContext.CancellationTokenSource.Token);
+
+        Assert.AreEqual(text, meta.Text);
+        Assert.AreEqual(excluded, meta.ExcludeForSync == true);
+        var logger = Mock.Get(services.GetRequiredService<ILogger>());
+        var messages = logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
+        Assert.AreEqual(expectLogged, messages.Any(message => message.Contains(text)));
+    }
+
+    private ServiceProvider CreateServices()
+    {
+        _directory = Directory.CreateTempSubdirectory("winui-clipboard-");
+        var config = new ConfigManager(Path.Combine(_directory.FullName, "config.json"), new SyncClipboardConfigUpgrader([]));
         var dispatcher = new Mock<IThreadDispatcher>();
         dispatcher.Setup(d => d.RunOnMainThreadAsync(It.IsAny<Func<Task<ClipboardMetaInfomation?>>>()))
             .Returns<Func<Task<ClipboardMetaInfomation?>>>(action => action());
         return new ServiceCollection()
+            .AddSingleton(config)
             .AddSingleton(Mock.Of<ILogger>())
             .AddSingleton(dispatcher.Object)
             .BuildServiceProvider();

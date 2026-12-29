@@ -38,7 +38,11 @@ body:
 - type: textarea
   attributes:
     label: 日志文件 | Log File
-    description: '`%AppData%\SyncClipboard\log\`(Windows), `~/Library/Application Support/SyncClipboard/log/`(macOS), `~/.config/SyncClipboard/log/`(Linux)'
+    description: |
+      日志可能包含剪贴板内容，尤其是旧版本或开启诊断模式时。请先删除敏感信息，再分享相关片段。
+      Logs may contain clipboard content, especially from older versions or when diagnostic mode is enabled. Remove sensitive information before sharing relevant excerpts.
+
+      `%AppData%\SyncClipboard\log\` (Windows), `~/Library/Application Support/SyncClipboard/log/` (macOS), `~/.config/SyncClipboard/log/` (Linux)
   validations: 
     required: false
 - type: input

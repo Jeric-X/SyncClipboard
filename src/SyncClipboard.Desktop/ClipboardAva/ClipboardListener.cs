@@ -1,6 +1,8 @@
 using SyncClipboard.Core.Clipboard;
+using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,7 +12,8 @@ namespace SyncClipboard.Desktop.ClipboardAva;
 internal class ClipboardListener(
     IClipboardFactory clipboardFactory,
     IClipboardFingerprintProvider fingerprintProvider,
-    ILogger logger) : ClipboardChangingListenerBase
+    ILogger logger,
+    ConfigManager config) : ClipboardChangingListenerBase
 {
     protected override IClipboardFactory ClipboardFactory { get; } = clipboardFactory;
     private readonly IClipboardFingerprintProvider _fingerprintProvider = fingerprintProvider;
@@ -63,14 +66,15 @@ internal class ClipboardListener(
             _cts?.Dispose();
             _cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            var currentFingerprint = await _fingerprintProvider.GetClipboardFingerprint(_cts.Token);
+            var token = _cts.Token;
+            var currentFingerprint = await _fingerprintProvider.GetClipboardFingerprint(token);
 
             if (currentFingerprint is not null && currentFingerprint == _lastFingerprint)
             {
                 return;
             }
 
-            var meta = await ((ClipboardFactory)ClipboardFactory).GetMetaInfomation(currentFingerprint, _cts.Token);
+            var meta = await ((ClipboardFactory)ClipboardFactory).GetMetaInfomation(currentFingerprint, token);
             if (!meta.Empty())
             {
                 _lastFingerprint = currentFingerprint;
@@ -85,7 +89,8 @@ internal class ClipboardListener(
             {
                 ClipboardFactory.SetClipboardOwner(_meta);
                 _ = Task.Run(() => _action?.Invoke(meta));
-                _ = _logger.WriteAsync($"Clipboard changed to {meta}");
+                var logDetails = await CanLogDetailsAsync(currentFingerprint, token);
+                _ = _logger.WriteAsync($"Clipboard changed to {meta.ToLogString(logDetails)}");
             }
         }
         catch { }
@@ -93,5 +98,15 @@ internal class ClipboardListener(
         {
             _tickSemaphore.Release();
         }
+    }
+
+    private async Task<bool> CanLogDetailsAsync(int? fingerprint, CancellationToken token)
+    {
+        // Only the macOS reader currently handles clipboard exclusion flags in Avalonia.
+        if (!OperatingSystem.IsMacOS() || fingerprint is null || !config.GetConfig<ProgramConfig>().DiagnoseMode)
+            return false;
+
+        // Formats and data are fetched in separate reads. Only log details from the same pasteboard item.
+        return fingerprint == await _fingerprintProvider.GetClipboardFingerprint(token);
     }
 }

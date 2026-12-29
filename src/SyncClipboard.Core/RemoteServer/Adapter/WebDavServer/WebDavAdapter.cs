@@ -113,7 +113,7 @@ public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedS
     {
         var remotePath = BuildRemoteFilePath(fileName);
         await _webDav.PutFile(remotePath, localPath, progress, cancellationToken);
-        _logger.Write($"[WEBDAV] Upload completed for {fileName}");
+        _logger.Write("[WEBDAV] File upload completed");
     }
 
     public async Task DownloadFileAsync(string fileName, string localPath, IProgress<HttpDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -127,7 +127,7 @@ public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedS
         }
 
         await _webDav.GetFile(remotePath, localPath, progress, cancellationToken);
-        _logger.Write($"[WEBDAV] Downloaded {fileName} to {localPath}");
+        _logger.Write("[WEBDAV] File download completed");
     }
 
     private static string BuildRemoteFilePath(string fileName)
