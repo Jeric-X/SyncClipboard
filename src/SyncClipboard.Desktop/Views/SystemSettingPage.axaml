@@ -209,9 +209,9 @@
                         <ToggleSwitch OnContent="{x:Static i18n:Strings.On}" OffContent="{x:Static i18n:Strings.Off}" IsChecked="{Binding DiagnoseMode, Mode=TwoWay}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
-                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.LogClipboardContent}" Description="{x:Static i18n:Strings.LogClipboardContentDescription}">
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.HideClipboardContentInLogs}" Description="{x:Static i18n:Strings.HideClipboardContentInLogsDescription}">
                     <ui:FASettingsExpanderItem.Footer>
-                        <ToggleSwitch OnContent="{x:Static i18n:Strings.On}" OffContent="{x:Static i18n:Strings.Off}" IsChecked="{Binding LogClipboardContent, Mode=TwoWay}" />
+                        <ToggleSwitch OnContent="{x:Static i18n:Strings.On}" OffContent="{x:Static i18n:Strings.Off}" IsChecked="{Binding HideClipboardContentInLogs, Mode=TwoWay}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
             </ui:FASettingsExpander.Items>

@@ -468,11 +468,11 @@
   <data name="DiagnoseMode" xml:space="preserve">
     <value>Diagnose Mode</value>
   </data>
-  <data name="LogClipboardContent" xml:space="preserve">
-    <value>Log clipboard content</value>
+  <data name="HideClipboardContentInLogs" xml:space="preserve">
+    <value>Hide clipboard content in logs</value>
   </data>
-  <data name="LogClipboardContentDescription" xml:space="preserve">
-    <value>Logs may include previews of text, HTML, and file paths. Check for sensitive information before sharing.</value>
+  <data name="HideClipboardContentInLogsDescription" xml:space="preserve">
+    <value>When this is off, logs may include previews of text, HTML, and file paths. Check for sensitive information before sharing logs.</value>
   </data>
   <data name="Diagnose" xml:space="preserve">
     <value>Diagnose</value>

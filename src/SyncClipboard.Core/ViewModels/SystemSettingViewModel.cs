@@ -26,9 +26,11 @@ public partial class SystemSettingViewModel : ObservableObject
     private bool diagnoseMode;
     partial void OnDiagnoseModeChanged(bool value) => ProgramConfig = ProgramConfig with { DiagnoseMode = value };
 
-    [ObservableProperty]
-    private bool logClipboardContent;
-    partial void OnLogClipboardContentChanged(bool value) => ProgramConfig = ProgramConfig with { LogClipboardContent = value };
+    public bool HideClipboardContentInLogs
+    {
+        get => !ProgramConfig.LogClipboardContent;
+        set => ProgramConfig = ProgramConfig with { LogClipboardContent = !value };
+    }
 
     [ObservableProperty]
     private uint logRemainDays;
@@ -62,6 +64,7 @@ public partial class SystemSettingViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HideClipboardContentInLogs))]
     private ProgramConfig programConfig;
     partial void OnProgramConfigChanged(ProgramConfig value)
     {
@@ -74,7 +77,6 @@ public partial class SystemSettingViewModel : ObservableObject
         LogRemainDays = value.LogRemainDays;
         TempFileRemainDays = value.TempFileRemainDays;
         DiagnoseMode = value.DiagnoseMode;
-        LogClipboardContent = value.LogClipboardContent;
         Font = value.Font;
         Language = Languages.FirstOrDefault(x => x.LocaleTag == value.Language) ?? Languages[0];
         Theme = Themes.FirstOrDefault(x => x.Key == ProgramConfig.Theme) ?? Themes[0];
@@ -201,7 +203,6 @@ public partial class SystemSettingViewModel : ObservableObject
         logRemainDays = programConfig.LogRemainDays;
         tempFileRemainDays = programConfig.TempFileRemainDays;
         diagnoseMode = programConfig.DiagnoseMode;
-        logClipboardContent = programConfig.LogClipboardContent;
 
         _configManager.GetAndListenConfig<ClipboardFactoryConfig>(LoadClipboardFactoryConfig);
 

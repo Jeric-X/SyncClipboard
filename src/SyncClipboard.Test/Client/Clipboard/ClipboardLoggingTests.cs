@@ -27,13 +27,17 @@ public class ClipboardLoggingTests
             {
                 DiagnoseMode = true
             };
+            Assert.IsTrue(settings.HideClipboardContentInLogs);
             Assert.IsFalse(config.GetConfig<ProgramConfig>().LogClipboardContent);
 
-            settings.LogClipboardContent = true;
+            settings.HideClipboardContentInLogs = false;
             settings.DiagnoseMode = false;
             var saved = new ConfigManager(path, migration.Upgrader).GetConfig<ProgramConfig>();
             Assert.IsTrue(saved.LogClipboardContent);
             Assert.IsFalse(saved.DiagnoseMode);
+
+            settings.HideClipboardContentInLogs = true;
+            Assert.IsFalse(config.GetConfig<ProgramConfig>().LogClipboardContent);
         }
         finally
         {
