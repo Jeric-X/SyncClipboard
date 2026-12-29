@@ -1,9 +1,7 @@
 # Hugeicons Free — Stroke Rounded
 
-The SVG assets in `src/SyncClipboard.Core/Assets/EmbeddedIcons/`, except for
-`history-text.svg` from SyncClipboard's mobile history view, are selected from
-the **Hugeicons Free — Stroke Rounded** icon set. They are embedded in SyncClipboard
-and used as content-type indicators.
+Some of SyncClipboard's embedded SVG icons come from the
+**Hugeicons Free — Stroke Rounded** icon set.
 
 - Source package: [`@hugeicons/core-free-icons`](https://www.npmjs.com/package/@hugeicons/core-free-icons), version 4.2.2
 - Upstream package license: [MIT](https://www.npmjs.com/package/@hugeicons/core-free-icons?activeTab=readme)
