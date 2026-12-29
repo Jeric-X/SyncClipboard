@@ -81,7 +81,7 @@ $ui.render({
                         title: "插入",
                         id: "插入Id",
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.width.equalTo(130)
                         make.left.equalTo(0)
                     }
@@ -92,7 +92,7 @@ $ui.render({
                         title: "插入并返回",
                         id: "插入并返回Id",
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.left.equalTo($("插入Id").right).offset(10)
                         make.width.equalTo(130)
                     },
@@ -104,7 +104,7 @@ $ui.render({
                         id: "freshRemoteId",
                         icon: $icon("162"),
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.left.equalTo($("插入并返回Id").right).offset(10)
                         make.right.equalTo(0)
                         make.height.equalTo($("插入Id").height)
@@ -218,7 +218,7 @@ $ui.render({
                         title: "上传本地",
                         id: "上传本地Id",
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.width.equalTo(130)
                         make.left.equalTo(0)
                     }
@@ -229,7 +229,7 @@ $ui.render({
                         title: "上传已选",
                         id: "已选Id",
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.left.equalTo($("上传本地Id").right).offset(10)
                         make.width.equalTo(130)
                     },
@@ -241,7 +241,7 @@ $ui.render({
                         id: "freshLocalId",
                         icon: $icon("162"),
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.left.equalTo($("已选Id").right).offset(10)
                         make.right.equalTo(0)
                         make.height.equalTo($("已选Id").height)
@@ -255,7 +255,7 @@ $ui.render({
                 value: 0,
                 id: "progressId"
             },
-            layout({ left, top, right, height }) {
+            layout({ left, top, height }) {
                 top.equalTo($("view5").bottom).offset(10);
                 left.right.inset(10)
                 height.equalTo(2)
@@ -278,7 +278,7 @@ $ui.render({
                     props: {
                         title: "捷径",
                     },
-                    layout: function (make, view) {
+                    layout: function (make) {
                         make.width.equalTo(130)
                         make.left.equalTo(0)
                     },
@@ -354,7 +354,7 @@ $("已选Id").whenTapped(() => {
 
 $("已选Id").addEventHandler({
     events: $UIEvent.allEvents,
-    handler: sender => {
+    handler: () => {
         $("已选textId").text = $keyboard.selectedText ? $keyboard.selectedText : ""
         $("本地labelId").text = $clipboard.text ? $clipboard.text : ""
     }

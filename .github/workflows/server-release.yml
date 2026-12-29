@@ -1,7 +1,7 @@
 name: server-release
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_call:
@@ -11,6 +11,8 @@ jobs:
     uses: ./.github/workflows/server-build.yml
 
   server-release:
+    permissions:
+      contents: write
     # Do not publish Docker images from automated development branches.
     if: ${{ !startsWith(github.ref, 'refs/heads/codex/') }}
     needs: server-build
