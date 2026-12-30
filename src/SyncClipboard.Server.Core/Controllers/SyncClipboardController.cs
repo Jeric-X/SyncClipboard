@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using SyncClipboard.Server.Core.Attributes;
 using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Hubs;
 using SyncClipboard.Server.Core.Log;
@@ -41,10 +42,17 @@ public class SyncClipboardController(
         return Ok(SyncClipboardProperty.AppVersion);
     }
 
+    [SyncRequest(requireMode: false)]
     [HttpGet("api/capabilities")]
     public ActionResult<ServerCapabilitiesDto> GetCapabilities()
     {
-        return Ok(new ServerCapabilitiesDto { HistorySync = true, HistoryTags = true, HistoryTitle = true });
+        return Ok(new ServerCapabilitiesDto
+        {
+            HistorySync = true,
+            HistoryTags = true,
+            HistoryTitle = true,
+            Encryption = _historyService?.Mode
+        });
     }
 
     [SkipRequestLogging]
@@ -57,16 +65,19 @@ public class SyncClipboardController(
     }
 
     [SkipRequestLogging]
+    [SyncRequest(requireMode: false)]
     [AcceptVerbs("PROPFIND", "MKCOL")]
     [Route("file")]
     [ApiExplorerSettings(IgnoreApi = true)]
     public IActionResult FileFolderEnsure()
     {
-        _uploads.EnsureFolder(User.GetUserId());
+        if (!_historyService.Mode.Enabled)
+            _uploads.EnsureFolder(User.GetUserId());
         return Ok();
     }
 
     [SkipRequestLogging]
+    [SyncRequest]
     [HttpDelete("file")]
     public IActionResult DeleteFileFolder(CancellationToken token)
     {
@@ -75,6 +86,7 @@ public class SyncClipboardController(
     }
 
     [SkipRequestLogging]
+    [SyncRequest]
     [HttpHead("file/{fileName}")]
     [HttpGet("file/{fileName}")]
     public async Task<IActionResult> GetFileFromFolder(string fileName, CancellationToken token)
@@ -96,6 +108,7 @@ public class SyncClipboardController(
     }
 
     [SkipRequestLogging]
+    [SyncRequest]
     [HttpPut("file/{fileName}")]
     public async Task<IActionResult> PutFileToFolder(string fileName, CancellationToken token)
     {
@@ -103,6 +116,9 @@ public class SyncClipboardController(
         {
             return BadRequest();
         }
+
+        if (_historyService.Mode.Enabled)
+            return BadRequest("Encrypted uploads must use the history endpoint.");
 
         try
         {
@@ -116,6 +132,7 @@ public class SyncClipboardController(
     }
 
     [SkipRequestLogging]
+    [SyncRequest]
     [HttpGet("SyncClipboard.json")]
     public async Task<ActionResult<ProfileDto>> GetSyncProfile(CancellationToken token)
     {
@@ -123,8 +140,27 @@ public class SyncClipboardController(
     }
 
     [SkipRequestLogging]
+    [SyncRequest]
     [HttpPut("SyncClipboard.json")]
     public async Task<IActionResult> PutSyncProfile([FromBody] ProfileDto dto, CancellationToken token)
+    {
+        if (dto is null)
+            return BadRequest("dto cannot be null");
+
+        var userId = User.GetUserId();
+        using var update = await _clipboard.LockUpdateAsync(userId, token);
+        if (!_historyService.Mode.Enabled)
+            return await PutPlainProfileAsync(userId, dto, token);
+
+        // Only the ID is supplied. A deleted record must be restored via history before it can be published.
+        if (!EncryptedPayload.IsValidId(dto.Type, dto.Hash))
+            return BadRequest("Invalid encrypted profile ID.");
+
+        var stored = await _historyService.GetEncryptedProfileAsync(userId, dto.Type, dto.Hash, token);
+        return stored is null ? NotFound() : await SaveAndNotifyCurrentProfile(stored, token);
+    }
+
+    private async Task<IActionResult> PutPlainProfileAsync(string userId, ProfileDto dto, CancellationToken token)
     {
         try
         {
@@ -135,8 +171,6 @@ public class SyncClipboardController(
             return BadRequest(ex.Message);
         }
 
-        var userId = User.GetUserId();
-        using var update = await _clipboard.LockUpdateAsync(userId, token);
         var profile = await TryReuseProfileAsync(userId, dto, token);
         if (profile is null)
         {
@@ -149,15 +183,11 @@ public class SyncClipboardController(
                 return error;
         }
 
-        await SaveAndNotifyCurrentProfile(profile, token);
-        return Ok();
+        return await SaveAndNotifyCurrentProfile(await profile.ToProfileDto(token), token);
     }
 
-    private static ProfileDto NormalizeProfile(ProfileDto? dto)
+    private static ProfileDto NormalizeProfile(ProfileDto dto)
     {
-        if (dto is null)
-            throw new ArgumentException("dto cannot be null");
-
         var transferHash = Utility.NormalizeSHA256(dto.TransferDataHash);
         if (!dto.HasData && transferHash is not null)
             throw new ArgumentException("TransferDataHash cannot be set when HasData is false");
@@ -227,12 +257,16 @@ public class SyncClipboardController(
         return null;
     }
 
-    private async Task SaveAndNotifyCurrentProfile(Profile profile, CancellationToken token)
+    private async Task<IActionResult> SaveAndNotifyCurrentProfile(ProfileDto profileDto, CancellationToken token)
     {
-        var profileDto = await profile.ToProfileDto(token);
         await _clipboard.SaveAsync(User.GetUserId(), profileDto, token);
 
-        await _hubContext.Clients.User(User.GetUserId()).RemoteProfileChanged(profileDto);
+        var client = _hubContext.Clients.User(User.GetUserId());
+        if (_historyService.Mode.Enabled)
+            await client.EncryptedProfileChanged(profileDto);
+        else
+            await client.RemoteProfileChanged(profileDto);
+        return Ok();
     }
 
     private async Task<IActionResult> GetFileInternal(string? path, CancellationToken token)

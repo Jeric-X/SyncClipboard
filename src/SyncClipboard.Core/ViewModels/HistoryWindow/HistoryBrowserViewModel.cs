@@ -179,7 +179,7 @@ public sealed partial class HistoryBrowserViewModel : ObservableObject, IDisposa
         using var guard = new ScopeGuard(() => IsRefreshing = false);
         await Filters.RefreshTagOptionsAsync();
         await Reload();
-        if (window is not null)
+        if (window is not null && !Transfers.ShowEncryptionBlock())
             _ = historyService.SyncAllAsync();
     }
 

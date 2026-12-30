@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NativeNotification.Interface;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -107,11 +108,11 @@ public class UploadService : ClipboardHander
         _serverConfig = _configManager.GetConfig<ServerConfig>();
         if (!SwitchOn)
         {
-            _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Stopped.");
+            _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Stopped.", false);
         }
         else
         {
-            _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Running.");
+            _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Running.", false);
         }
         base.Load();
     }
@@ -126,7 +127,7 @@ public class UploadService : ClipboardHander
     protected override void StopSerivce()
     {
         _remoteClipboardServerFactory.CurrentServerChanged -= OnCurrentServerChanged;
-        _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Stopped.");
+        _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Stopped.", false);
         base.StopSerivce();
     }
 
@@ -180,7 +181,7 @@ public class UploadService : ClipboardHander
     private void SetWorkingStartStatus()
     {
         _trayIcon.ShowUploadAnimation();
-        _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Uploading.");
+        _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Uploading.", false);
     }
 
     private void SetWorkingEndStatus()
@@ -225,19 +226,25 @@ public class UploadService : ClipboardHander
         }
     }
 
-    private async Task<string?> GetContentControlSkipReasonAsync(ClipboardMetaInfomation meta, Profile profile, CancellationToken token)
+    private async Task<string?> GetSkipReasonAsync(ClipboardMetaInfomation meta, Profile profile, bool contentControl, CancellationToken token)
     {
-        if (DoNotUploadWhenCut && (meta.Effects & DragDropEffects.Move) == DragDropEffects.Move)
+        if (profile is GroupProfile { ContainsRootDirectory: true })
+            return I18n.Strings.RootDirectoryNotSupported;
+        if (await IsDownloadServiceWorking(profile, token))
+            return "Skipped: Download service is working or clipboard matches the last downloaded content.";
+        if (await IsObsoleteProfile(profile, token))
+            return "Skipped: Clipboard content has changed.";
+        if (contentControl)
         {
-            return "Skipped: Cutting operation detected.";
+            if (DoNotUploadWhenCut && (meta.Effects & DragDropEffects.Move) == DragDropEffects.Move)
+                return "Skipped: Cutting operation detected.";
+            if (!_syncConfig.IgnoreExcludeForSyncSuggestion && meta.ExcludeForSync == true)
+                return "Skipped: Sensitive content marked by system.";
+            var reason = await ContentControlHelper.IsContentValid(profile, token, meta.Text);
+            if (reason != null)
+                return reason;
         }
-
-        if (!_syncConfig.IgnoreExcludeForSyncSuggestion && (meta.ExcludeForSync ?? false))
-        {
-            return "Skipped: Sensitive content marked by system.";
-        }
-
-        return await ContentControlHelper.IsContentValid(profile, token, meta.Text);
+        return profile.Type == ProfileType.Unknown ? "Skipped: Clipboard content type is not supported." : null;
     }
 
     protected override async Task HandleClipboard(ClipboardMetaInfomation meta, Profile profile, CancellationToken token)
@@ -272,32 +279,9 @@ public class UploadService : ClipboardHander
         try
         {
             token.ThrowIfCancellationRequested();
-            if (profile is GroupProfile { ContainsRootDirectory: true })
-            {
-                return await SkipUpload(I18n.Strings.RootDirectoryNotSupported);
-            }
-
-            if (await IsDownloadServiceWorking(profile, token))
-            {
-                return await SkipUpload("Skipped: Download service is working or clipboard matches the last downloaded content.");
-            }
-            if (await IsObsoleteProfile(profile, token))
-            {
-                return await SkipUpload("Skipped: Clipboard content has changed.");
-            }
-            if (contentControl)
-            {
-                var reason = await GetContentControlSkipReasonAsync(meta, profile, token);
-                if (reason is not null)
-                {
-                    return await SkipUpload(reason);
-                }
-            }
-
-            if (profile.Type == ProfileType.Unknown)
-            {
-                return await SkipUpload("Skipped: Clipboard content type is not supported.");
-            }
+            var reason = await GetSkipReasonAsync(meta, profile, contentControl, token);
+            if (reason != null)
+                return await SkipUpload(reason);
 
             result = await UploadClipboard(profile, token);
         }
@@ -305,6 +289,12 @@ public class UploadService : ClipboardHander
         {
             await _logger.WriteAsync("Upload", "Upload Canceled");
             throw;
+        }
+        catch (Exception ex) when (ex.GetBaseException() is EncryptionSyncException blocked)
+        {
+            _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, blocked.Message, true);
+            // Automatic copy events should not display a new notification on every copy.
+            return new(false, blocked.Message);
         }
         catch (Exception ex)
         {
@@ -344,60 +334,50 @@ public class UploadService : ClipboardHander
         return result;
     }
 
+    private async Task UploadIfChangedAsync(Profile profile, CancellationToken token)
+    {
+        var server = _remoteClipboardServerFactory.Current;
+        var remote = await server.GetProfileAsync(token) ?? new UnknownProfile();
+        if (await Profile.Same(remote, profile, token))
+        {
+            await _logger.WriteAsync(LOG_TAG, "Remote is same as local, won't push.");
+            return;
+        }
+
+        await _logger.WriteAsync(LOG_TAG, $"Uploading: {profile.Type}");
+        var reporter = profile.HasTransferData
+            ? new ProgressToastReporter(SERVICE_NAME_SIMPLE, profile.ShortDisplayText, I18n.Strings.UploadingFile,
+                useToast: _syncConfig.NotifyFileSyncProgress)
+            : null;
+        using var guard = new ScopeGuard(() => reporter?.CancelSicent());
+        await server.SetProfileAsync(profile, reporter, token);
+    }
+
     private async Task<UploadResult> UploadLoop(Profile profile, CancellationToken cancelToken)
     {
         string errMessage = "";
         string? stackTrace = null;
         for (int i = 0; i <= _syncConfig.RetryTimes; i++)
         {
-            ProgressToastReporter? toastReporter = null;
             try
             {
                 cancelToken.ThrowIfCancellationRequested();
-                var remoteServer = _remoteClipboardServerFactory.Current;
-                var remoteProfile = await remoteServer.GetProfileAsync(cancelToken) ?? new UnknownProfile();
-
-                if (!await Profile.Same(remoteProfile, profile, cancelToken))
-                {
-                    await _logger.WriteAsync(LOG_TAG, $"Uploading: {profile.Type}");
-                    if (profile.HasTransferData)
-                    {
-                        toastReporter = new ProgressToastReporter(
-                            SERVICE_NAME_SIMPLE,
-                            profile.ShortDisplayText,
-                            I18n.Strings.UploadingFile,
-                            useToast: _syncConfig.NotifyFileSyncProgress);
-                    }
-
-                    await remoteServer.SetProfileAsync(profile, toastReporter, cancelToken);
-                }
-                else
-                {
-                    await _logger.WriteAsync(LOG_TAG, "Remote is same as local, won't push.");
-                }
+                await UploadIfChangedAsync(profile, cancelToken);
                 cancelToken.ThrowIfCancellationRequested();
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, "Running.", false);
                 return new(true);
             }
-            catch (OperationCanceledException) when (cancelToken.IsCancellationRequested)
+            catch (TaskCanceledException) when (!cancelToken.IsCancellationRequested)
             {
-                throw;
-            }
-            catch (TaskCanceledException)
-            {
-                cancelToken.ThrowIfCancellationRequested();
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, string.Format(I18n.Strings.UploadFailedStatusTimeout, i + 1), true);
                 errMessage = I18n.Strings.Timeout;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex.GetBaseException() is not EncryptionSyncException)
             {
+                cancelToken.ThrowIfCancellationRequested();
                 errMessage = ex.Message;
                 stackTrace = ex.StackTrace;
                 _trayIcon.SetStatusString(SERVICE_NAME_SIMPLE, string.Format(I18n.Strings.UploadFailedStatus, i + 1, errMessage), true);
-            }
-            finally
-            {
-                toastReporter?.CancelSicent();
             }
 
             if (i < _syncConfig.RetryTimes)

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
@@ -82,6 +83,8 @@ public class HistoryTransferQueue : IDisposable
         // A pending background task can start immediately; execution is claimed once per task.
         _ = ExecuteTaskAsync(task);
         var status = await task.CompletionSource.Task.WaitAsync(ct);
+        if (task.Error is EncryptionSyncException blocked)
+            throw blocked;
         if (status != TransferTaskStatus.Completed)
             throw new InvalidOperationException(task.ErrorMessage ?? $"Transfer {status}");
         task.Profile.CopyTo(profile);
@@ -475,7 +478,13 @@ public class HistoryTransferQueue : IDisposable
         catch (LocalProfileDataUnavailableException ex)
         {
             if (!ct.IsCancellationRequested)
-                await FailMissingLocalDataAsync(task, ex, ct);
+                await FailLocalDataAsync(task, ex, ct);
+            return task.Status;
+        }
+        catch (Exception ex) when (ex.GetBaseException() is EncryptionSyncException blocked)
+        {
+            // Unlocking starts a new full sync. Leave the local record pending without retrying this session.
+            FinishWithoutRetry(task, blocked);
             return task.Status;
         }
         catch (Exception ex)
@@ -519,7 +528,7 @@ public class HistoryTransferQueue : IDisposable
         return task.Status;
     }
 
-    private async Task FailMissingLocalDataAsync(TransferTask task, LocalProfileDataUnavailableException ex, CancellationToken ct)
+    private async Task FailLocalDataAsync(TransferTask task, LocalProfileDataUnavailableException ex, CancellationToken ct)
     {
         if (task.Type == TransferType.Upload &&
             Profile.ParseProfileId(task.ProfileId, out var type, out var hash))
@@ -534,17 +543,24 @@ public class HistoryTransferQueue : IDisposable
                     $"任务 {task.TaskId} 标记本地文件不可用失败: {persistException.Message}");
             }
         }
+        FinishWithoutRetry(task, ex);
+        _logger.Write($"任务 {task.TaskId} 的本地文件不可用: {ex.Message}");
+    }
+
+    private void FinishWithoutRetry(TransferTask task, Exception error)
+    {
         lock (task)
         {
             if (!IsActiveTask(task))
                 return;
-            task.ErrorMessage = I18n.Strings.SourceFileMissingUnableToUpload;
+            task.Error = error;
+            task.ErrorMessage = task.Type == TransferType.Upload && error is LocalProfileDataUnavailableException
+                ? I18n.Strings.SourceFileMissingUnableToUpload : error.Message;
             task.FailureCount++;
             task.Status = TransferTaskStatus.Failed;
             task.CompletedTime = DateTime.Now;
             RemoveTask(task);
         }
-        _logger.Write($"任务 {task.TaskId} 因本地文件缺失失败: {ex.Message}");
         NotifyStatusChanged(task);
     }
 

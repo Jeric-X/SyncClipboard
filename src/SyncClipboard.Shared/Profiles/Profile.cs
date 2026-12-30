@@ -127,6 +127,15 @@ public abstract class Profile
     /// </summary>
     public abstract string? GetTransferDataSavePath(string persistentDir);
 
+    // A valid name on the sending device may be unusable on this file system.
+    // Keep the original name for history and identity until the file is needed.
+    protected string GetTransferPath(string persistentDir, string name)
+    {
+        if (string.IsNullOrEmpty(name) || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new LocalProfileDataUnavailableException("The attachment name is not valid on this device.");
+        return Path.Combine(QueryGetWorkingDir(persistentDir, Type, Hash ?? string.Empty), name);
+    }
+
     public async Task<string> GetProfileId(CancellationToken token)
     {
         return GetProfileId(Type, await GetHash(token));

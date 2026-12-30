@@ -1,6 +1,7 @@
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -164,17 +165,21 @@ namespace SyncClipboard.Core.Utilities.Web
             );
         }
 
-        public async Task<(Type? Value, string? Version)> GetJsonWithVersion<Type>(
-            string url,
-            CancellationToken? cancelToken = null)
+        internal async Task<(string Text, string? Version)> GetTextWithVersion(string url, CancellationToken? cancelToken)
         {
             using var cancellationSource = CreateRequestCancellationSource(cancelToken);
             using var response = await HttpClient.GetAsync(url, cancellationSource.Token);
             response.EnsureSuccessStatusCode();
-            var value = await response.Content.ReadFromJsonAsync<Type>(
-                SerializerOptions,
-                cancellationSource.Token);
-            return (value, response.Headers.ETag?.ToString());
+            var text = await response.Content.ReadAsStringAsync(cancellationSource.Token);
+            return (text, response.Headers.ETag?.ToString());
+        }
+
+        public async Task<(Type? Value, string? Version)> GetJsonWithVersion<Type>(
+            string url,
+            CancellationToken? cancelToken = null)
+        {
+            var (json, version) = await GetTextWithVersion(url, cancelToken);
+            return (JsonSerializer.Deserialize<Type>(json, SerializerOptions), version);
         }
 
         public async Task PutJson<Type>(string url, Type jsonContent, CancellationToken? cancelToken = null)
@@ -190,7 +195,7 @@ namespace SyncClipboard.Core.Utilities.Web
             response.EnsureSuccessStatusCode();
         }
 
-        public async Task<bool> PutJsonIfVersion<Type>(
+        public Task<bool> PutJsonIfVersion<Type>(
             string url,
             Type jsonContent,
             string? expectedVersion,
@@ -198,12 +203,23 @@ namespace SyncClipboard.Core.Utilities.Web
         {
             if (string.IsNullOrWhiteSpace(expectedVersion))
             {
-                return false;
+                return Task.FromResult(false);
             }
 
+            return PutConditionalJson(url, jsonContent, "If-Match", expectedVersion, cancelToken);
+        }
+
+        internal Task<bool> PutJsonIfAbsent<T>(string url, T value, CancellationToken token)
+        {
+            return PutConditionalJson(url, value, "If-None-Match", "*", token);
+        }
+
+        private async Task<bool> PutConditionalJson<T>(
+            string url, T jsonContent, string header, string version, CancellationToken? cancelToken)
+        {
             using var cancellationSource = CreateRequestCancellationSource(cancelToken);
             using var request = new HttpRequestMessage(HttpMethod.Put, url);
-            request.Headers.TryAddWithoutValidation("If-Match", expectedVersion);
+            request.Headers.Add(header, version);
             request.Content = JsonContent.Create(jsonContent, null, SerializerOptions);
             await request.Content.LoadIntoBufferAsync(); // avoid chunked encoding
             using var response = await HttpClient.SendAsync(request, cancellationSource.Token);
@@ -291,6 +307,21 @@ namespace SyncClipboard.Core.Utilities.Web
             using var cancellationSource = CreateRequestCancellationSource(cancelToken);
             using var res = await HttpClient.DeleteAsync(url, cancellationSource.Token);
             res.EnsureSuccessStatusCode();
+        }
+
+        internal async Task<bool> DeleteIfVersion(string url, EntityTagHeaderValue version, CancellationToken token)
+        {
+            using var cancellationSource = CreateRequestCancellationSource(token);
+            using var request = new HttpRequestMessage(HttpMethod.Delete, url);
+            request.Headers.IfMatch.Add(version);
+            using var response = await HttpClient.SendAsync(request, cancellationSource.Token);
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
+            {
+                return false;
+            }
+
+            response.EnsureSuccessStatusCode();
+            return response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK;
         }
 
         public async Task DirectoryDelete(string url, CancellationToken? cancelToken = null)

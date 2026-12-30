@@ -1,8 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.RemoteServer.Adapter;
+using SyncClipboard.Core.RemoteServer.Adapter.OfficialServer;
+using SyncClipboard.Core.RemoteServer.Adapter.S3Server;
+using SyncClipboard.Core.RemoteServer.Adapter.WebDavServer;
 
 namespace SyncClipboard.Core.RemoteServer;
 
@@ -11,6 +15,7 @@ public class RemoteClipboardServerFactory : IDisposable
     private readonly IServiceProvider _serviceProvider;
     private readonly ConfigManager _configManager;
     private readonly AccountManager _accountManager;
+    private readonly EncryptionManager? _encryption;
     private readonly ILogger _logger;
 
     private IRemoteClipboardServer? _current;
@@ -28,6 +33,7 @@ public class RemoteClipboardServerFactory : IDisposable
     public RemoteClipboardServerFactory(IServiceProvider serviceProvider)
     {
         _serviceProvider = serviceProvider;
+        _encryption = serviceProvider.GetService<EncryptionManager>();
         _configManager = _serviceProvider.GetRequiredService<ConfigManager>();
         _accountManager = _serviceProvider.GetRequiredService<AccountManager>();
         _logger = _serviceProvider.GetRequiredService<ILogger>();
@@ -36,10 +42,10 @@ public class RemoteClipboardServerFactory : IDisposable
         _syncConfig = _configManager.GetConfig<SyncConfig>();
         _configManager.ListenConfig<SyncConfig>(OnSyncConfigChanged);
 
-        ProxyManager.GlobalProxyChanged += OnProxyChanged;
+        ProxyManager.GlobalProxyChanged += RebuildServer;
     }
 
-    private void OnProxyChanged()
+    private void RebuildServer()
     {
         ServerReplacement? replacement;
         lock (_serverStateLock)
@@ -71,20 +77,24 @@ public class RemoteClipboardServerFactory : IDisposable
             }
             else if (_current is EmptyRemoteClipboardServer
                 || accountConfig.AccountType != _currentAccount?.AccountType
-                || accountConfig.AccountId != _currentAccount?.AccountId)
+                || accountConfig.AccountId != _currentAccount?.AccountId
+                || !SameConnection(config, _configDetail))
             {
                 replacement = ResetCurrentServerCore(accountConfig, config);
-            }
-            else if (!Equals(config, _configDetail))
-            {
-                _configDetail = config;
-                _currentAdapter?.SetConfig(_configDetail, _syncConfig);
-                _currentAdapter?.SetProxy(ProxyManager.CurrentProxy);
-                _current?.OnSyncConfigChanged(_syncConfig);
             }
         }
         CompleteServerReplacement(replacement);
     }
+
+    // The display name is local UI metadata. Other edits must not mutate a live adapter under queued transfers.
+    private static bool SameConnection(object config, object? previous) => previous is IAdapterConfig saved &&
+        Equals(previous, config switch
+        {
+            OfficialConfig official => official with { CustomName = saved.CustomName },
+            WebDavConfig dav => dav with { CustomName = saved.CustomName },
+            S3Config s3 => s3 with { CustomName = saved.CustomName },
+            _ => config
+        });
 
     private void OnSyncConfigChanged(SyncConfig syncConfig)
     {
@@ -104,6 +114,9 @@ public class RemoteClipboardServerFactory : IDisposable
             }
         }
     }
+
+    internal string? EncryptionBlockReason => _encryption?.State is { NeedsAction: true } state
+        ? EncryptionSyncException.DescribeBlock(state.Status, state.IsStorage) : null;
 
     public bool HasActiveServer => Current is not EmptyRemoteClipboardServer;
 
@@ -234,6 +247,20 @@ public class RemoteClipboardServerFactory : IDisposable
         _current = server;
         _currentAccount = account;
         _currentAdapter = adapter;
+        if (oldServer?.Encryption is { } previous)
+        {
+            previous.SyncChanged -= NotifyCurrentServerChanged;
+            previous.Deactivate();
+        }
+        if (server.Encryption is { } encryption)
+        {
+            encryption.Activate(account);
+            encryption.SyncChanged += NotifyCurrentServerChanged;
+        }
+        else
+        {
+            _encryption?.Disconnect();
+        }
         _configDetail = configDetail;
         return new ServerReplacement(server, oldServer);
     }
@@ -247,6 +274,8 @@ public class RemoteClipboardServerFactory : IDisposable
 
         try
         {
+            if (replacement.NewServer.Encryption is { } encryption)
+                _ = encryption.RefreshAsync();
             NotifyCurrentServerChanged();
         }
         finally
@@ -307,7 +336,13 @@ public class RemoteClipboardServerFactory : IDisposable
             }
 
             _accountManager.CurrentAccountChanged -= OnAccountChanged;
-            ProxyManager.GlobalProxyChanged -= OnProxyChanged;
+            ProxyManager.GlobalProxyChanged -= RebuildServer;
+            if (_current?.Encryption is { } encryption)
+            {
+                encryption.SyncChanged -= NotifyCurrentServerChanged;
+                encryption.Deactivate();
+            }
+            _encryption?.Disconnect();
 
             current = _current;
             _current = null;

@@ -15,6 +15,26 @@ public class OfficialAdapterAuthenticationTests
     private CancellationToken Token => TestContext.CancellationTokenSource.Token;
 
     [TestMethod]
+    public async Task ReapplyConfig_ClosingThePreviousHubDoesNotReportAConnectionFailure()
+    {
+        const string userName = "user";
+        const string password = "test-password";
+        using var host = new AuthenticationTestHost();
+        File.WriteAllText(host.LegacyPath, JsonSerializer.Serialize(new { AppSettings = new { userName, password } }));
+        await using var app = host.Configure();
+        await app.StartAsync(Token);
+        var appConfig = Mock.Of<IAppConfig>(config => config.AppStringId == "SyncClipboard" && config.AppVersion == "1.0");
+        using var adapter = new OfficialAdapter(Mock.Of<ILogger>(), appConfig);
+        var url = app.Urls.Single();
+        await ConnectAsync(adapter, url, userName, password);
+
+        var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        adapter.ServerDisconnected += _ => disconnected.TrySetResult();
+        await ConnectAsync(adapter, url, userName, password);
+        Assert.IsFalse(disconnected.Task.IsCompleted);
+    }
+
+    [TestMethod]
     [DataRow("user")]
     [DataRow("用户😀")]
     public async Task PasswordChange_RevokesConnectionAndAllowsReconnectAfterRestart(string userName)

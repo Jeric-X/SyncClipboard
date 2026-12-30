@@ -1015,9 +1015,19 @@ Shift + left click: Select a continuous range</value>
     <value>Confirm Delete</value>
   </data>
   <data name="DeleteAccountConfirmMessage" xml:space="preserve">
-    <value>Are you sure you want to delete account '{0}'?
-
-This operation cannot be undone.</value>
+    <value>Delete “{0}” from this device? Remote data will be unaffected.</value>
+  </data>
+  <data name="DeleteAccountWithKey" xml:space="preserve">
+    <value>Delete both</value>
+  </data>
+  <data name="DeleteAccountOnly" xml:space="preserve">
+    <value>Account only</value>
+  </data>
+  <data name="DeleteAccountKeyChoice" xml:space="preserve">
+    <value>You can delete the account and its local encryption key together. If you delete only the account, any saved key will remain on this device and SyncClipboard can no longer remove it.</value>
+  </data>
+  <data name="DeleteAccountFailed" xml:space="preserve">
+    <value>Could not delete “{0}”. Check access to the saved key and settings, or choose “Account only” to leave the key on this device.</value>
   </data>
   <data name="ServerAddress" xml:space="preserve">
     <value>Server Address</value>
@@ -2014,5 +2024,288 @@ Choose whether to use the default location or select another folder.</value>
   </data>
   <data name="HistoryCategoryTags" xml:space="preserve">
     <value>Tags (optional)</value>
+  </data>
+  <data name="EndToEndEncryption" xml:space="preserve">
+    <value>End-to-end encryption</value>
+  </data>
+  <data name="EncryptionActive" xml:space="preserve">
+    <value>On</value>
+  </data>
+  <data name="EncryptionNeedsSetup" xml:space="preserve">
+    <value>Set a password</value>
+  </data>
+  <data name="EncryptionNeedsPassword" xml:space="preserve">
+    <value>Password needed</value>
+  </data>
+  <data name="EncryptionLocalKey" xml:space="preserve">
+    <value>Key on this device</value>
+  </data>
+  <data name="EncryptionKeyNotInUse" xml:space="preserve">
+    <value>The saved key is not in use.</value>
+  </data>
+  <data name="EncryptionManageHint" xml:space="preserve">
+    <value>Manage encryption or reset your encryption password in a browser.</value>
+  </data>
+  <data name="EncryptionStatusMismatch" xml:space="preserve">
+    <value>Encryption settings don’t match</value>
+  </data>
+  <data name="OfficialEncryptionHint" xml:space="preserve">
+    <value>Applies to this account on this device. Clipboard and history sync pause if this setting differs from the server’s.</value>
+  </data>
+  <data name="EncryptionDisconnected" xml:space="preserve">
+    <value>Select an account and refresh to check its encryption settings.</value>
+  </data>
+  <data name="EncryptionChecking" xml:space="preserve">
+    <value>Checking encryption settings…</value>
+  </data>
+  <data name="EncryptionPlain" xml:space="preserve">
+    <value>Sync is unencrypted. To use encryption, turn it on for this account both on the server and on this device.</value>
+  </data>
+  <data name="EncryptionPlainBlocked" xml:space="preserve">
+    <value>Encryption is on here but off on the server. Enable it in your server account settings. To sync without encryption, turn it off in Edit Account Configuration.</value>
+  </data>
+  <data name="EncryptionLocalDisabled" xml:space="preserve">
+    <value>Encryption is on for this account on the server. In Edit Account Configuration, turn on end-to-end encryption and save.</value>
+  </data>
+  <data name="EncryptionSetup" xml:space="preserve">
+    <value>Set a password on one device, then enter it on your other devices. The server cannot recover it.</value>
+  </data>
+  <data name="EnableEndToEndEncryption" xml:space="preserve">
+    <value>Enable end-to-end encryption</value>
+  </data>
+  <data name="StorageEncryptionHint" xml:space="preserve">
+    <value>Use a dedicated sync folder and keep this setting the same on all devices. Changing it does not convert existing data.</value>
+  </data>
+  <data name="EncryptionStoragePlain" xml:space="preserve">
+    <value>This folder is unencrypted. To encrypt new clipboard items, turn on “Enable end-to-end encryption” in the account settings.</value>
+  </data>
+  <data name="EncryptionStatusStorageMismatch" xml:space="preserve">
+    <value>This folder is encrypted</value>
+  </data>
+  <data name="EncryptionStorageMismatch" xml:space="preserve">
+    <value>To sync with encryption, turn on “Enable end-to-end encryption” in the account settings. Clear the configuration only if no device still uses it.</value>
+  </data>
+  <data name="EncryptionStorageConfigError" xml:space="preserve">
+    <value>The remote encryption settings are unreadable. Refresh or restore the original settings first. If recovery is impossible, reset remote encryption.</value>
+  </data>
+  <data name="EncryptionStorageVerificationFailed" xml:space="preserve">
+    <value>Could not verify the encryption password. Check the password or see if another device changed the remote encryption settings.</value>
+  </data>
+  <data name="EncryptionResetStorage" xml:space="preserve">
+    <value>Reset remote encryption</value>
+  </data>
+  <data name="EncryptionConfirmResetStorage" xml:space="preserve">
+    <value>Confirm reset</value>
+  </data>
+  <data name="EncryptionResetStorageHint" xml:space="preserve">
+    <value>Enter the new encryption password twice. Resetting clears the current remote clipboard. All devices will need the new password.</value>
+  </data>
+  <data name="EncryptionResetStorageConfirm" xml:space="preserve">
+    <value>Reset remote encryption for “{0}”?
+{1}
+
+This replaces the encryption settings and clears the current remote clipboard. Existing attachments will remain in storage. The new key cannot decrypt them.
+
+Pause sync on other devices first. After the reset, enter the new password on those devices.</value>
+  </data>
+  <data name="EncryptionResetStorageChanged" xml:space="preserve">
+    <value>The remote settings changed. No reset was made. Check the current status and try again.</value>
+  </data>
+  <data name="EncryptionResetStorageNoVersion" xml:space="preserve">
+    <value>The storage service did not provide a strong ETag. The reset cannot proceed safely.</value>
+  </data>
+  <data name="EncryptionResetStorageError" xml:space="preserve">
+    <value>Could not confirm the reset. Check your connection and write permissions, then refresh and try again.</value>
+  </data>
+  <data name="EncryptionKeyCleanupFailed" xml:space="preserve">
+    <value>You can sync for this session, but cleanup of the previously saved key failed. Try removing the saved key again.</value>
+  </data>
+  <data name="EncryptionClearStorage" xml:space="preserve">
+    <value>Clear remote encryption settings</value>
+  </data>
+  <data name="EncryptionStorageUploadNoVersion" xml:space="preserve">
+    <value>This storage service did not return a strong ETag. You can read the encrypted clipboard, but cannot update it safely.</value>
+  </data>
+  <data name="EncryptionStorageUploadConflict" xml:space="preserve">
+    <value>The remote clipboard version has changed.</value>
+  </data>
+  <data name="EncryptionClearStorageConfirm" xml:space="preserve">
+    <value>Delete this file for “{0}”?
+{1}
+
+It contains the encryption settings and the current encrypted clipboard. All devices will lose these settings, and encrypted attachments may become unreadable. This action leaves attachments and the plain clipboard file in place. After you resume unencrypted sync, cleanup may delete the encrypted attachments.
+
+Stop sync on other devices first. This device will sync without encryption after you clear the settings.</value>
+  </data>
+  <data name="EncryptionClearStorageChanged" xml:space="preserve">
+    <value>The remote settings changed. Nothing was deleted. Stop syncing on other devices, refresh, and try again.</value>
+  </data>
+  <data name="EncryptionClearStorageNoVersion" xml:space="preserve">
+    <value>The storage service did not provide a strong ETag. Check the file in your storage service before deleting it manually.</value>
+  </data>
+  <data name="EncryptionClearStorageError" xml:space="preserve">
+    <value>Could not verify deletion. Check your connection and permission to delete the file, then refresh.</value>
+  </data>
+  <data name="EncryptionStorageSetup" xml:space="preserve">
+    <value>No encryption settings were found. Set an encryption password for this folder. If you need to read existing encrypted attachments, restore the original settings first. A new key cannot decrypt them.</value>
+  </data>
+  <data name="EncryptionLocked" xml:space="preserve">
+    <value>Use the encryption password you set on the first device. Your sign-in password is separate.</value>
+  </data>
+  <data name="EncryptionStoredKeyUnavailable" xml:space="preserve">
+    <value>The saved key is unavailable. Enter the encryption password manually.</value>
+  </data>
+  <data name="EncryptionUnlocked" xml:space="preserve">
+    <value>For this session only. Enter your encryption password again after quitting or switching accounts.</value>
+  </data>
+  <data name="EncryptionKeychainRemembered" xml:space="preserve">
+    <value>The key is saved in Keychain. SyncClipboard will read it at startup.</value>
+  </data>
+  <data name="EncryptionKeyringRemembered" xml:space="preserve">
+    <value>The key is saved in the system keyring. SyncClipboard will read it at startup.</value>
+  </data>
+  <data name="EncryptionWindowsRemembered" xml:space="preserve">
+    <value>Your key is saved on this PC. SyncClipboard will use it automatically at startup.</value>
+  </data>
+  <data name="EncryptionError" xml:space="preserve">
+    <value>Could not check encryption settings. Verify the server address and connection, then refresh.</value>
+  </data>
+  <data name="EncryptionAuthError" xml:space="preserve">
+    <value>Access to the encryption settings was denied. Check your sign-in credentials and account permissions.</value>
+  </data>
+  <data name="EncryptionConfigError" xml:space="preserve">
+    <value>The server returned an invalid encryption configuration. Check its version and encryption settings.</value>
+  </data>
+  <data name="EncryptionInvalidCheck" xml:space="preserve">
+    <value>The encryption verification data on the server is damaged. In the WebUI, go to “Account and security” and select “Reset” under “End-to-end encryption”. This permanently deletes all sync data for this account from the server, including the clipboard, history, and attachments.</value>
+  </data>
+  <data name="EncryptionPassword" xml:space="preserve">
+    <value>Encryption password</value>
+  </data>
+  <data name="EncryptionPasswordHint" xml:space="preserve">
+    <value>Use at least 12 characters and a password different from your sign-in password.</value>
+  </data>
+  <data name="EncryptionPasswordConfirmation" xml:space="preserve">
+    <value>Confirm encryption password</value>
+  </data>
+  <data name="EncryptionPasswordMismatch" xml:space="preserve">
+    <value>The encryption passwords do not match.</value>
+  </data>
+  <data name="EncryptionKeychainRemember" xml:space="preserve">
+    <value>Save the key in Keychain and read it automatically at startup</value>
+  </data>
+  <data name="EncryptionKeyringRemember" xml:space="preserve">
+    <value>Save the key in the system keyring and read it automatically at startup</value>
+  </data>
+  <data name="EncryptionWindowsRemember" xml:space="preserve">
+    <value>Remember the key on this PC and use it automatically at startup</value>
+  </data>
+  <data name="EncryptionUnlock" xml:space="preserve">
+    <value>Verify password</value>
+  </data>
+  <data name="EncryptionSetPassword" xml:space="preserve">
+    <value>Set encryption password</value>
+  </data>
+  <data name="EncryptionForget" xml:space="preserve">
+    <value>Remove saved key</value>
+  </data>
+  <data name="EncryptionLock" xml:space="preserve">
+    <value>Clear temporary key</value>
+  </data>
+  <data name="EncryptionForgetConfirm" xml:space="preserve">
+    <value>Remove the saved key from this device? You’ll need to enter the encryption password to resume encrypted sync. Other devices and remote data are unaffected.</value>
+  </data>
+  <data name="EncryptionForgetFailed" xml:space="preserve">
+    <value>Could not remove the saved key. Check access to your saved keys and try again.</value>
+  </data>
+  <data name="EncryptionKeychainRememberFailed" xml:space="preserve">
+    <value>Password verified, but the key could not be saved in Keychain. Enter the encryption password again after restarting.</value>
+  </data>
+  <data name="EncryptionKeyringRememberFailed" xml:space="preserve">
+    <value>Password verified, but the key could not be saved in the system keyring. Enter the encryption password again after restarting.</value>
+  </data>
+  <data name="EncryptionWindowsRememberFailed" xml:space="preserve">
+    <value>You can sync now, but the key couldn’t be saved. Enter your encryption password again the next time you start SyncClipboard.</value>
+  </data>
+  <data name="EncryptionInvalidPassword" xml:space="preserve">
+    <value>Incorrect encryption password. Check the original password, including any spaces.</value>
+  </data>
+  <data name="EncryptionPasswordRequired" xml:space="preserve">
+    <value>Enter your encryption password.</value>
+  </data>
+  <data name="EncryptionPaused" xml:space="preserve">
+    <value>Sync paused</value>
+  </data>
+  <data name="EncryptionStatusSetup" xml:space="preserve">
+    <value>Set up encryption</value>
+  </data>
+  <data name="EncryptionKeychainWaiting" xml:space="preserve">
+    <value>Waiting for Keychain access</value>
+  </data>
+  <data name="EncryptionKeyringWaiting" xml:space="preserve">
+    <value>Waiting for system keyring access</value>
+  </data>
+  <data name="EncryptionLocalKeyAccess" xml:space="preserve">
+    <value>Accessing the local key</value>
+  </data>
+  <data name="EncryptionKeychainHint" xml:space="preserve">
+    <value>Use the system prompt to allow or deny access to Keychain.</value>
+  </data>
+  <data name="EncryptionKeyringHint" xml:space="preserve">
+    <value>Use the system prompt to allow or deny access to the keyring.</value>
+  </data>
+  <data name="EncryptionLocalKeyHint" xml:space="preserve">
+    <value>Please wait.</value>
+  </data>
+  <data name="EncryptionStatusLocked" xml:space="preserve">
+    <value>Enter your encryption password</value>
+  </data>
+  <data name="EncryptionStatusUnlocked" xml:space="preserve">
+    <value>End-to-end encryption is on</value>
+  </data>
+  <data name="EncryptionStatusPlain" xml:space="preserve">
+    <value>Encryption off</value>
+  </data>
+  <data name="EncryptionStatusError" xml:space="preserve">
+    <value>Could not verify encryption</value>
+  </data>
+  <data name="EncryptionManage" xml:space="preserve">
+    <value>Server account settings</value>
+  </data>
+  <data name="EncryptionForgot" xml:space="preserve">
+    <value>Forgot your password?</value>
+  </data>
+  <data name="EncryptionResetHint" xml:space="preserve">
+    <value>Reset the password in the server’s account settings. This deletes the account’s remote data and cannot recover the original password.</value>
+  </data>
+  <data name="EncryptionRefreshDone" xml:space="preserve">
+    <value>Checked at {0:T}</value>
+  </data>
+  <data name="EncryptionWorking" xml:space="preserve">
+    <value>Working…</value>
+  </data>
+  <data name="EncryptionSetupConflict" xml:space="preserve">
+    <value>Another device completed setup. Enter the password set on that device.</value>
+  </data>
+  <data name="EncryptionStorageError" xml:space="preserve">
+    <value>Could not confirm that the encryption settings were saved. Check your connection, write permissions, and support for conditional writes, then refresh and try again.</value>
+  </data>
+  <data name="EncryptionActionError" xml:space="preserve">
+    <value>The action could not be completed. Refresh encryption settings and try again.</value>
+  </data>
+  <data name="EncryptionOpenError" xml:space="preserve">
+    <value>Could not open account settings. Open the server in your browser.</value>
+  </data>
+  <data name="EncryptionSetupPaused" xml:space="preserve">
+    <value>Sync paused. Go to Syncing → End-to-end encryption to set an encryption password.</value>
+  </data>
+  <data name="EncryptionLockedPaused" xml:space="preserve">
+    <value>Sync paused. Go to Syncing → End-to-end encryption to enter your encryption password.</value>
+  </data>
+  <data name="EncryptionModeMismatchPaused" xml:space="preserve">
+    <value>Sync paused because encryption settings differ. Go to Syncing → End-to-end encryption for details.</value>
+  </data>
+  <data name="EncryptionStoragePaused" xml:space="preserve">
+    <value>Sync paused. Set an encryption password for this folder or restore the original encryption settings.</value>
   </data>
 </root>

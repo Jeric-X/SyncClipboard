@@ -396,6 +396,7 @@ namespace SyncClipboard.Core
             });
             services.AddSingleton((serviceProvider) => serviceProvider);
             services.AddSingleton<ConfigManager>();
+            services.AddSingleton<Encryption.EncryptionManager>();
             services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV0ToV1>();
             services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV1ToV2>();
             services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV2ToV3>();

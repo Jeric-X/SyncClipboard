@@ -24,6 +24,7 @@ internal sealed class UserOperations
 {
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _deleting = new();
+    private readonly EncryptionGate _encryption = new();
     private int _active;
     private TaskCompletionSource? _drained;
 
@@ -69,12 +70,15 @@ internal sealed class UserOperations
         var credentials = http.RequestServices.GetRequiredService<DatabaseCredentialChecker>();
         var id = http.User.GetUserId();
         var revision = http.User.FindFirstValue(WebAuthentication.CredentialVersionClaim);
-        using var request = revision is null ? null : credentials.GetOperations(id, revision)?.Enter();
+        var operations = revision is null ? null : credentials.GetOperations(id, revision);
+        using var request = operations?.Enter();
         if (request is null)
         {
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
+
+        http.Features.Set(operations!._encryption);
 
         // Owner quota requests also hold the target, starting before MVC reads the body.
         if (TrackTargetUserAttribute.GetTargetId(http) is string targetId && id != targetId)

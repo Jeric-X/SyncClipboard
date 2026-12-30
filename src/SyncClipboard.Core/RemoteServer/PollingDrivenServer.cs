@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -20,6 +21,7 @@ public sealed class PollingDrivenServer : IRemoteClipboardServer
     // Helpers
     private readonly TestAliveHelper _testAliveHelper;
     private readonly StorageBasedServerHelper _storageHelper;
+    ServerEncryption? IRemoteClipboardServer.Encryption => _storageHelper.Encryption;
 
     // 配置
     private SyncConfig _syncConfig = new();
@@ -102,9 +104,7 @@ public sealed class PollingDrivenServer : IRemoteClipboardServer
     {
         try
         {
-            var configInterval = TimeSpan.FromSeconds(_syncConfig.IntervalTime);
-            var minInterval = TimeSpan.FromSeconds(0.5); // 最小间隔0.5秒
-            var pollingInterval = configInterval < minInterval ? minInterval : configInterval;
+            var pollingInterval = TimeSpan.FromSeconds(Math.Max(0.5, _syncConfig.IntervalTime));
             var maxRetryCount = _syncConfig.RetryTimes;
             var currentRetryCount = 0;
 
@@ -114,6 +114,18 @@ public sealed class PollingDrivenServer : IRemoteClipboardServer
                 {
                     await CheckRemoteProfileChanges(cancellationToken);
                     currentRetryCount = 0;
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex.GetBaseException() is EncryptionSyncException blocked)
+                {
+                    PollStatusEventImpl?.Invoke(this, new PollStatusEventArgs
+                    {
+                        Status = PollStatus.EncryptionRequired,
+                        Message = blocked.Message,
+                        Exception = blocked
+                    });
+                    // Account changes and unlocking start a new session. The periodic
+                    // connection check can also discover changes from other devices.
+                    break;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -138,7 +150,7 @@ public sealed class PollingDrivenServer : IRemoteClipboardServer
                 await Task.Delay(pollingInterval, cancellationToken);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.Write($"[POLLING] Fatal error in polling loop: {ex.Message}");
         }
@@ -188,7 +200,6 @@ public sealed class PollingDrivenServer : IRemoteClipboardServer
 
         if (!await Profile.Same(_lastKnownProfile, currentProfile, cancellationToken))
         {
-            var oldProfile = _lastKnownProfile;
             _lastKnownProfile = currentProfile;
 
             RemoteProfileChangedImpl?.Invoke(this, new ProfileChangedEventArgs

@@ -137,6 +137,55 @@ const en = {
   leaveSaving: 'Leave while saving? The server may still apply these settings.',
   discardHistory: 'Discard unsaved changes to history settings and leave?',
   account: 'Account and security',
+  encryption: 'End-to-end encryption',
+  encryptionOn: 'Encrypted',
+  encryptionWaiting: 'Setup pending',
+  encryptionPending: 'Cleanup pending',
+  encryptionInvalid: 'Invalid configuration',
+  encryptionOff: 'Off',
+  encryptionRefreshed: 'Encryption status refreshed.',
+  encryptionOnHint:
+    'Your devices encrypt clipboard content before syncing. On each desktop, open “Edit Account Configuration”, turn on “Enable end-to-end encryption” and enter the same encryption password when prompted.',
+  encryptionOffHint:
+    'The server can read synced content. To sync without encryption, turn off “Enable end-to-end encryption” under “Edit Account Configuration” on each desktop.',
+  encryptionPendingHint: 'The last cleanup did not finish. Sync is paused. Select Reset to finish cleanup.',
+  encryptionInvalidHint:
+    'The encryption configuration is invalid. Sync is paused. Select Reset to start over.',
+  encryptionResetOn:
+    'After the reset, encryption will be on. Set a new encryption password on one desktop, then enter it on your other devices to resume syncing.',
+  encryptionResetOff:
+    'After the reset, encryption will be off. The server will store synced content in plain text. Sync will pause on any desktop that still has encryption turned on.',
+  encryptionSetup: 'Sync is paused until you set an encryption password.',
+  encryptionFirstDevice:
+    'On one desktop, select this account under “Syncing”. Open “Edit Account Configuration” and turn on “Enable end-to-end encryption”. Set an encryption password different from your sign-in password.',
+  encryptionOtherDevices:
+    'On each other desktop, turn on the same setting and enter the same encryption password to resume syncing.',
+  enableEncryption: 'Enable encryption',
+  disableEncryption: 'Disable encryption',
+  resetEncryption: 'Reset encryption password',
+  resetConfig: 'Reset',
+  encryptionEnableHint:
+    'Enable encryption on each desktop and set a separate encryption password on one of them. The server cannot recover the encryption password. Older clients will stop syncing.',
+  encryptionDisableHint:
+    'Synced content, including any history uploaded again, will be stored in plain text. Each desktop will stop syncing until you turn off “Enable end-to-end encryption” under “Edit Account Configuration”.',
+  encryptionResetHint:
+    'Encryption stays on. Sync pauses on all devices. Set a new encryption password on one desktop, then enter it on your other devices to resume syncing. Your sign-in password stays the same.',
+  encryptionDelete:
+    'This permanently deletes the current clipboard, all history (including favorites), attachments and pending uploads for this account from the server.',
+  encryptionLocalCopies:
+    'Local copies and backups are kept. Devices with history sync enabled may upload local records again.',
+  confirmLoginPassword: 'Confirm with your server sign-in password',
+  confirmEnable: 'Delete data and enable',
+  confirmDisable: 'Delete data and disable',
+  confirmReset: 'Delete data and reset',
+  encryptionResetDone: 'Encryption password reset. Encryption is still on.',
+  encryptionConfigResetDone: 'Reset complete. Server data cleared.',
+  encryptionUnavailable: 'Could not verify encryption status. Refresh to try again.',
+  encryptionUnchanged:
+    'Encryption settings changed elsewhere. This request deleted no data. Check the current status before continuing.',
+  encryptionUnconfirmed: 'Could not confirm the result. Check the current status before trying again.',
+  encryptionTimeout:
+    'The request timed out. The server may have applied it. Check the current status before trying again.',
   shared: 'This account is used for server settings and clipboard sync.',
   edit: 'Edit',
   editUserName: 'Edit username',
@@ -153,7 +202,7 @@ const en = {
   saveUserName: 'Save username',
   renamed:
     'Username changed. Sign in with your new username and original password. Update the username on all your sync clients.',
-  change: 'Change password',
+  change: 'Change sign-in password',
   current: 'Current password',
   newPassword: 'New password',
   confirm: 'Confirm new password',
@@ -309,6 +358,48 @@ const zh: typeof en = {
   leaveSaving: '正在保存，确定离开？服务器仍可能应用这些设置。',
   discardHistory: '放弃历史记录设置中未保存的修改并离开？',
   account: '账号与安全',
+  encryption: '端到端加密',
+  encryptionOn: '已加密',
+  encryptionWaiting: '等待设置密码',
+  encryptionPending: '待清理',
+  encryptionInvalid: '配置损坏',
+  encryptionOff: '未开启',
+  encryptionRefreshed: '已刷新加密状态。',
+  encryptionOnHint:
+    '剪贴板内容在设备上加密后再同步。请在每台桌面设备的「修改账号配置」中打开「启动端到端加密」，按提示输入同一加密密码。',
+  encryptionOffHint:
+    '服务器可以读取同步内容。如需明文同步，请在每台桌面设备的「修改账号配置」中关闭「启动端到端加密」。',
+  encryptionPendingHint: '上次清理未完成，同步已暂停。请选择「重置」继续清理。',
+  encryptionInvalidHint: '加密配置已损坏，同步已暂停。请选择「重置」重新配置。',
+  encryptionResetOn:
+    '重置后将开启加密。请在一台桌面设备上重新设置加密密码，再在其他设备上输入同一密码以恢复同步。',
+  encryptionResetOff: '重置后将关闭加密，同步内容将以明文保存在服务器上。仍开启加密的设备将暂停同步。',
+  encryptionSetup: '同步已暂停，请先设置加密密码。',
+  encryptionFirstDevice:
+    '在一台桌面设备的「剪贴板同步」中选中此账号，进入「修改账号配置」，打开「启动端到端加密」。按提示设置与登录密码不同的加密密码。',
+  encryptionOtherDevices: '在其他桌面设备上逐一打开同一开关，输入相同的加密密码，验证通过后即可恢复同步。',
+  enableEncryption: '开启加密',
+  disableEncryption: '关闭加密',
+  resetEncryption: '重置加密密码',
+  resetConfig: '重置',
+  encryptionEnableHint:
+    '开启后，还需在每台桌面设备上打开加密开关，并在其中一台设备上设置独立的加密密码。服务器无法找回此密码，旧版客户端将停止同步。',
+  encryptionDisableHint:
+    '同步内容将以明文保存在服务器上，包括重新上传的历史记录。每台桌面设备都需在「修改账号配置」中关闭「启动端到端加密」才能恢复同步。',
+  encryptionResetHint:
+    '重置后加密仍保持开启，所有设备将暂停同步。请先在一台桌面设备上设置新的加密密码，然后在其他设备上输入同一密码以恢复同步。登录密码不变。',
+  encryptionDelete: '此操作将永久删除此账号在服务器上的当前剪贴板、全部历史记录（含收藏）、附件和暂存上传。',
+  encryptionLocalCopies: '设备上的本地副本和备份会保留。启用历史同步的设备可能重新上传本地记录。',
+  confirmLoginPassword: '输入服务器登录密码确认',
+  confirmEnable: '清空服务器数据并开启',
+  confirmDisable: '清空服务器数据并关闭',
+  confirmReset: '清空服务器数据并重置',
+  encryptionResetDone: '已重置加密密码，加密仍保持开启。',
+  encryptionConfigResetDone: '重置完成，已清空服务器数据。',
+  encryptionUnavailable: '无法确认加密状态，请刷新重试。',
+  encryptionUnchanged: '其他设备已更改加密设置，本次请求未删除数据。请核对当前状态后再操作。',
+  encryptionUnconfirmed: '无法确认操作结果。请先核对当前加密状态，再决定是否重试。',
+  encryptionTimeout: '请求超时，服务器可能已执行操作。请先核对当前加密状态，再决定是否重试。',
   shared: '服务器管理页和同步客户端共用此账号。',
   edit: '修改',
   editUserName: '修改用户名',
@@ -323,7 +414,7 @@ const zh: typeof en = {
   cancel: '取消',
   saveUserName: '保存用户名',
   renamed: '用户名已修改，请使用新用户名和原密码重新登录，并在所有同步客户端更新用户名。',
-  change: '修改密码',
+  change: '修改登录密码',
   current: '当前密码',
   newPassword: '新密码',
   confirm: '确认新密码',

@@ -22,7 +22,7 @@ using System.Security.Cryptography;
 
 namespace SyncClipboard.Core.RemoteServer.Adapter.OfficialServer;
 
-public sealed class OfficialAdapter(
+public sealed partial class OfficialAdapter(
     ILogger logger,
     IAppConfig appConfig,
     INotificationManager? notifications = null,
@@ -54,10 +54,10 @@ public sealed class OfficialAdapter(
     {
         if (!Equals(_officialConfig, config))
         {
-            lock (_hubLock)
-                _capabilitiesTask = null;
+            ClearCapabilities();
+            _encryptionSalt = null;
+            _notifyCapabilitiesOnApply = true;
         }
-        _notifyCapabilitiesOnApply |= !Equals(_officialConfig, config);
         _officialConfig = config;
         var timeoutSeconds = syncConfig.TimeOut == 0 ? 100u : syncConfig.TimeOut;
         _requestTimeout = TimeSpan.FromSeconds(Math.Min(timeoutSeconds, int.MaxValue / 1000u));
@@ -87,10 +87,9 @@ public sealed class OfficialAdapter(
         }
         catch (Exception ex)
         {
+            DisconnectSignalR();
             ServerDisconnected?.Invoke(ex);
             _logger.Write("OfficialAdapter", $"Connection failed: {ex.Message}");
-            _hubConnection = null;
-            return;
         }
     }
 
@@ -98,16 +97,17 @@ public sealed class OfficialAdapter(
     {
         DisconnectSignalR();
 
+        HubConnection connection;
         lock (_hubLock)
         {
-            if (_hubConnection != null)
+            if (_disposed || _hubConnection != null)
                 return;
 
             var serverUrl = _officialConfig.RemoteURL.TrimEnd('/');
             var signalRUrl = $"{serverUrl}{SignalRConstants.HubPath}";
             if (string.IsNullOrWhiteSpace(signalRUrl))
                 return;
-            _hubConnection = new HubConnectionBuilder()
+            connection = new HubConnectionBuilder()
                 .WithUrl(new Uri(signalRUrl), config =>
                 {
                     var authorization = BasicAuthentication.CreateHeader(_officialConfig.UserName, _officialConfig.Password);
@@ -115,40 +115,67 @@ public sealed class OfficialAdapter(
                     config.Proxy = _proxy;
                 })
                 .Build();
+            RegisterHubEvents(connection);
+            _hubConnection = connection;
         }
 
-        _hubConnection.On<ProfileDto>(nameof(ISyncClipboardClient.RemoteProfileChanged), profile =>
-        {
-            ProfileDtoChanged?.Invoke(profile);
-        });
-
-        _hubConnection.On<HistoryRecordDto>(nameof(ISyncClipboardClient.RemoteHistoryChanged), historyRecord =>
-        {
-            HistoryChanged?.Invoke(historyRecord);
-        });
-
-        StartSignalRConnectiron(_hubConnection);
+        _ = StartSignalRConnectionAsync(connection);
     }
 
-    private async void StartSignalRConnectiron(HubConnection hubConnection)
+    private bool IsCurrentConnection(HubConnection connection, bool clearCapabilities = false)
+    {
+        lock (_hubLock)
+        {
+            if (_disposed || !ReferenceEquals(connection, _hubConnection))
+                return false;
+            if (clearCapabilities)
+                _capabilitiesTask = null;
+            return true;
+        }
+    }
+
+    private void RegisterHubEvents(HubConnection connection)
+    {
+        connection.Closed += error =>
+        {
+            if (IsCurrentConnection(connection, clearCapabilities: true))
+                ServerDisconnected?.Invoke(error);
+            return Task.CompletedTask;
+        };
+        connection.On(nameof(ISyncClipboardClient.EncryptionChanged), () =>
+        {
+            if (IsCurrentConnection(connection))
+                InvalidateEncryption();
+        });
+        var encrypted = _officialConfig.RequireEndToEndEncryption;
+        var profileEvent = encrypted
+            ? nameof(ISyncClipboardClient.EncryptedProfileChanged) : nameof(ISyncClipboardClient.RemoteProfileChanged);
+        var historyEvent = encrypted
+            ? nameof(ISyncClipboardClient.EncryptedHistoryChanged) : nameof(ISyncClipboardClient.RemoteHistoryChanged);
+        connection.On<ProfileDto>(profileEvent, profile =>
+        {
+            if (IsCurrentConnection(connection))
+                ProfileDtoChanged?.Invoke(profile);
+        });
+        connection.On<HistoryRecordDto>(historyEvent, record =>
+        {
+            if (IsCurrentConnection(connection))
+                HistoryChanged?.Invoke(record);
+        });
+    }
+
+    private async Task StartSignalRConnectionAsync(HubConnection connection)
     {
         try
         {
-            await hubConnection.StartAsync();
-            hubConnection.Closed += arg =>
-            {
-                lock (_hubLock)
-                {
-                    if (ReferenceEquals(_hubConnection, hubConnection))
-                        _capabilitiesTask = null;
-                }
-                ServerDisconnected?.Invoke(arg);
-                return Task.CompletedTask;
-            };
-            ServerConnected?.Invoke();
+            await connection.StartAsync().ConfigureAwait(false);
+            if (IsCurrentConnection(connection, clearCapabilities: true) && connection.State == HubConnectionState.Connected)
+                ServerConnected?.Invoke();
         }
         catch (Exception ex)
         {
+            if (!IsCurrentConnection(connection))
+                return;
             ServerDisconnected?.Invoke(ex);
             await _logger.WriteAsync("OfficialAdapter", $"SignalR连接失败: {ex.Message}");
         }
@@ -164,7 +191,21 @@ public sealed class OfficialAdapter(
             _capabilitiesTask = null;
         }
 
-        old?.StopAsync().Wait();
+        // Detach synchronously. A configuration change may run on the UI thread under the server factory lock.
+        if (old != null)
+            _ = DisposeConnectionAsync(old);
+    }
+
+    private async Task DisposeConnectionAsync(HubConnection connection)
+    {
+        try
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.Write("OfficialAdapter", $"SignalR关闭失败: {ex.Message}");
+        }
     }
 
     public async Task TestConnectionAsync(CancellationToken cancellationToken = default)
@@ -747,8 +788,9 @@ public sealed class OfficialAdapter(
         try
         {
             var url = new Uri(_httpClient.BaseAddress!, "SyncClipboard.json");
+            object payload = _officialConfig.RequireEndToEndEncryption ? new { Type = dto.Type.ToString(), dto.Hash } : dto;
             using var response = await AwaitResponseAsync(
-                _httpClient.PutAsJsonAsync(url, dto, JsonSerializerOptions.Web, cancellationToken));
+                _httpClient.PutAsJsonAsync(url, payload, JsonSerializerOptions.Web, cancellationToken));
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -801,19 +843,15 @@ public sealed class OfficialAdapter(
         }
     }
 
-    private void ReCreateHttpClient()
+    internal void ReCreateHttpClient()
     {
-        lock (_hubLock)
-            _capabilitiesTask = null;
+        ClearCapabilities();
         lock (_httpClientLock)
         {
             _httpClient.Dispose();
 
-            var handler = new HttpClientHandler
-            {
-                Proxy = _proxy // 显式应用代理
-            };
-            _httpClient = new HttpClient(handler)
+            var transport = new HttpClientHandler { Proxy = _proxy, AllowAutoRedirect = false };
+            _httpClient = new HttpClient(new EncryptionHandler(this, transport))
             {
                 BaseAddress = new Uri(_officialConfig.RemoteURL.TrimEnd('/') + '/'),
                 Timeout = _requestTimeout

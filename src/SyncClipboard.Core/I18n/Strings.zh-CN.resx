@@ -1015,9 +1015,19 @@ Shift + 左键：选中连续范围</value>
     <value>确认删除</value>
   </data>
   <data name="DeleteAccountConfirmMessage" xml:space="preserve">
-    <value>您确定要删除账号 '{0}' 吗？
-
-此操作不可恢复。</value>
+    <value>确定从本机删除账号「{0}」吗？远端数据不受影响。</value>
+  </data>
+  <data name="DeleteAccountWithKey" xml:space="preserve">
+    <value>删除账号和密钥</value>
+  </data>
+  <data name="DeleteAccountOnly" xml:space="preserve">
+    <value>仅删除账号</value>
+  </data>
+  <data name="DeleteAccountKeyChoice" xml:space="preserve">
+    <value>选择「仅删除账号」会跳过本机密钥清理。已保存的密钥会留在此设备上，之后无法再通过 SyncClipboard 移除。</value>
+  </data>
+  <data name="DeleteAccountFailed" xml:space="preserve">
+    <value>未能删除账号「{0}」。请检查本机密钥和配置文件的访问权限，或选择「仅删除账号」保留本机密钥。</value>
   </data>
   <data name="ServerAddress" xml:space="preserve">
     <value>服务器地址</value>
@@ -2014,5 +2024,288 @@ Shift + 左键：选中连续范围</value>
   </data>
   <data name="HistoryCategoryTags" xml:space="preserve">
     <value>标签（可选）</value>
+  </data>
+  <data name="EndToEndEncryption" xml:space="preserve">
+    <value>端到端加密</value>
+  </data>
+  <data name="EncryptionActive" xml:space="preserve">
+    <value>已开启</value>
+  </data>
+  <data name="EncryptionNeedsSetup" xml:space="preserve">
+    <value>需设置密码</value>
+  </data>
+  <data name="EncryptionNeedsPassword" xml:space="preserve">
+    <value>需输入密码</value>
+  </data>
+  <data name="EncryptionLocalKey" xml:space="preserve">
+    <value>本机密钥</value>
+  </data>
+  <data name="EncryptionKeyNotInUse" xml:space="preserve">
+    <value>当前未使用本机保存的密钥。</value>
+  </data>
+  <data name="EncryptionManageHint" xml:space="preserve">
+    <value>在浏览器中管理加密设置或重置加密密码。</value>
+  </data>
+  <data name="EncryptionStatusMismatch" xml:space="preserve">
+    <value>本机与服务器的加密设置不一致</value>
+  </data>
+  <data name="OfficialEncryptionHint" xml:space="preserve">
+    <value>此选项只影响本机的当前账号。与服务器设置不一致时，剪贴板和历史同步都会暂停。</value>
+  </data>
+  <data name="EncryptionDisconnected" xml:space="preserve">
+    <value>选择账号后刷新，检查服务器的加密设置。</value>
+  </data>
+  <data name="EncryptionChecking" xml:space="preserve">
+    <value>正在检查加密设置…</value>
+  </data>
+  <data name="EncryptionPlain" xml:space="preserve">
+    <value>当前使用明文同步。如需加密，请在服务器和本机的账号设置中分别开启端到端加密。</value>
+  </data>
+  <data name="EncryptionPlainBlocked" xml:space="preserve">
+    <value>本机已开启加密，服务器未开启。请在服务器账号设置中开启加密。如需明文同步，请在「修改账号配置」中关闭本机加密。</value>
+  </data>
+  <data name="EncryptionLocalDisabled" xml:space="preserve">
+    <value>服务器已开启加密。请在「修改账号配置」中打开「启动端到端加密」并保存。</value>
+  </data>
+  <data name="EncryptionSetup" xml:space="preserve">
+    <value>在一台设备上设置密码，再在其他设备上输入同一密码。服务器无法找回此密码。</value>
+  </data>
+  <data name="EnableEndToEndEncryption" xml:space="preserve">
+    <value>启动端到端加密</value>
+  </data>
+  <data name="StorageEncryptionHint" xml:space="preserve">
+    <value>请使用专用同步目录，并在所有设备上保持此设置一致。切换开关不会转换已有数据。</value>
+  </data>
+  <data name="EncryptionStoragePlain" xml:space="preserve">
+    <value>当前目录未加密。如需加密新同步的剪贴板内容，请在「修改账号配置」中打开「启动端到端加密」。</value>
+  </data>
+  <data name="EncryptionStatusStorageMismatch" xml:space="preserve">
+    <value>当前目录已加密</value>
+  </data>
+  <data name="EncryptionStorageMismatch" xml:space="preserve">
+    <value>如需继续加密同步，请在「修改账号配置」中打开「启动端到端加密」。如果确认这是其他设备已停用的旧配置，可以清除它。</value>
+  </data>
+  <data name="EncryptionStorageConfigError" xml:space="preserve">
+    <value>无法识别远端加密配置。请先刷新或恢复原配置。确认无法恢复后，可以重置远端加密。</value>
+  </data>
+  <data name="EncryptionStorageVerificationFailed" xml:space="preserve">
+    <value>无法验证加密密码。请检查密码是否正确，或确认其他设备是否修改了远端加密配置。</value>
+  </data>
+  <data name="EncryptionResetStorage" xml:space="preserve">
+    <value>重置远端加密</value>
+  </data>
+  <data name="EncryptionConfirmResetStorage" xml:space="preserve">
+    <value>确认重置</value>
+  </data>
+  <data name="EncryptionResetStorageHint" xml:space="preserve">
+    <value>请输入两次新的加密密码。重置将清空远端当前剪贴板，所有设备都需要使用新密码。</value>
+  </data>
+  <data name="EncryptionResetStorageConfirm" xml:space="preserve">
+    <value>确定要重置「{0}」的远端加密吗？
+{1}
+
+重置会替换加密配置并清空远端当前剪贴板。旧附件会保留，但新密钥无法解密这些文件。
+
+请先暂停其他设备的同步。重置后，在其他设备上输入新密码。</value>
+  </data>
+  <data name="EncryptionResetStorageChanged" xml:space="preserve">
+    <value>远端配置已变化，未重置。请检查最新状态后重试。</value>
+  </data>
+  <data name="EncryptionResetStorageNoVersion" xml:space="preserve">
+    <value>存储服务没有提供有效的文件版本（强 ETag），无法安全重置。</value>
+  </data>
+  <data name="EncryptionResetStorageError" xml:space="preserve">
+    <value>无法确认重置结果。请检查网络和写入权限，刷新后再试。</value>
+  </data>
+  <data name="EncryptionKeyCleanupFailed" xml:space="preserve">
+    <value>本次可以正常同步，但旧密钥未能清理完成。请稍后重试「移除本机密钥」。</value>
+  </data>
+  <data name="EncryptionClearStorage" xml:space="preserve">
+    <value>清除远端加密配置</value>
+  </data>
+  <data name="EncryptionStorageUploadNoVersion" xml:space="preserve">
+    <value>存储服务没有提供有效的文件版本（强 ETag）。可以读取加密剪贴板，但无法安全上传。</value>
+  </data>
+  <data name="EncryptionStorageUploadConflict" xml:space="preserve">
+    <value>远端剪贴板版本已变化。</value>
+  </data>
+  <data name="EncryptionClearStorageConfirm" xml:space="preserve">
+    <value>确定要为「{0}」删除以下文件吗？
+{1}
+
+文件包含加密参数和当前加密剪贴板。删除后，所有设备都将失去这份配置，原有加密附件可能无法再解密。此次操作会保留附件和普通剪贴板文件。恢复明文同步后，清理旧文件时可能会删除这些加密附件。
+
+请先停止其他设备的同步。清除后，本机将使用明文同步。</value>
+  </data>
+  <data name="EncryptionClearStorageChanged" xml:space="preserve">
+    <value>远端配置已变化，未清除。请确认其他设备已停止同步，再刷新重试。</value>
+  </data>
+  <data name="EncryptionClearStorageNoVersion" xml:space="preserve">
+    <value>存储服务未提供有效的文件版本（强 ETag），无法安全清除。请在存储服务中检查该文件。</value>
+  </data>
+  <data name="EncryptionClearStorageError" xml:space="preserve">
+    <value>无法确认清除结果。请检查网络连接和文件删除权限，然后刷新。</value>
+  </data>
+  <data name="EncryptionStorageSetup" xml:space="preserve">
+    <value>未找到加密配置。请为此目录设置加密密码。如果仍需读取已有的加密附件，请先恢复原配置。新密钥无法解密这些附件。</value>
+  </data>
+  <data name="EncryptionLocked" xml:space="preserve">
+    <value>请输入在首台设备上设置的加密密码。加密密码与服务器登录密码相互独立。</value>
+  </data>
+  <data name="EncryptionStoredKeyUnavailable" xml:space="preserve">
+    <value>无法使用已保存的密钥。请手动输入加密密码。</value>
+  </data>
+  <data name="EncryptionUnlocked" xml:space="preserve">
+    <value>仅本次使用。退出应用或切换账号后需重新输入加密密码。</value>
+  </data>
+  <data name="EncryptionKeychainRemembered" xml:space="preserve">
+    <value>密钥已保存在钥匙串中，启动时会自动读取。</value>
+  </data>
+  <data name="EncryptionKeyringRemembered" xml:space="preserve">
+    <value>密钥已保存在系统密钥环中，启动时会自动读取。</value>
+  </data>
+  <data name="EncryptionWindowsRemembered" xml:space="preserve">
+    <value>密钥已保存在这台电脑上，启动时会自动读取。</value>
+  </data>
+  <data name="EncryptionError" xml:space="preserve">
+    <value>无法确认加密设置。检查服务器地址和网络连接，然后刷新。</value>
+  </data>
+  <data name="EncryptionAuthError" xml:space="preserve">
+    <value>无法访问远端加密配置。请检查登录凭据和账号权限。</value>
+  </data>
+  <data name="EncryptionConfigError" xml:space="preserve">
+    <value>无法识别服务器的加密配置。请检查服务器版本及加密设置。</value>
+  </data>
+  <data name="EncryptionInvalidCheck" xml:space="preserve">
+    <value>服务器上的加密验证数据已损坏。请在 WebUI 的「账号与安全」→「端到端加密」中选择「重置」。重置会永久删除该账号在服务器上的所有同步数据，包括剪贴板、历史记录和附件。</value>
+  </data>
+  <data name="EncryptionPassword" xml:space="preserve">
+    <value>加密密码</value>
+  </data>
+  <data name="EncryptionPasswordHint" xml:space="preserve">
+    <value>至少 12 个字符，请勿与登录密码相同。</value>
+  </data>
+  <data name="EncryptionPasswordConfirmation" xml:space="preserve">
+    <value>再次输入加密密码</value>
+  </data>
+  <data name="EncryptionPasswordMismatch" xml:space="preserve">
+    <value>两次输入的加密密码不一致。</value>
+  </data>
+  <data name="EncryptionKeychainRemember" xml:space="preserve">
+    <value>在钥匙串中记住密钥，启动时自动读取</value>
+  </data>
+  <data name="EncryptionKeyringRemember" xml:space="preserve">
+    <value>在系统密钥环中记住密钥，启动时自动读取</value>
+  </data>
+  <data name="EncryptionWindowsRemember" xml:space="preserve">
+    <value>在这台电脑上记住密钥，启动时自动读取</value>
+  </data>
+  <data name="EncryptionUnlock" xml:space="preserve">
+    <value>验证密码</value>
+  </data>
+  <data name="EncryptionSetPassword" xml:space="preserve">
+    <value>设置加密密码</value>
+  </data>
+  <data name="EncryptionForget" xml:space="preserve">
+    <value>移除本机密钥</value>
+  </data>
+  <data name="EncryptionLock" xml:space="preserve">
+    <value>清除临时密钥</value>
+  </data>
+  <data name="EncryptionForgetConfirm" xml:space="preserve">
+    <value>确定从本机移除已保存的密钥吗？恢复加密同步时需要重新输入加密密码。其他设备和远端数据不受影响。</value>
+  </data>
+  <data name="EncryptionForgetFailed" xml:space="preserve">
+    <value>未能移除本机密钥。请检查密钥访问权限后重试。</value>
+  </data>
+  <data name="EncryptionKeychainRememberFailed" xml:space="preserve">
+    <value>密码验证通过，但未能将密钥存入钥匙串。重启后需重新输入加密密码。</value>
+  </data>
+  <data name="EncryptionKeyringRememberFailed" xml:space="preserve">
+    <value>密码验证通过，但未能将密钥存入系统密钥环。重启后需重新输入加密密码。</value>
+  </data>
+  <data name="EncryptionWindowsRememberFailed" xml:space="preserve">
+    <value>本次可以正常同步，但未能保存密钥。下次启动时需要重新输入加密密码。</value>
+  </data>
+  <data name="EncryptionInvalidPassword" xml:space="preserve">
+    <value>加密密码不正确。请检查输入的密码，包括首尾空格。</value>
+  </data>
+  <data name="EncryptionPasswordRequired" xml:space="preserve">
+    <value>请输入加密密码。</value>
+  </data>
+  <data name="EncryptionPaused" xml:space="preserve">
+    <value>同步已暂停</value>
+  </data>
+  <data name="EncryptionStatusSetup" xml:space="preserve">
+    <value>请设置加密密码</value>
+  </data>
+  <data name="EncryptionKeychainWaiting" xml:space="preserve">
+    <value>正在等待系统钥匙串授权</value>
+  </data>
+  <data name="EncryptionKeyringWaiting" xml:space="preserve">
+    <value>正在等待系统密钥环授权</value>
+  </data>
+  <data name="EncryptionLocalKeyAccess" xml:space="preserve">
+    <value>正在访问本机密钥</value>
+  </data>
+  <data name="EncryptionKeychainHint" xml:space="preserve">
+    <value>请在系统弹窗中选择是否允许访问钥匙串。</value>
+  </data>
+  <data name="EncryptionKeyringHint" xml:space="preserve">
+    <value>请在系统弹窗中选择是否允许访问密钥环。</value>
+  </data>
+  <data name="EncryptionLocalKeyHint" xml:space="preserve">
+    <value>请稍候。</value>
+  </data>
+  <data name="EncryptionStatusLocked" xml:space="preserve">
+    <value>请输入加密密码</value>
+  </data>
+  <data name="EncryptionStatusUnlocked" xml:space="preserve">
+    <value>端到端加密已开启</value>
+  </data>
+  <data name="EncryptionStatusPlain" xml:space="preserve">
+    <value>未开启加密</value>
+  </data>
+  <data name="EncryptionStatusError" xml:space="preserve">
+    <value>无法验证加密状态</value>
+  </data>
+  <data name="EncryptionManage" xml:space="preserve">
+    <value>服务器账号设置</value>
+  </data>
+  <data name="EncryptionForgot" xml:space="preserve">
+    <value>忘记加密密码？</value>
+  </data>
+  <data name="EncryptionResetHint" xml:space="preserve">
+    <value>服务器无法找回原密码。重置会清空此账号的远端数据。</value>
+  </data>
+  <data name="EncryptionRefreshDone" xml:space="preserve">
+    <value>上次检查 {0:T}</value>
+  </data>
+  <data name="EncryptionWorking" xml:space="preserve">
+    <value>正在处理…</value>
+  </data>
+  <data name="EncryptionSetupConflict" xml:space="preserve">
+    <value>其他设备已完成设置。请输入在该设备上设置的加密密码。</value>
+  </data>
+  <data name="EncryptionStorageError" xml:space="preserve">
+    <value>无法确认加密配置是否已保存。请检查网络连接和写入权限，确认存储服务支持条件写入，然后刷新重试。</value>
+  </data>
+  <data name="EncryptionActionError" xml:space="preserve">
+    <value>操作未完成。请刷新加密状态后重试。</value>
+  </data>
+  <data name="EncryptionOpenError" xml:space="preserve">
+    <value>无法打开服务器账号设置，请在浏览器中访问服务器。</value>
+  </data>
+  <data name="EncryptionSetupPaused" xml:space="preserve">
+    <value>同步已暂停。请进入「剪贴板同步」→「端到端加密」设置加密密码。</value>
+  </data>
+  <data name="EncryptionLockedPaused" xml:space="preserve">
+    <value>同步已暂停。请进入「剪贴板同步」→「端到端加密」输入加密密码。</value>
+  </data>
+  <data name="EncryptionModeMismatchPaused" xml:space="preserve">
+    <value>同步已暂停。本机与服务器的加密设置不一致，请前往「剪贴板同步」→「端到端加密」查看。</value>
+  </data>
+  <data name="EncryptionStoragePaused" xml:space="preserve">
+    <value>同步已暂停。请为此目录设置加密密码，或恢复原加密配置。</value>
   </data>
 </root>

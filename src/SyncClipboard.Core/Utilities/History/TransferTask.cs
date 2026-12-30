@@ -20,6 +20,7 @@ public enum TransferTaskStatus
 
 public class TransferTask
 {
+    internal Exception? Error { get; set; }
     public string ProfileId { get; init; } = string.Empty;
     public string TaskId => GetTaskId(Type, ProfileId);
     public TransferType Type { get; init; }

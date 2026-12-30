@@ -6,14 +6,17 @@ using System.Threading.Channels;
 using SyncClipboard.Core;
 using Moq;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.RemoteServer;
+using SyncClipboard.Core.RemoteServer.Adapter;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Utilities;
+using SyncClipboard.Shared;
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Shared.Utilities;
@@ -638,6 +641,59 @@ public class HistoryUploadCoordinationTests
         Assert.IsNotNull(saved);
         CollectionAssert.AreEqual(ExpectedEditedTags, saved.Tags);
         Assert.AreEqual(HistorySyncStatus.NeedSync, saved.SyncStatus);
+    }
+
+    [TestMethod]
+    public async Task EncryptionSetup_LocalCopyRemainsPendingUntilFirstUnlockedSync()
+    {
+        await using var f = await Fixture.CreateAsync(Token);
+        using var encryption = new EncryptionManager(f.UserConfig);
+        var server = new ServerEncryption(new HistoryEncryptionTarget(), encryption);
+        server.Activate(null);
+        await server.RefreshAsync();
+        SetObjectField(f.Factory, "_encryption", encryption);
+        var syncer = f.CreateSyncer();
+        f.SetupHistoryQuery();
+
+        await f.Manager.AddLocalProfile(new TextProfile("copied before setup"), token: Token);
+        await f.Queue.WaitAllTasks(Token).WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.AreEqual(0, f.Uploads);
+        Assert.AreEqual(HistorySyncStatus.LocalOnly, (await f.Db.HistoryRecords.AsNoTracking().SingleAsync(Token)).SyncStatus);
+
+        await server.UnlockAsync("test-only password", remember: false);
+        await syncer.SyncAllAsync(null, Token);
+        Assert.AreEqual(1, f.Uploads);
+        Assert.AreEqual(HistorySyncStatus.Synced, (await f.Db.HistoryRecords.AsNoTracking().SingleAsync(Token)).SyncStatus);
+    }
+
+    [TestMethod]
+    public async Task EncryptionBlocked_ManualTransfersReportTheReasonWithoutStoppingTheQueue()
+    {
+        await using var f = await Fixture.CreateAsync(Token);
+        var profile = new TextProfile("manual transfer");
+        await f.Manager.AddLocalProfile(profile, token: Token);
+        var blocked = new EncryptionSyncException(EncryptionStatus.Locked, storage: false);
+        f.Server.Setup(x => x.GetHistoryByProfileIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RemoteServerException("History unavailable", blocked));
+
+        // Five ordinary failures would stop the queue.
+        for (var attempt = 0; attempt < 5; ++attempt)
+        {
+            var task = await f.Queue.EnqueueUpload(profile, ct: Token);
+            Assert.AreEqual(TransferTaskStatus.Failed, await task.CompletionSource.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+            Assert.AreEqual(blocked.Message, task.ErrorMessage);
+        }
+        var error = await Assert.ThrowsExactlyAsync<EncryptionSyncException>(
+            () => f.Queue.Upload(profile, ct: Token).WaitAsync(TimeSpan.FromSeconds(5), Token));
+        Assert.AreEqual(blocked.Message, error.Message);
+        f.Server.Verify(x => x.GetHistoryByProfileIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(6));
+        Assert.AreEqual(HistorySyncStatus.LocalOnly, (await f.Db.HistoryRecords.AsNoTracking().SingleAsync(Token)).SyncStatus);
+
+        f.Server.Setup(x => x.GetHistoryByProfileIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((HistoryRecordDto?)null);
+        var resumed = await f.Queue.EnqueueUpload(profile, ct: Token);
+        Assert.AreEqual(TransferTaskStatus.Completed, await resumed.CompletionSource.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+        Assert.AreEqual(1, f.Uploads);
     }
 
     [TestMethod]
@@ -1405,6 +1461,66 @@ public class HistoryUploadCoordinationTests
     }
 
     [TestMethod]
+    public async Task FullSync_AfterRemoteResetRestoresBothPendingAndPreviouslySyncedHistory()
+    {
+        await using var f = await Fixture.CreateAsync(Token);
+        await f.Manager.AddLocalProfile(new TextProfile("pending"), token: Token);
+        await f.Manager.AddLocalProfile(new TextProfile("previously synced"), token: Token);
+        var previous = await f.Db.HistoryRecords.SingleAsync(r => r.Text == "previously synced", Token);
+        previous.SyncStatus = HistorySyncStatus.Synced;
+        previous.Title = "saved title";
+        previous.Tags = ExpectedLocalTags;
+        previous.Stared = true;
+        previous.Pinned = true;
+        await f.Db.SaveChangesAsync(Token);
+        f.SetupHistoryQuery();
+        f.Server.Setup(x => x.GetHistoryByProfileIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((HistoryRecordDto?)null);
+
+        await f.CreateSyncer().SyncAllAsync(null, Token);
+
+        Assert.AreEqual(2, f.Uploads);
+        var records = await f.Db.HistoryRecords.AsNoTracking().ToListAsync(Token);
+        Assert.HasCount(2, records);
+        Assert.IsTrue(records.All(r => r.SyncStatus == HistorySyncStatus.Synced));
+        var restored = records.Single(r => r.Text == previous.Text);
+        Assert.AreEqual("saved title", restored.Title);
+        CollectionAssert.AreEqual(ExpectedLocalTags, restored.Tags);
+        Assert.IsTrue(restored.Stared && restored.Pinned);
+    }
+
+    [TestMethod]
+    public async Task FullSync_UnusableAttachmentDoesNotHideTheNextPage()
+    {
+        await using var f = await Fixture.CreateAsync(Token);
+        var records = Enumerable.Range(1, HistoryQueryDto.PageSize + 1)
+            .Select(i => new HistoryRecordDto { Type = ProfileType.Text, Hash = i.ToString("D64"), Text = $"text {i}" })
+            .ToList();
+        records[0].Type = ProfileType.File;
+        records[0].Text = OperatingSystem.IsWindows() ? "report:2026.txt" : "invalid/name.txt";
+        records[0].HasData = true;
+        await f.Manager.SyncRemoteHistoryAsync([records[^1]], Token);
+        f.Server.Setup(x => x.GetHistoryAsync(It.IsAny<int>(), null, null, null, ProfileTypeFilter.All,
+                null, null, false, It.IsAny<CancellationToken>()))
+            .Returns((int page, DateTimeOffset? _, DateTimeOffset? _, DateTimeOffset? _, ProfileTypeFilter _,
+                string? _, bool? _, bool _, CancellationToken _) =>
+                Task.FromResult(records.Skip((page - 1) * HistoryQueryDto.PageSize).Take(HistoryQueryDto.PageSize)));
+        records[^1].Title = "updated on second page";
+        records[^1].Version++;
+        await f.CreateSyncer().SyncAllAsync(null, Token).WaitAsync(TimeSpan.FromSeconds(5), Token);
+        var saved = await f.Manager.GetHistory(Token);
+        Assert.HasCount(records.Count, saved);
+        Assert.AreEqual(records[^1].Title, saved.Single(r => r.Hash == records[^1].Hash).Title);
+        var file = saved.Single(r => r.Type == ProfileType.File);
+        Assert.AreEqual(records[0].Text, file.Text);
+        Assert.IsFalse(file.IsLocalFileReady);
+        Assert.AreEqual(HistorySyncStatus.Synced, file.SyncStatus);
+        Assert.AreEqual(0, f.Uploads);
+        f.Server.Verify(s => s.DownloadHistoryDataAsync(It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<IProgress<HttpDownloadProgress>?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestMethod]
     public async Task PulledSyncedRecord_DoesNotScheduleAnUpload()
     {
         await using var f = await Fixture.CreateAsync(Token);
@@ -1528,6 +1644,19 @@ public class HistoryUploadCoordinationTests
             await Task.Delay(10, Token);
         }
         Assert.Fail("The terminated transfer did not release its cancellation source.");
+    }
+
+    private sealed class HistoryEncryptionTarget : IEncryptionTarget
+    {
+        private EncryptionMode _mode = new(Enabled: true);
+        public bool RequireEndToEndEncryption => true;
+        public bool IsStorage => false;
+        public Task<EncryptionMode> ReadModeAsync(CancellationToken token) => Task.FromResult(_mode);
+        public Task<EncryptionChangeResult> InitializeModeAsync(EncryptionMode mode, CancellationToken token)
+        {
+            _mode = mode;
+            return Task.FromResult(EncryptionChangeResult.Applied);
+        }
     }
 
     private sealed class MemoryHistoryDbContext : HistoryDbContext

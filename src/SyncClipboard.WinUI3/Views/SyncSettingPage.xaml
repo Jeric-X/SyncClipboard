@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page x:Class="SyncClipboard.WinUI3.Views.SyncSettingPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -9,7 +9,6 @@
       xmlns:vm="using:SyncClipboard.Core.ViewModels"
       xmlns:vc="using:SyncClipboard.WinUI3.ValueConverters"
       xmlns:models="using:SyncClipboard.Core.Models"
-      xmlns:local="using:SyncClipboard.WinUI3.Views"
       MinWidth="550"
       d:DataContext="{d:DesignInstance vm:SyncSettingViewModel}"
       BorderBrush="Transparent"
@@ -62,6 +61,26 @@
                                  Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.HasSelectedAccount), Mode=OneWay}">
                     <Button MinWidth="60" Content="{x:Bind i18n:Strings.DeleteAccount}" Command="{x:Bind _viewModel.RemoveAccountCommand}" />
                 </ui:SettingsCard>
+                <ui:SettingsCard Header="{x:Bind i18n:Strings.EndToEndEncryption}"
+                                 AutomationProperties.HelpText="{x:Bind _viewModel.EncryptionSettings.EntryStatus, Mode=OneWay}"
+                                 IsClickEnabled="True"
+                                 Command="{x:Bind _viewModel.OpenEncryptionPageCommand}"
+                                 Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowEncryptionEntry), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE72E;"
+                                  FontSize="13"
+                                  Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                  Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.EncryptionSettings.IsActive), Mode=OneWay}" />
+                        <FontIcon Glyph="&#xE7BA;"
+                                  FontSize="13"
+                                  Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                  Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.EncryptionSettings.IsBlocked), Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind _viewModel.EncryptionSettings.EntryStatus, Mode=OneWay}"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </ui:SettingsCard>
                 <ui:SettingsCard Header="{x:Bind i18n:Strings.AutoSwitchAccount}"
                                  Description="{x:Bind _viewModel.AccountAutoSwitchDescription, Mode=OneWay}"
                                  IsClickEnabled="True"
@@ -70,6 +89,16 @@
                 </ui:SettingsCard>
             </ui:SettingsExpander.Items>
         </ui:SettingsExpander>
+        <InfoBar Title="{x:Bind i18n:Strings.EncryptionStatusStorageMismatch}"
+                 Severity="Warning"
+                 IsOpen="True"
+                 IsClosable="False"
+                 Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.ShowStorageMismatch), Mode=OneWay}"
+                 Message="{x:Bind _viewModel.StorageMismatchDescription, Mode=OneWay}">
+            <InfoBar.ActionButton>
+                <Button Content="{x:Bind i18n:Strings.EncryptionClearStorage}" Command="{x:Bind _viewModel.ClearStorageEncryptionCommand}" IsEnabled="{x:Bind _viewModel.IsEncryptionIdle, Mode=OneWay}" />
+            </InfoBar.ActionButton>
+        </InfoBar>
         <ui:SettingsExpander Header="{x:Bind i18n:Strings.ClipboardSyncing}" IsExpanded="True">
             <ui:SettingsExpander.HeaderIcon>
                 <FontIcon Glyph="&#xE117;" />

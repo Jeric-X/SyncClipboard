@@ -1,10 +1,12 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Core.RemoteServer;
 using SyncClipboard.Core.RemoteServer.Adapter.OfficialServer;
 using SyncClipboard.Core.UserServices;
 using SyncClipboard.Core.Utilities.Network;
@@ -67,7 +69,11 @@ public partial class SyncSettingViewModel : ObservableObject
     partial void OnSelectedAccountChanged(DisplayedAccountConfig? value)
     {
         OnPropertyChanged(nameof(HasSelectedAccount));
-        if (value != null && !_isUpdatingSelectedAccount)
+        OnPropertyChanged(nameof(ShowEncryptionEntry));
+        OnPropertyChanged(nameof(ShowStorageMismatch));
+        if (_isUpdatingSelectedAccount)
+            return;
+        if (value != null)
         {
             var accountConfig = new AccountConfig
             {
@@ -78,6 +84,7 @@ public partial class SyncSettingViewModel : ObservableObject
             _accountManager.SelectAccount(accountConfig, AccountManager.AccountSelectionOrigin.Manual);
             ShowQueryInterval = !accountConfig.IsEmpty() && value.AccountType != OfficialConfig.ConfigTypeName;
         }
+        RefreshEncryptionAccount();
     }
 
     [RelayCommand]
@@ -89,38 +96,50 @@ public partial class SyncSettingViewModel : ObservableObject
     [RelayCommand]
     private async Task RemoveAccount()
     {
-        var selectedAccount = SelectedAccount;
-        if (HasSelectedAccount && selectedAccount != null)
+        if (!HasSelectedAccount || SelectedAccount is not { } selectedAccount)
+            return;
+
+        var account = new AccountConfig
         {
-            var account = new AccountConfig
-            {
-                AccountId = selectedAccount.AccountId,
-                AccountType = selectedAccount.AccountType,
-            };
-            var switchConfig = _configManager.GetConfig<NetworkAccountSwitchConfig>();
-            var affectedRuleCount = switchConfig.Rules.Count(rule =>
-                rule.TargetAccount.AccountId == account.AccountId
-                && rule.TargetAccount.AccountType == account.AccountType);
-            var message = string.Format(Strings.DeleteAccountConfirmMessage, selectedAccount.DisplayName);
-            if (affectedRuleCount > 0)
-            {
-                message += Environment.NewLine + Environment.NewLine
-                    + string.Format(Strings.AccountRuleCleanup, affectedRuleCount);
-            }
-
-            var confirmed = await _dialog.ShowConfirmationAsync(Strings.ConfirmDelete, message);
-
-            if (!confirmed)
-            {
-                return;
-            }
-            var cleanup = NetworkAccountSwitchConfigCleaner.RemoveAccount(switchConfig, account);
-            if (cleanup.RemovedRuleCount > 0 || cleanup.RemovedDefaultAccount)
-            {
-                _configManager.SetConfig(cleanup.Config);
-            }
-            _ = _accountManager.RemoveConfig(account.AccountType, account.AccountId);
+            AccountId = selectedAccount.AccountId,
+            AccountType = selectedAccount.AccountType,
+        };
+        var affectedRuleCount = _configManager.GetConfig<NetworkAccountSwitchConfig>().Rules
+            .Count(rule => rule.TargetAccount == account);
+        var message = string.Format(Strings.DeleteAccountConfirmMessage, selectedAccount.DisplayName);
+        if (affectedRuleCount > 0)
+        {
+            message += Environment.NewLine + Environment.NewLine
+                + string.Format(Strings.AccountRuleCleanup, affectedRuleCount);
         }
+
+        bool keepLocalKey = false;
+        if (_accountManager.MayHaveLocalKey(account))
+        {
+            message += Environment.NewLine + Environment.NewLine + Strings.DeleteAccountKeyChoice;
+            var deleteKey = await _dialog.ShowThreeButtonConfirmationAsync(Strings.ConfirmDelete, message,
+                Strings.DeleteAccountWithKey, Strings.DeleteAccountOnly, Strings.Cancel);
+            if (deleteKey is null)
+                return;
+            keepLocalKey = !deleteKey.Value;
+        }
+        else if (!await _dialog.ShowConfirmationAsync(Strings.ConfirmDelete, message))
+        {
+            return;
+        }
+
+        if (!await _accountManager.RemoveConfigAsync(account.AccountType, account.AccountId, keepLocalKey))
+        {
+            var failure = string.Format(Strings.DeleteAccountFailed, selectedAccount.DisplayName);
+            await _dialog.ShowMessageAsync(Strings.DeleteAccount, failure);
+            return;
+        }
+
+        // The user may have edited other rules while the system was requesting key access.
+        var current = _configManager.GetConfig<NetworkAccountSwitchConfig>();
+        var cleanup = NetworkAccountSwitchConfigCleaner.RemoveAccount(current, account);
+        if (cleanup.RemovedRuleCount > 0 || cleanup.RemovedDefaultAccount)
+            _configManager.SetConfig(cleanup.Config);
     }
 
     [RelayCommand]
@@ -137,14 +156,12 @@ public partial class SyncSettingViewModel : ObservableObject
         }
     }
 
-    private void OnSavedAccountsChanged(IEnumerable<DisplayedAccountConfig> newAccounts)
-    {
-        LoadSavedAccounts(newAccounts);
-    }
+    private void OnSavedAccountsChanged(IEnumerable<DisplayedAccountConfig> newAccounts) =>
+        _ = _threadDispatcher.RunOnMainThreadAsync(LoadSavedAccounts);
 
-    private void LoadSavedAccounts(IEnumerable<DisplayedAccountConfig>? accounts = null)
+    private void LoadSavedAccounts()
     {
-        var actualAccounts = (accounts ?? _accountManager.GetSavedAccounts()).ToList();
+        var actualAccounts = _accountManager.GetSavedAccounts().ToList();
         SavedAccounts.Clear();
         SavedAccounts.Add(NoAccountOption);
         foreach (var account in actualAccounts)
@@ -190,6 +207,7 @@ public partial class SyncSettingViewModel : ObservableObject
                     ?? NoAccountOption;
             ShowQueryInterval = HasSelectedAccount
                 && SelectedAccount.AccountType != OfficialConfig.ConfigTypeName;
+            RefreshEncryptionAccount();
         }
         finally
         {
@@ -199,7 +217,11 @@ public partial class SyncSettingViewModel : ObservableObject
 
     private void OnCurrentAccountChanged(AccountConfig accountConfig, object? _)
     {
-        _ = _threadDispatcher.RunOnMainThreadAsync(() => SetSelectedAccount(accountConfig));
+        _ = _threadDispatcher.RunOnMainThreadAsync(() =>
+        {
+            if (accountConfig == _configManager.GetConfig<AccountConfig>())
+                SetSelectedAccount(accountConfig);
+        });
     }
 
     #endregion
@@ -352,7 +374,16 @@ public partial class SyncSettingViewModel : ObservableObject
         AccountManager accountManager,
         IMainWindowDialog dialog,
         IThreadDispatcher threadDispatcher,
-        NetworkAccountSwitchService networkAccountSwitchService)
+        NetworkAccountSwitchService networkAccountSwitchService,
+        EncryptionManager encryptionManager,
+        RemoteClipboardServerFactory serverFactory)
+        : this(configManager, mainViewModel, accountManager, dialog, threadDispatcher, networkAccountSwitchService,
+            encryptionManager, () => serverFactory.Current.Encryption)
+    { }
+
+    internal SyncSettingViewModel(ConfigManager configManager, MainViewModel mainViewModel, AccountManager accountManager,
+        IMainWindowDialog dialog, IThreadDispatcher threadDispatcher, NetworkAccountSwitchService networkAccountSwitchService,
+        EncryptionManager encryptionManager, Func<ServerEncryption?> currentEncryption)
     {
         _configManager = configManager;
         _mainVM = mainViewModel;
@@ -360,6 +391,8 @@ public partial class SyncSettingViewModel : ObservableObject
         _dialog = dialog;
         _threadDispatcher = threadDispatcher;
         _networkAccountSwitchService = networkAccountSwitchService;
+        _encryptionManager = encryptionManager;
+        _currentEncryption = currentEncryption;
 
         _configManager.ListenConfig<SyncConfig>(config => ClientConfig = config);
         _configManager.ListenConfig<NetworkAccountSwitchConfig>(OnNetworkAccountSwitchConfigChanged);
@@ -386,6 +419,7 @@ public partial class SyncSettingViewModel : ObservableObject
         singleFileEnable = clientConfig.EnableUploadSingleFile;
         multiFileEnable = clientConfig.EnableUploadMultiFile;
 
+        _encryptionManager.Changed += OnEncryptionChanged;
         LoadSavedAccounts();
     }
 }

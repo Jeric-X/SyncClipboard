@@ -76,6 +76,7 @@ type SessionAction =
   | 'reloadHistory'
   | 'changeUserName'
   | 'changePassword'
+  | 'changeEncryption'
   | 'manageUser'
   | 'storage'
 const activeAction = ref<SessionAction>()

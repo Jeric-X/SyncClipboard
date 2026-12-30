@@ -22,6 +22,8 @@ public class HistoryService(ServerDbContext dbContext,
 {
     public const string HARD_CODED_USER_ID = "default_user";
 
+    internal EncryptionMode Mode { get; set; } = new();
+
     private readonly ILogger<HistoryService>? _logger = logger;
     private readonly PendingUploadStore _uploads = uploads ?? new PendingUploadStore(profileEnv);
     private readonly CurrentClipboardStore? _clipboard = clipboard;
@@ -66,29 +68,18 @@ public class HistoryService(ServerDbContext dbContext,
         HistoryRecordUpdateDto dto,
         CancellationToken token = default)
     {
-        using var guard = await LockHistoryChangeAsync(userId, dto.IsDelete is true, token);
+        (dto.Tags, dto.Title) = HistoryRecordDto.NormalizeMetadata(dto.Tags, dto.Title, Mode.Enabled);
 
+        using var guard = await LockHistoryChangeAsync(userId, dto.IsDelete is true, token);
         var existing = await Query(userId, type, hash, token);
         if (existing is null)
-        {
             return (null, null);
-        }
-
-        if (dto.Tags is not null)
-            dto.Tags = HistoryTags.Normalize(dto.Tags);
-        dto.Title = HistoryTitles.Normalize(dto.Title);
 
         var updated = await ApplyMetadataUpdateAsync(existing, dto, token);
         if (updated is null)
             return (null, null);
 
-        if (updated.Value || BackfillMissingMetadata(existing, dto.Tags, dto.Title))
-        {
-            await SaveHistoryAsync(existing, token);
-            await NotifyProfileChangeAsync(existing);
-            if (updated.Value)
-                await DeleteProfileDataIfNeed(existing, token);
-        }
+        await CommitUpdateAsync(existing, updated.Value, dto.Tags, dto.Title, token);
 
         return (updated, HistoryRecordDto.FromEntity(existing));
     }
@@ -104,8 +95,7 @@ public class HistoryService(ServerDbContext dbContext,
 
         if (existing.IsDeleted && dto.IsDelete is false)
         {
-            if (!AttachmentPathsAreLocal(existing)
-                || !await existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId)).IsDataComplete(false, token))
+            if (!AttachmentPathsAreLocal(existing) || !await CanRestoreAsync(existing, token))
                 return null;
 
             await _usage.CheckNewRecordAsync(existing.UserId, token);
@@ -115,6 +105,18 @@ public class HistoryService(ServerDbContext dbContext,
         ApplyOptionalUpdateFields(existing, dto);
         existing.Version = dto.Version.Value;
         return true;
+    }
+
+    private async Task<bool> CanRestoreAsync(HistoryRecordEntity existing, CancellationToken token)
+    {
+        var directory = _profileEnv.GetUserHistoryDir(existing.UserId);
+        if (!Mode.Enabled)
+            return await existing.ToProfile(directory).IsDataComplete(false, token);
+        if (existing.TransferDataFile.Length == 0)
+            return existing.Type == ProfileType.Text;
+
+        var path = Profile.GetFullPath(directory, existing.Type, existing.Hash, existing.TransferDataFile);
+        return await Utility.FileMatchesSHA256(path, existing.TransferDataHash, token);
     }
 
     private static DateTime ResolveModificationTime(HistoryRecordEntity existing, bool? incomingDeleted, DateTime incomingTime)
@@ -143,15 +145,20 @@ public class HistoryService(ServerDbContext dbContext,
             existing.LastAccessed = dto.LastAccessed.Value.UtcDateTime;
     }
 
-    private async Task NotifyProfileChangeAsync(HistoryRecordEntity entity)
+    private async Task NotifyProfileChangeAsync(HistoryRecordEntity entity, EncryptionMode? batchMode = null)
     {
-        if (_hubContext is null)
+        var mode = batchMode ?? Mode;
+        if (_hubContext is null || mode.Pending)
             return;
 
         try
         {
             var historyRecordDto = HistoryRecordDto.FromEntity(entity);
-            await _hubContext.Clients.User(entity.UserId).RemoteHistoryChanged(historyRecordDto);
+            var client = _hubContext.Clients.User(entity.UserId);
+            if (mode.Enabled)
+                await client.EncryptedHistoryChanged(historyRecordDto);
+            else
+                await client.RemoteHistoryChanged(historyRecordDto);
         }
         catch { }
     }
@@ -362,7 +369,7 @@ public class HistoryService(ServerDbContext dbContext,
                 continue;
 
             var path = Profile.GetFullPath(directory, record.Type, record.Hash, record.TransferDataFile);
-            if (File.Exists(path))
+            if (File.Exists(path) && (!Mode.Enabled || await Utility.FileMatchesSHA256(path, record.TransferDataHash, token)))
                 return path;
         }
         return null;
@@ -397,6 +404,16 @@ public class HistoryService(ServerDbContext dbContext,
     private async Task<FileHashInfo?> PrepareTransferData(HistoryRecordEntity entity, CancellationToken token)
     {
         var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
+        if (Mode.Enabled)
+        {
+            if (entity.TransferDataFile.Length == 0)
+                return null;
+            var path = Profile.GetFullPath(historyDir, entity.Type, entity.Hash, entity.TransferDataFile);
+            if (!await Utility.FileMatchesSHA256(path, entity.TransferDataHash, token))
+                throw new HistoryTransferDataException("Invalid encrypted attachment.");
+            return new FileHashInfo(path, entity.TransferDataHash!);
+        }
+
         var profile = entity.ToProfile(historyDir);
         var transferData = profile is GroupProfile group
             ? await group.PrepareTransferData(historyDir, dir => _usage.Track(entity.UserId, dir, token), token)
@@ -453,8 +470,33 @@ public class HistoryService(ServerDbContext dbContext,
 
     public async Task<Profile?> GetExistingProfileAsync(string userId, ProfileType type, string hash, CancellationToken token = default)
     {
-        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
+        var entity = await TouchExistingAsync(userId, type, hash, token);
+        return entity?.ToProfile(_profileEnv.GetUserHistoryDir(userId));
+    }
 
+    internal async Task<ProfileDto?> GetEncryptedProfileAsync(
+        string userId, ProfileType type, string hash, CancellationToken token)
+    {
+        var entity = await TouchExistingAsync(userId, type, hash, token);
+        if (entity is null)
+            return null;
+
+        return new ProfileDto
+        {
+            Type = entity.Type,
+            Hash = entity.Hash,
+            Text = entity.Text,
+            Size = entity.Size,
+            HasData = entity.TransferDataFile.Length != 0,
+            DataName = entity.TransferDataFile.Length == 0 ? null : entity.TransferDataFile,
+            TransferDataHash = entity.TransferDataHash
+        };
+    }
+
+    private async Task<HistoryRecordEntity?> TouchExistingAsync(
+        string userId, ProfileType type, string hash, CancellationToken token)
+    {
+        using var guard = await LockHistoryChangeAsync(userId, mayDelete: false, token);
         // AddProfile reacquires the lock after upload validation. Don't track a record we cannot reuse.
         var entity = await Query(userId, type, hash, token, activeOnly: true);
         if (entity is null)
@@ -472,61 +514,72 @@ public class HistoryService(ServerDbContext dbContext,
         await _dbContext.SaveChangesAsync(token);
         await NotifyProfileChangeAsync(entity);
 
-        return entity.ToProfile(_profileEnv.GetUserHistoryDir(userId));
+        return entity;
     }
 
     public async Task<HistoryRecordDto> AddRecordDto(
         string userId, HistoryRecordDto incoming, string? declaredTransferDataHash,
         Stream? transferFileStream, CancellationToken token = default)
     {
-        if (transferFileStream is not null && !Utility.IsValidSHA256(incoming.Hash))
+        if (Mode.Enabled)
+            EncryptedPayload.ValidateUpload(incoming, transferFileStream is not null, declaredTransferDataHash);
+        else if (transferFileStream is not null && !Utility.IsValidSHA256(incoming.Hash))
             throw new ArgumentException("Invalid history hash.");
-        if (incoming.Tags is not null)
-            incoming.Tags = HistoryTags.Normalize(incoming.Tags);
-        incoming.Title = HistoryTitles.Normalize(incoming.Title);
 
-        using var guard = await LockHistoryChangeAsync(userId, incoming.IsDeleted, token);
-
-        var existing = await Query(userId, incoming.Type, incoming.Hash, token);
-        if (existing is not null)
+        var record = incoming.ToEntity(userId, Mode.Enabled);
+        using var guard = await LockHistoryChangeAsync(userId, record.IsDeleted, token);
+        var existing = await Query(userId, record.Type, record.Hash, token);
+        if (existing is null)
         {
-            return await UpdateExistingRecordDto(
-                userId, incoming, existing, declaredTransferDataHash, transferFileStream, token);
+            await StoreRecordDataAsync(record, declaredTransferDataHash, transferFileStream, restoring: false, token);
+            await _dbContext.HistoryRecords.AddAsync(record, token);
+            await SaveHistoryAsync(record, token);
+            return HistoryRecordDto.FromEntity(record);
         }
 
-        return await AddNewRecordDto(userId, incoming, declaredTransferDataHash, transferFileStream, token);
+        var restoring = existing.IsDeleted && !record.IsDeleted;
+        if (restoring)
+            await RestoreRecordAsync(existing, record, declaredTransferDataHash, transferFileStream, token);
+        else if (Mode.Enabled && transferFileStream is not null)
+            await VerifyDuplicateAsync(transferFileStream, declaredTransferDataHash!, token);
+
+        var updated = restoring || HistoryHelper.ShouldUpdate(existing.Version, record.Version,
+            existing.LastModified, record.LastModified);
+        if (updated)
+            ApplyUploadMetadata(existing, record);
+
+        await CommitUpdateAsync(existing, updated, record.Tags, record.Title, token);
+        return HistoryRecordDto.FromEntity(existing);
     }
 
-    private async Task<HistoryRecordDto> UpdateExistingRecordDto(
-        string userId, HistoryRecordDto incoming, HistoryRecordEntity existing,
-        string? declaredTransferDataHash, Stream? transferFileStream, CancellationToken token)
+    private static async Task VerifyDuplicateAsync(Stream stream, string expectedHash, CancellationToken token)
     {
-        var restoring = existing.IsDeleted && !incoming.IsDeleted;
-        if (restoring)
-            await EnsureExistingRecordData(existing, declaredTransferDataHash, transferFileStream, token);
+        // A duplicate may use a fresh nonce. Verify the stream but keep the original description and file together.
+        if (!Utility.SHA256Same(await Utility.CalculateSHA256(stream, token), expectedHash))
+            throw new HistoryTransferDataException("Invalid encrypted attachment.");
+    }
 
-        var shouldUpdate = restoring || HistoryHelper.ShouldUpdate(existing.Version, incoming.Version,
-            new DateTimeOffset(existing.LastModified), incoming.LastModified);
-        if (shouldUpdate)
-        {
-            var updatedEntity = incoming.ToEntity(userId);
-            updatedEntity.Version = Math.Max(incoming.Version, existing.Version + 1);
-            updatedEntity.LastModified = ResolveModificationTime(existing, incoming.IsDeleted, updatedEntity.LastModified);
-            UpdateEntityFields(updatedEntity, existing);
-            existing.Title = incoming.Title ?? existing.Title;
-            if (incoming.Tags is not null)
-                existing.Tags = [.. incoming.Tags];
-        }
-        var backfilled = !shouldUpdate && BackfillMissingMetadata(existing, incoming.Tags, incoming.Title);
-        if (shouldUpdate || backfilled)
-        {
-            await SaveHistoryAsync(existing, token);
-            await NotifyProfileChangeAsync(existing);
-            if (shouldUpdate)
-                await DeleteProfileDataIfNeed(existing, token);
-        }
+    private async Task RestoreRecordAsync(HistoryRecordEntity existing, HistoryRecordEntity incoming,
+        string? transferHash, Stream? stream, CancellationToken token)
+    {
+        if (!AttachmentPathsAreLocal(existing))
+            throw new HistoryTransferDataException("Invalid stored attachment path.");
+        if (Mode.Enabled && (stream is not null) != (existing.TransferDataFile.Length != 0))
+            throw new ArgumentException("Cannot change attachment presence on restore.");
 
-        return HistoryRecordDto.FromEntity(existing);
+        await StoreRecordDataAsync(existing, transferHash, stream, restoring: true, token);
+        if (Mode.Enabled)
+        {
+            existing.Text = incoming.Text;
+            existing.Size = incoming.Size;
+        }
+    }
+
+    private async Task CommitUpdateAsync(
+        HistoryRecordEntity existing, bool updated, string[]? tags, string? title, CancellationToken token)
+    {
+        if (updated || BackfillMissingMetadata(existing, tags, title))
+            await SaveHistoryAsync(existing, token, metadataOnly: !updated);
     }
 
     private static bool BackfillMissingMetadata(HistoryRecordEntity existing, string[]? tags, string? title)
@@ -540,65 +593,37 @@ public class HistoryService(ServerDbContext dbContext,
         return backfillTags || backfillTitle;
     }
 
-    private async Task EnsureExistingRecordData(
-        HistoryRecordEntity existing, string? incomingTransferDataHash,
-        Stream? transferFileStream, CancellationToken token)
+    private async Task StoreRecordDataAsync(
+        HistoryRecordEntity entity, string? transferHash, Stream? stream, bool restoring, CancellationToken token)
     {
-        if (!AttachmentPathsAreLocal(existing))
-            throw new HistoryTransferDataException("Invalid stored attachment path.");
-
-        if (transferFileStream is not null)
+        var addsRecord = restoring || !entity.IsDeleted;
+        if (stream is not null)
         {
-            await SaveTransferDataAsync(existing, incomingTransferDataHash, transferFileStream, addsRecord: true, token);
+            await SaveTransferDataAsync(entity, transferHash, stream, addsRecord, token);
             return;
         }
 
-        var existingProfile = existing.ToProfile(_profileEnv.GetUserHistoryDir(existing.UserId));
-        if (await existingProfile.IsLocalDataValid(true, token) is false)
+        if (!Mode.Enabled)
         {
-            throw new ArgumentException("Needs tranfer data.");
-        }
-        await _usage.CheckNewRecordAsync(existing.UserId, token);
-    }
-
-    private async Task<HistoryRecordDto> AddNewRecordDto(
-        string userId, HistoryRecordDto incoming, string? declaredTransferDataHash,
-        Stream? transferFileStream, CancellationToken token)
-    {
-        var entity = incoming.ToEntity(userId);
-
-        if (transferFileStream != null)
-        {
-            await SaveTransferDataAsync(entity, declaredTransferDataHash, transferFileStream, !entity.IsDeleted, token);
-        }
-        else
-        {
-            entity.TransferDataHash = null;
-            var profile = entity.ToProfile(_profileEnv.GetUserHistoryDir(userId));
-            if (!await profile.IsLocalDataValid(false, token))
-            {
+            var profile = entity.ToProfile(_profileEnv.GetUserHistoryDir(entity.UserId));
+            if (!await profile.IsLocalDataValid(quick: restoring, token))
                 throw new ArgumentException("Local data is missing or does not match the profile hash.");
-            }
-            if (!entity.IsDeleted)
-                await _usage.CheckNewRecordAsync(userId, token);
         }
-
-        await _dbContext.HistoryRecords.AddAsync(entity, token);
-        await SaveHistoryAsync(entity, token);
-        await NotifyProfileChangeAsync(entity);
-        await DeleteProfileDataIfNeed(entity, token);
-        return HistoryRecordDto.FromEntity(entity);
+        if (addsRecord)
+            await _usage.CheckNewRecordAsync(entity.UserId, token);
     }
 
-    private static void UpdateEntityFields(HistoryRecordEntity srcEntity, HistoryRecordEntity dstEntity)
+    private static void ApplyUploadMetadata(HistoryRecordEntity existing, HistoryRecordEntity incoming)
     {
-        dstEntity.CreateTime = srcEntity.CreateTime;
-        dstEntity.LastAccessed = srcEntity.LastAccessed;
-        dstEntity.LastModified = srcEntity.LastModified;
-        dstEntity.Stared = srcEntity.Stared;
-        dstEntity.Pinned = srcEntity.Pinned;
-        dstEntity.Version = srcEntity.Version;
-        dstEntity.IsDeleted = srcEntity.IsDeleted;
+        existing.LastModified = ResolveModificationTime(existing, incoming.IsDeleted, incoming.LastModified);
+        existing.Version = Math.Max(incoming.Version, existing.Version + 1);
+        existing.CreateTime = incoming.CreateTime;
+        existing.LastAccessed = incoming.LastAccessed;
+        existing.Stared = incoming.Stared;
+        existing.Pinned = incoming.Pinned;
+        existing.IsDeleted = incoming.IsDeleted;
+        existing.Title = incoming.Title ?? existing.Title;
+        existing.Tags = incoming.Tags ?? existing.Tags;
     }
 
     private static void UpdateEntityLocalData(
@@ -616,42 +641,57 @@ public class HistoryService(ServerDbContext dbContext,
         Stream transferFileStream, bool addsRecord, CancellationToken token)
     {
         var historyDir = _profileEnv.GetUserHistoryDir(entity.UserId);
-        var profile = entity.ToProfile(historyDir);
-        if (profile is FileProfile file
-            && (file.FileName is "" or "." or ".." || Path.GetFileName(file.FileName) != file.FileName))
-            throw new HistoryTransferDataException("Invalid history attachment name.");
-
-        var name = Path.GetFileName(profile.GetTransferDataSavePath(historyDir))
-            ?? throw new HistoryTransferDataException("Profile does not support transfer data.");
-
-        // Keep validation and extraction away from existing attachments, including on restore.
-        using var upload = _uploads.BeginUpload(entity.UserId);
-        var path = upload.CreateDataPath(name);
-        await using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-            await HistoryStorageUsage.CopyAsync(UploadUsage, entity.UserId, path, transferFileStream, fs, token);
-
+        var profile = Mode.Enabled ? null : entity.ToProfile(historyDir);
         try
         {
-            var hash = await Utility.VerifyFileSHA256(path, declaredTransferDataHash, token);
-            var extractedBytes = await SetTransferDataAsync(entity.UserId, profile, new FileHashInfo(path, hash), token);
-            var verifiedHash = profile.TransferDataHash
-                ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
+            var name = profile is null ? entity.Hash + ".sc" : Path.GetFileName(profile.GetTransferDataSavePath(historyDir))
+                ?? throw new HistoryTransferDataException("Profile does not support transfer data.");
 
-            var directory = Profile.QueryGetWorkingDir(historyDir, profile.Type, await profile.GetHash(token));
+            // Stage and verify both formats before touching an existing attachment. Only plaintext can be extracted.
+            using var upload = _uploads.BeginUpload(entity.UserId);
+            var path = upload.CreateDataPath(name);
+            await using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                await HistoryStorageUsage.CopyAsync(UploadUsage, entity.UserId, path, transferFileStream, fs, token);
+
+            var hash = await Utility.VerifyFileSHA256(path, declaredTransferDataHash, token);
+            var extractedBytes = profile is null ? 0
+                : await SetTransferDataAsync(entity.UserId, profile, new FileHashInfo(path, hash), token);
+            var directory = Profile.QueryGetWorkingDir(historyDir, entity.Type, entity.Hash);
             using var change = _usage.Track(entity.UserId, directory, token, path);
             await _usage.CheckUploadAsync(entity.UserId, profile, directory, path, extractedBytes, addsRecord, token);
+
+            if (profile is null)
+            {
+                Directory.CreateDirectory(directory);
+                File.Move(path, Path.Combine(directory, name), overwrite: true);
+                entity.TransferDataFile = name;
+                entity.TransferDataHash = hash;
+                return;
+            }
+
+            var verifiedHash = profile.TransferDataHash
+                ?? throw new HistoryTransferDataException("Verified transfer data has no SHA-256 hash.");
             profile.MoveTransferData(historyDir);
             var persistentInfo = await profile.Persist(historyDir, token);
             UpdateEntityLocalData(entity, persistentInfo, verifiedHash);
         }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or LocalProfileDataUnavailableException)
         {
             throw new HistoryTransferDataException("History transfer data failed validation.", ex);
         }
     }
 
-    private Task<int> SaveHistoryAsync(HistoryRecordEntity record, CancellationToken token) =>
-        record.IsDeleted ? SaveDeletionsAsync(record.UserId, [record], token) : _dbContext.SaveChangesAsync(token);
+    private async Task SaveHistoryAsync(HistoryRecordEntity record, CancellationToken token, bool metadataOnly = false)
+    {
+        if (record.IsDeleted)
+            await SaveDeletionsAsync(record.UserId, [record], token);
+        else
+            await _dbContext.SaveChangesAsync(token);
+
+        await NotifyProfileChangeAsync(record);
+        if (!metadataOnly)
+            await DeleteProfileDataIfNeed(record, token);
+    }
 
     private Task DeleteProfileDataIfNeed(HistoryRecordEntity entity, CancellationToken token)
     {
@@ -707,6 +747,29 @@ public class HistoryService(ServerDbContext dbContext,
         if (policy.HistoryRetentionMinutes <= DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute)
             await cleanup.RemoveExpiredInBatchesAsync(token);
         await cleanup.SetRecordsMaxCount(policy.MaxSavedHistoryCount, token);
+    }
+
+    internal async Task ResetForModeChangeAsync(string userId)
+    {
+        using var guard = await LockHistoryChangeAsync(userId, true, CancellationToken.None);
+        var empty = await new TextProfile(string.Empty).ToProfileDto(CancellationToken.None);
+        await _clipboard!.SaveAsync(userId, empty, CancellationToken.None);
+        await RecordsFor(userId).ExecuteDeleteAsync();
+        var directory = _profileEnv.GetUserDir(userId);
+        foreach (var path in Directory.EnumerateFiles(directory, "SyncClipboard.json.*.tmp"))
+            File.Delete(path);
+        string[] folders = [_profileEnv.GetUserHistoryDir(userId), Path.Combine(directory, "uploads")];
+        foreach (var path in folders)
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            catch (DirectoryNotFoundException) when (!File.Exists(path) && !Directory.Exists(path)) { }
+        }
+        _uploads.Forget(userId);
+        await _dbContext.UserStorageQuotas.Where(q => q.UserId == userId)
+            .ExecuteUpdateAsync(update => update.SetProperty(q => q.UsedBytes, 0L));
     }
 
     public async Task<int> ClearAllAsync(string userId, CancellationToken token = default)
@@ -787,6 +850,7 @@ public class HistoryService(ServerDbContext dbContext,
         private readonly List<HistoryRecordEntity> _batch = [];
         private readonly HashSet<int> _skipped = [];
         private ScopeGuard? _guard;
+        private EncryptionMode? _batchMode;
 
         public DbSet<HistoryRecordEntity> RecordDbSet => service._dbContext.HistoryRecords;
         public uint HistoryRetentionMinutes => policy.HistoryRetentionMinutes;
@@ -810,8 +874,12 @@ public class HistoryService(ServerDbContext dbContext,
             return Task.CompletedTask;
         }
 
-        public Task<int> SaveChangesAsync(CancellationToken token) =>
-            service.SaveDeletionsAsync(policy.UserId, _batch, token, skipped: _skipped);
+        public async Task<int> SaveChangesAsync(CancellationToken token)
+        {
+            // The background cleaner has no request mode and can span multiple users and modes.
+            _batchMode = await EncryptionModeService.ReadStoredAsync(service._profileEnv, policy.UserId, token);
+            return await service.SaveDeletionsAsync(policy.UserId, _batch, token, skipped: _skipped);
+        }
 
         public async Task OnRecordDeletedAsync(HistoryRecordEntity entity, CancellationToken token)
         {
@@ -819,7 +887,7 @@ public class HistoryService(ServerDbContext dbContext,
                 return;
 
             token.ThrowIfCancellationRequested();
-            await service.NotifyProfileChangeAsync(entity);
+            await service.NotifyProfileChangeAsync(entity, _batchMode);
             try
             {
                 await service.DeleteProfileDataIfNeed(entity, token);

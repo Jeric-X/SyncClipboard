@@ -6,7 +6,6 @@
              xmlns:ui="using:FluentAvalonia.UI.Controls"
              xmlns:i18n="using:SyncClipboard.Core.I18n"
              xmlns:vm="using:SyncClipboard.Core.ViewModels"
-             xmlns:local="using:SyncClipboard.Desktop.Views"
              xmlns:vc="using:SyncClipboard.Desktop.ValueConverters"
              x:DataType="vm:SyncSettingViewModel"
              d:DesignWidth="800"
@@ -72,6 +71,36 @@
                                 Command="{Binding RemoveAccountCommand}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
+                <ui:FASettingsExpanderItem x:Name="EncryptionEntry"
+                                           Content="{x:Static i18n:Strings.EndToEndEncryption}"
+                                           IsClickEnabled="True"
+                                           Command="{Binding OpenEncryptionPageCommand}"
+                                           IsVisible="{Binding ShowEncryptionEntry}"
+                                           ActionIconSource="{StaticResource GoIcon}"
+                                           AutomationProperties.HelpText="{Binding EncryptionSettings.EntryStatus}">
+                    <ui:FASettingsExpanderItem.Footer>
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Spacing="6"
+                                    Margin="0,0,10,0">
+                            <ui:FAFontIcon Glyph="&#xE72E;"
+                                           FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                           IsVisible="{Binding EncryptionSettings.IsActive}" />
+                            <ui:FAFontIcon Glyph="&#xE7BA;"
+                                           FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                           FontSize="14"
+                                           Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                           IsVisible="{Binding EncryptionSettings.IsBlocked}" />
+                            <TextBlock x:Name="EncryptionEntryStatus"
+                                       Text="{Binding EncryptionSettings.EntryStatus}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:FASettingsExpanderItem.Footer>
+                </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.AutoSwitchAccount}"
                                            Description="{Binding AccountAutoSwitchDescription}"
                                            IsClickEnabled="True"
@@ -83,6 +112,17 @@
                 </ui:FASettingsExpanderItem>
             </ui:FASettingsExpander.Items>
         </ui:FASettingsExpander>
+        <ui:FAInfoBar x:Name="StorageMismatch"
+                      Title="{x:Static i18n:Strings.EncryptionStatusStorageMismatch}"
+                      Severity="Warning"
+                      IsOpen="True"
+                      IsClosable="False"
+                      IsVisible="{Binding ShowStorageMismatch}"
+                      Message="{Binding StorageMismatchDescription}">
+            <ui:FAInfoBar.ActionButton>
+                <Button Content="{x:Static i18n:Strings.EncryptionClearStorage}" Command="{Binding ClearStorageEncryptionCommand}" IsEnabled="{Binding IsEncryptionIdle}" />
+            </ui:FAInfoBar.ActionButton>
+        </ui:FAInfoBar>
         <ui:FASettingsExpander Header="{x:Static i18n:Strings.ClipboardSyncing}" IsExpanded="True">
             <ui:FASettingsExpander.IconSource>
                 <ui:FAFontIconSource Glyph="&#xE117;" FontFamily="{StaticResource SymbolThemeFontFamily}" />

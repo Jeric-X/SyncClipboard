@@ -4,6 +4,7 @@ public interface IAdapterConfig
 {
     string NameSuggestion { get; }
     string CustomName { get; set; }
+    bool RequireEndToEndEncryption { get; set; }
 }
 
 public interface IAdapterConfig<T> : IAdapterConfig
