@@ -152,12 +152,17 @@ internal sealed class LinuxNativeWindowController(ILogger logger) : INativeWindo
                 currentWindow,
                 out _,
                 out var parent,
-                out _,
+                out var children,
                 out _);
 
             if (result == 0)
             {
                 break;
+            }
+
+            if (children != IntPtr.Zero)
+            {
+                _ = X11Interop.XFree(children);
             }
 
             // 如果父窗口是根窗口，说明当前窗口就是顶层窗口

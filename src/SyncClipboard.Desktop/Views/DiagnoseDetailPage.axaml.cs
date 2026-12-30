@@ -12,6 +12,7 @@ public partial class DiagnoseDetailPage : UserControl
     public DiagnoseDetailPage()
     {
         AddHandler(FAFrame.NavigatedToEvent, OnNavigatedTo, RoutingStrategies.Direct);
+        AddHandler(FAFrame.NavigatedFromEvent, OnNavigatedFrom, RoutingStrategies.Direct);
         _viewModel = new DiagnoseDetailViewModel();
         DataContext = _viewModel;
         InitializeComponent();
@@ -21,5 +22,10 @@ public partial class DiagnoseDetailPage : UserControl
     {
         var type = e.Parameter as string;
         await _viewModel.Init(type!);
+    }
+
+    private void OnNavigatedFrom(object? sender, FANavigationEventArgs e)
+    {
+        _viewModel.Dispose();
     }
 }

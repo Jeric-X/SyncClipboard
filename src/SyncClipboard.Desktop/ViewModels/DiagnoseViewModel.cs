@@ -1,4 +1,5 @@
-﻿using Avalonia.Threading;
+﻿using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SyncClipboard.Core.Commons;
@@ -80,9 +81,16 @@ internal partial class DiagnoseViewModel : ObservableObject
             try
             {
                 var contentObj = await Clipboard.GetDataAsync(item, token);
-                if (contentObj is not null)
+                try
                 {
-                    str += Environment.NewLine + contentObj?.GetType().FullName ?? string.Empty;
+                    if (contentObj is not null)
+                    {
+                        str += Environment.NewLine + contentObj.GetType().FullName ?? string.Empty;
+                    }
+                }
+                finally
+                {
+                    (contentObj as Bitmap)?.Dispose();
                 }
             }
             catch (Exception ex) when (token.IsCancellationRequested is false)

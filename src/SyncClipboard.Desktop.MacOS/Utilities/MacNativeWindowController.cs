@@ -35,16 +35,15 @@ internal sealed class MacNativeWindowController(
     {
         try
         {
-            var frontmostApp = GetFrontmostApplication();
-            if (frontmostApp == null)
+            using var pool = new NSAutoreleasePool();
+            var frontmostApp = GetFrontmostApplicationInfo();
+            if (frontmostApp is null)
             {
                 _logger.Write(Tag, "FrontmostApplication is null");
                 return null;
             }
 
-            var pid = frontmostApp.ProcessIdentifier;
-            var processName = frontmostApp.LocalizedName ?? string.Empty;
-            var executableName = GetExecutableName(pid);
+            var (pid, processName, bundleIdentifier) = frontmostApp.Value;
 
             // Get window title and bounds using Accessibility API
             var (title, bounds, windowNumber) = GetWindowInfo(pid);
@@ -54,7 +53,7 @@ internal sealed class MacNativeWindowController(
             {
                 ProcessName = processName,
                 WindowTitle = windowTitle,
-                ExecutableName = executableName ?? processName
+                ExecutableName = bundleIdentifier ?? processName
             };
 
             var screenBounds = ToScreenPosition(bounds);
@@ -65,7 +64,7 @@ internal sealed class MacNativeWindowController(
                 NativeWindowInfo = new MacNativeWindowInfo
                 {
                     ProcessId = pid,
-                    BundleIdentifier = frontmostApp.BundleIdentifier ?? string.Empty,
+                    BundleIdentifier = bundleIdentifier ?? string.Empty,
                     WindowNumber = windowNumber,
                     WindowTitle = windowTitle,
                     Bounds = screenBounds
@@ -95,7 +94,8 @@ internal sealed class MacNativeWindowController(
 
         try
         {
-            var application = NSRunningApplication.GetRunningApplication(macWindow.ProcessId);
+            using var pool = new NSAutoreleasePool();
+            using var application = NSRunningApplication.GetRunningApplication(macWindow.ProcessId);
             if (application is null || application.Terminated)
             {
                 return null;
@@ -151,7 +151,8 @@ internal sealed class MacNativeWindowController(
 
     private bool TryActivateWindowOnMainThread(MacNativeWindowInfo macWindow)
     {
-        var application = NSRunningApplication.GetRunningApplication(macWindow.ProcessId);
+        using var pool = new NSAutoreleasePool();
+        using var application = NSRunningApplication.GetRunningApplication(macWindow.ProcessId);
         if (application is null || application.Terminated)
         {
             _logger.Write(Tag, $"Target process {macWindow.ProcessId} is no longer running.");
@@ -196,9 +197,20 @@ internal sealed class MacNativeWindowController(
         return raised;
     }
 
-    private NSRunningApplication? GetFrontmostApplication()
+    private (int ProcessId, string ProcessName, string? BundleIdentifier)? GetFrontmostApplicationInfo()
     {
-        return _threadDispatcher.RunOnMainThreadAsync(() => Task.FromResult(NSWorkspace.SharedWorkspace.FrontmostApplication)).GetAwaiter().GetResult();
+        return _threadDispatcher.RunOnMainThreadAsync(() =>
+        {
+            using var pool = new NSAutoreleasePool();
+            using var frontmostApp = NSWorkspace.SharedWorkspace.FrontmostApplication;
+            if (frontmostApp is null)
+            {
+                return Task.FromResult<(int ProcessId, string ProcessName, string? BundleIdentifier)?>(null);
+            }
+
+            return Task.FromResult<(int ProcessId, string ProcessName, string? BundleIdentifier)?>(
+                (frontmostApp.ProcessIdentifier, frontmostApp.LocalizedName ?? string.Empty, frontmostApp.BundleIdentifier));
+        }).GetAwaiter().GetResult();
     }
 
     private static ScreenPosition? ToScreenPosition(MacInterop.CGRect? bounds) => bounds.HasValue
@@ -269,22 +281,6 @@ internal sealed class MacNativeWindowController(
     }
 
     /// <summary>
-    /// Get the executable name from the process ID.
-    /// </summary>
-    private static string? GetExecutableName(int pid)
-    {
-        try
-        {
-            var runningApp = NSRunningApplication.GetRunningApplication(pid);
-            return runningApp?.BundleIdentifier;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
     /// Get window title and bounds using Accessibility API.
     /// </summary>
     private (string? Title, MacInterop.CGRect? Bounds, long? WindowNumber) GetWindowInfo(int pid)
@@ -322,9 +318,13 @@ internal sealed class MacNativeWindowController(
     private static long? GetWindowNumber(IntPtr windowElement)
     {
         using var numberValue = MacInteropHelper.CopyAttributeValue(windowElement, kAXWindowNumberAttribute);
-        return numberValue is null
-            ? null
-            : Runtime.GetNSObject<NSNumber>(numberValue.Handle)?.Int64Value;
+        if (numberValue is null)
+        {
+            return null;
+        }
+
+        using var number = Runtime.GetNSObject<NSNumber>(numberValue.Handle);
+        return number?.Int64Value;
     }
 
     /// <summary>
