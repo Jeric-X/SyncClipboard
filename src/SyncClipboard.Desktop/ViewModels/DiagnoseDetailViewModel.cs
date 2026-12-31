@@ -12,9 +12,19 @@ using System.Threading.Tasks;
 
 namespace SyncClipboard.Desktop.ViewModels;
 
-internal partial class DiagnoseDetailViewModel : ObservableObject
+internal partial class DiagnoseDetailViewModel : ObservableObject, IDisposable
 {
-    private readonly ClipboardReaderSelector Clipboard = App.Current.Services.GetRequiredService<ClipboardReaderSelector>();
+    private readonly ClipboardReaderSelector Clipboard;
+    private CancellationTokenSource? _initCts;
+
+    public DiagnoseDetailViewModel() : this(App.Current.Services.GetRequiredService<ClipboardReaderSelector>())
+    {
+    }
+
+    internal DiagnoseDetailViewModel(ClipboardReaderSelector clipboard)
+    {
+        Clipboard = clipboard;
+    }
 
     [ObservableProperty]
     private bool isImage;
@@ -46,6 +56,30 @@ internal partial class DiagnoseDetailViewModel : ObservableObject
     //[ObservableProperty]
     //private string? unicode;
 
+    partial void OnBitmapChanged(Bitmap? oldValue, Bitmap? newValue)
+    {
+        if (!ReferenceEquals(oldValue, newValue))
+        {
+            oldValue?.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        CancelPendingInit();
+        Clear();
+    }
+
+    private void CancelPendingInit()
+    {
+        var cts = Interlocked.Exchange(ref _initCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+    }
+
     private void Clear()
     {
         IsImage = false;
@@ -62,11 +96,21 @@ internal partial class DiagnoseDetailViewModel : ObservableObject
 
     public async Task Init(string formatAndCSType)
     {
+        CancelPendingInit();
+        Clear();
+
+        var cts = new CancellationTokenSource();
+        _initCts = cts;
+        var token = cts.Token;
+        object? clipboard = null;
+        var bitmapAssigned = false;
+
         try
         {
-            Clear();
             var type = formatAndCSType.Split(Environment.NewLine)[0];
-            var clipboard = await Clipboard.GetDataAsync(type!, CancellationToken.None);
+            clipboard = await Clipboard.GetDataAsync(type!, CancellationToken.None);
+            token.ThrowIfCancellationRequested();
+
             if (clipboard is string str)
             {
                 IsString = true;
@@ -86,7 +130,7 @@ internal partial class DiagnoseDetailViewModel : ObservableObject
                 Uint_32 = uintValue;
             }
 
-            await ProcessImageBytes(clipboard);
+            bitmapAssigned = await ProcessImageBytes(clipboard, token);
             if (IsImage is not true)
             {
                 ProcessStringBytes(clipboard);
@@ -95,14 +139,32 @@ internal partial class DiagnoseDetailViewModel : ObservableObject
         catch
         {
         }
+        finally
+        {
+            if (!bitmapAssigned && clipboard is Bitmap undisposedBitmap)
+            {
+                undisposedBitmap.Dispose();
+            }
+
+            if (Interlocked.CompareExchange(ref _initCts, null, cts) == cts)
+            {
+                cts.Dispose();
+            }
+        }
     }
 
-    private async Task ProcessImageBytes(object? clipboard)
+    private async Task<bool> ProcessImageBytes(object? clipboard, CancellationToken token)
     {
         if (clipboard is Bitmap bitmap)
         {
+            if (token.IsCancellationRequested)
+            {
+                return false;
+            }
+
             IsImage = true;
             Bitmap = bitmap;
+            return true;
         }
 
         if (clipboard is byte[] bytes)
@@ -110,17 +172,20 @@ internal partial class DiagnoseDetailViewModel : ObservableObject
             try
             {
                 using MagickImage image = new(bytes);
-                using MemoryStream ms = new MemoryStream();
                 var path = Path.Combine(Core.Commons.Env.TemplateFileFolder, "diagnose.bmp");
-                await image.WriteAsync(path, MagickFormat.Bmp);
+                await image.WriteAsync(path, MagickFormat.Bmp, token);
+                token.ThrowIfCancellationRequested();
                 Bitmap = new Bitmap(path);
                 IsImage = true;
+                return false;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Trace.WriteLine(ex.Message);
             }
         }
+
+        return false;
     }
 
     private void ProcessStringBytes(object? clipboard)
