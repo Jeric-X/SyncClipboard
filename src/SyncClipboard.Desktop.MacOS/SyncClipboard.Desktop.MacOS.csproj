@@ -45,6 +45,25 @@
     <PartialAppManifest Include="..\..\build\macos\Info.plist" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Trim only Microsoft.macOS.dll; keep all other assemblies rooted to avoid reflection regressions
+         while letting ILLink strip embedded R2R images that CoreCLR maps as private dirty rwx pages on macOS. -->
+    <LinkMode>SdkOnly</LinkMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+  </PropertyGroup>
+
+  <Target Name="PreserveNonPlatformAssembliesFromTrimming"
+          Condition="'$(Configuration)' == 'Release'"
+          AfterTargets="_ComputeLinkerArguments"
+          BeforeTargets="_ComputeManagedAssemblyToLink;PrepareForILLink">
+    <ItemGroup>
+      <TrimmerRootAssembly
+        Include="@(ResolvedFileToPublish->'%(Filename)')"
+        Condition="'%(ResolvedFileToPublish.Extension)' == '.dll' And '%(ResolvedFileToPublish.AssetType)' != 'native' And '%(ResolvedFileToPublish.Culture)' == '' And !$([System.String]::Copy('%(ResolvedFileToPublish.Filename)').EndsWith('.resources')) And '%(ResolvedFileToPublish.Filename)' != 'Microsoft.macOS'"
+        RootMode="All" />
+    </ItemGroup>
+  </Target>
+
   <Import Project="../SyncClipboard.WebUI/WebUI.targets" />
   <Import Project="../SyncClipboard.Updater.Core/Updater.targets" />
 
