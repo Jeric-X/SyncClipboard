@@ -3,12 +3,14 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.UserConfigs;
+using SyncClipboard.Desktop.Interfaces;
 using SyncClipboard.Desktop.Views;
 using System;
 
@@ -18,10 +20,23 @@ public partial class App : Application
 {
     public IServiceProvider Services { get; private set; }
     public new static App Current => (App)Application.Current!;
-    public MainWindow MainWindow => (MainWindow)Services.GetRequiredService<IMainWindow>();
+    public MainWindow MainWindow
+    {
+        get
+        {
+            var service = Services.GetRequiredService<IMainWindow>();
+            return service is IWindowProvider provider
+                ? (MainWindow)provider.GetOrCreateWindow()
+                : (MainWindow)service;
+        }
+    }
+    internal IStorageProvider StorageProvider =>
+        Services.GetRequiredService<IMainWindow>() is ITopLevelResourceHost host
+            ? host.StorageProvider
+            : MainWindow.StorageProvider;
     public ConfigManager ConfigManager => Services.GetRequiredService<ConfigManager>();
     public ILogger Logger;
-    public IClipboard Clipboard => MainWindow.Clipboard!;
+    public IClipboard Clipboard => Services.GetRequiredService<IClipboard>();
 
     private IClassicDesktopStyleApplicationLifetime _appLife;
     public AppCore AppCore { get; private set; }

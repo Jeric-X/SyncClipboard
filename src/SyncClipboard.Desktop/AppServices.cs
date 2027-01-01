@@ -11,6 +11,7 @@ using SyncClipboard.Desktop.ClipboardAva;
 using SyncClipboard.Desktop.ClipboardAva.ClipboardReader;
 using SyncClipboard.Desktop.ClipboardAva.ClipboardWriter;
 using SyncClipboard.Desktop.ClipboardAva.Fingerprint;
+using SyncClipboard.Desktop.Interfaces;
 using SyncClipboard.Desktop.Utilities;
 using SyncClipboard.Desktop.Utilities.CaretPositionProvider;
 using SyncClipboard.Desktop.Utilities.NativeWindowController;
@@ -39,14 +40,22 @@ public class AppServices
         services.AddSingleton<IHistoryExportDialog, HistoryExportDialogPresenter>();
         services.AddSingleton<IHistoryImportDialog, HistoryImportDialogPresenter>();
         services.AddKeyedSingleton<IMainWindowDialog>("HistoryWindow", (sp, key) =>
-        {
-            var historyWindow = sp.GetRequiredService<IHistoryWindow>() as HistoryWindow;
-            return new Services.AvaloniaDialog(historyWindow!);
-        });
+            new Services.AvaloniaDialog(() =>
+            {
+                var historyWindow = sp.GetRequiredService<IHistoryWindow>();
+                return historyWindow is IWindowProvider provider
+                    ? provider.CurrentWindow
+                    : historyWindow as Window;
+            }));
         services.AddSingleton<IContextMenu, TrayIconContextMenu>();
         services.AddSingleton<IClipboard>(sp =>
-            ((Window)sp.GetRequiredService<IMainWindow>()).Clipboard
-            ?? throw new InvalidOperationException("Main window clipboard is unavailable."));
+        {
+            var mainWindow = sp.GetRequiredService<IMainWindow>();
+            var clipboard = mainWindow is ITopLevelResourceHost host
+                ? host.Clipboard
+                : ((Window)mainWindow).Clipboard;
+            return clipboard ?? throw new InvalidOperationException("Main window clipboard is unavailable.");
+        });
         services.AddSingleton<ClipboardReaderSelector>();
         services.AddSingleton<ClipboardWriterSelector>();
         services.AddSingleton<IClipboardWriteCapabilities>(sp => sp.GetRequiredService<ClipboardWriterSelector>());

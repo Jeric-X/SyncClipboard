@@ -5,6 +5,7 @@ using Avalonia.Platform.Storage;
 using FluentAvalonia.UI.Controls;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
+using System;
 using System.Threading.Tasks;
 
 namespace SyncClipboard.Desktop.Services;
@@ -12,6 +13,7 @@ namespace SyncClipboard.Desktop.Services;
 public class AvaloniaDialog : IMainWindowDialog
 {
     private readonly Window? _window;
+    private readonly Func<Window?>? _windowProvider;
 
     public AvaloniaDialog()
     {
@@ -21,6 +23,13 @@ public class AvaloniaDialog : IMainWindowDialog
     {
         _window = window;
     }
+
+    public AvaloniaDialog(Func<Window?> windowProvider)
+    {
+        _windowProvider = windowProvider;
+    }
+
+    private Window? ResolveWindow() => _window ?? _windowProvider?.Invoke();
 
     public async Task<bool> ShowConfirmationAsync(string title, string message)
     {
@@ -33,8 +42,9 @@ public class AvaloniaDialog : IMainWindowDialog
             DefaultButton = FAContentDialogButton.Secondary,
         };
 
-        var result = _window != null
-            ? await dialog.ShowAsync(_window)
+        var window = ResolveWindow();
+        var result = window != null
+            ? await dialog.ShowAsync(window)
             : await dialog.ShowAsync();
         return result == FAContentDialogResult.Primary;
     }
@@ -52,10 +62,15 @@ public class AvaloniaDialog : IMainWindowDialog
             PrimaryButtonText = Strings.Confirm,
         };
 
-        if (_window != null)
-            await dialog.ShowAsync(_window);
+        var window = ResolveWindow();
+        if (window != null)
+        {
+            await dialog.ShowAsync(window);
+        }
         else
+        {
             await dialog.ShowAsync();
+        }
     }
 
     public async Task<bool?> ShowThreeButtonConfirmationAsync(string title, string message, string primaryText, string secondaryText, string closeText)
@@ -70,8 +85,9 @@ public class AvaloniaDialog : IMainWindowDialog
             DefaultButton = FAContentDialogButton.Primary,
         };
 
-        var result = _window != null
-            ? await dialog.ShowAsync(_window)
+        var window = ResolveWindow();
+        var result = window != null
+            ? await dialog.ShowAsync(window)
             : await dialog.ShowAsync();
 
         return result switch
@@ -84,10 +100,12 @@ public class AvaloniaDialog : IMainWindowDialog
 
     public async Task<string?> PickFolderAsync(string title)
     {
-        var window = _window
+        var window = ResolveWindow()
             ?? (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
         if (window is null)
+        {
             return null;
+        }
 
         var folders = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {

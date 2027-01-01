@@ -6,6 +6,7 @@ using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.ViewModels;
+using SyncClipboard.Desktop.Interfaces;
 using SyncClipboard.Desktop.Views;
 using SyncClipboard.Desktop.Services;
 using System;
@@ -18,9 +19,12 @@ public sealed class HistoryExportDialogPresenter(IServiceProvider services, Hist
 {
     public async Task ShowAsync(IReadOnlyList<HistoryRecordKey>? selected = null, bool fromHistoryWindow = false)
     {
-        var owner = fromHistoryWindow
-            ? (Window)services.GetRequiredService<IHistoryWindow>()
-            : (Window)services.GetRequiredService<IMainWindow>();
+        object windowService = fromHistoryWindow
+            ? services.GetRequiredService<IHistoryWindow>()
+            : services.GetRequiredService<IMainWindow>();
+        var owner = windowService is IWindowProvider provider
+            ? provider.GetOrCreateWindow()
+            : (Window)windowService;
         var messages = new AvaloniaDialog(owner);
         using var session = manager.TryBeginBackupSession();
         if (session is null)
@@ -47,7 +51,8 @@ public sealed class HistoryExportDialogPresenter(IServiceProvider services, Hist
             var directory = await PickDirectory();
             if (directory is null)
                 return;
-            using var viewModel = services.GetRequiredService<HistoryExportViewModel>();
+            using var scope = services.CreateScope();
+            var viewModel = scope.ServiceProvider.GetRequiredService<HistoryExportViewModel>();
             var dialog = new HistoryExportDialog(viewModel,
                 () => viewModel.InitializeAsync(directory, selected, PickDirectory));
             await dialog.ShowAsync(owner);

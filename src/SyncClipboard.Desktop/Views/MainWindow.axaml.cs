@@ -29,17 +29,37 @@ public partial class MainWindow : Window, IMainWindow
         Width = _viewModel.Width;
     }
 
+    protected virtual bool HideOnClose => true;
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         _viewModel.Height = (int)Height;
         _viewModel.Width = (int)Width;
-        if (e.CloseReason == WindowCloseReason.ApplicationShutdown || e.CloseReason == WindowCloseReason.OSShutdown)
+        if (e.CloseReason != WindowCloseReason.ApplicationShutdown && e.CloseReason != WindowCloseReason.OSShutdown)
         {
-            base.OnClosing(e);
-            return;
+            if (HideOnClose)
+            {
+                this.Hide();
+                e.Cancel = true;
+                return;
+            }
+
+            if (GetActiveDialog() is not null)
+            {
+                e.Cancel = true;
+                return;
+            }
         }
-        this.Hide();
-        e.Cancel = true;
+
+        _MainView.CleanupBeforeClose();
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        DataContext = null;
+        Content = null;
+        base.OnClosed(e);
     }
 
     internal void NavigateTo(
@@ -126,14 +146,19 @@ public partial class MainWindow : Window, IMainWindow
     [RelayCommand]
     protected virtual void MinimizeWindow() => this.Close();
 
+    private FAContentDialog? GetActiveDialog() =>
+        OverlayLayer.GetOverlayLayer(_MainView)?.GetVisualDescendants()
+            .OfType<FAContentDialog>()
+            .LastOrDefault(static dialog => dialog.IsEffectivelyVisible);
+
     private void Window_KeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape)
+        {
             return;
+        }
 
-        var dialog = OverlayLayer.GetOverlayLayer(_MainView)?.GetVisualDescendants()
-            .OfType<FAContentDialog>()
-            .LastOrDefault(static dialog => dialog.IsEffectivelyVisible);
+        var dialog = GetActiveDialog();
         // A focused dialog handles Escape on KeyUp. Some message dialogs leave focus on the page.
         if (dialog?.IsKeyboardFocusWithin == true)
             return;
