@@ -1,33 +1,27 @@
 name: release-draft
 
+permissions:
+  contents: write
+
 on:
   workflow_call:
 
 jobs:
-  prebuild:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/prebuild.yml
-    with:
-      checkout-repo: ${{ github.repository }}
-      checkout-ref: ${{ github.ref }}
-
   release-draft:
-    needs: prebuild
-    if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    permissions:
-      contents: write
     runs-on: windows-2025-vs2026
     steps:
-      - name: Download release notes
+      - name: Download last-job-built change log
         uses: actions/download-artifact@v8
         with:
           name: feature
 
-      - name: Create release draft
+      - name: Release
         uses: ncipollo/release-action@v1
         with:
           bodyFile: feature.txt
           draft: true
-          allowUpdates: false
+          # An asset upload may have already created the draft.
+          allowUpdates: true
+          skipIfReleaseExists: true
+          omitNameDuringUpdate: true
           prerelease: ${{ contains(github.ref_name, 'beta') }}

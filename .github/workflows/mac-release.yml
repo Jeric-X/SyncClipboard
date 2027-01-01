@@ -34,8 +34,12 @@ jobs:
         with:
           name: "SyncClipboard_macos_${{ matrix.cpu }}.dmg"
 
-      - name: Upload release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release upload "$GITHUB_REF_NAME" SyncClipboard_macos_${{ matrix.cpu }}.dmg --clobber
+      - name: Release
+        uses: ncipollo/release-action@v1
+        with:
+          allowUpdates: true
+          draft: true
+          prerelease: ${{ contains(github.ref_name, 'beta') }}
+          artifacts: SyncClipboard_macos_${{ matrix.cpu }}.dmg
+          omitBody: true
+          omitNameDuringUpdate: true

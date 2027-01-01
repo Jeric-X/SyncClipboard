@@ -10,9 +10,11 @@ jobs:
   release-formal:
     runs-on: windows-2025-vs2026
     steps:
-      - name: Publish release draft
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release edit "$env:GITHUB_REF_NAME" --draft=false
+      - name: Release
+        uses: ncipollo/release-action@v1
+        with:
+          draft: false
+          allowUpdates: true
+          prerelease: ${{ contains(github.ref_name, 'beta') }}
+          omitBody: true
+          omitNameDuringUpdate: true

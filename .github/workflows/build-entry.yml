@@ -16,28 +16,29 @@ jobs:
   code-style:
     uses: ./.github/workflows/code-style.yml
 
-  prepare-release:
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release-draft.yml
+  prebuild:
+    uses: ./.github/workflows/prebuild.yml
+    with:
+      checkout-repo: ${{ github.repository }}
+      checkout-ref: ${{ github.ref }}
 
   build-win:
     permissions:
       contents: write
-    needs: prepare-release
+    needs: prebuild
     uses: ./.github/workflows/win-release.yml
 
   build-server:
     permissions:
       contents: write
-    needs: [webui-test, prepare-release]
+    needs: webui-test
     uses: ./.github/workflows/server-release.yml
     secrets: inherit
 
   build-linux:
     permissions:
       contents: write
-    needs: prepare-release
+    needs: prebuild
     uses: ./.github/workflows/linux-release.yml
     with:
       checkout-repo: ${{ github.repository }}
@@ -46,17 +47,24 @@ jobs:
   build-mac:
     permissions:
       contents: write
-    needs: prepare-release
+    needs: prebuild
     uses: ./.github/workflows/mac-release.yml
     with:
       checkout-repo: ${{ github.repository }}
       checkout-ref: ${{ github.ref }}
   
+  create-gh-release-draft:
+    permissions:
+      contents: write
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    needs: prebuild
+    uses: ./.github/workflows/release-draft.yml
+
   create-gh-release-formal:
     permissions:
       contents: write
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: [prepare-release, build-win, build-server, build-linux, build-mac, webui-test, windows-test, macos-test, linux-test, windows-updater-smoke-test, macos-updater-smoke-test, linux-updater-smoke-test]
+    needs: [create-gh-release-draft, build-win, build-server, build-linux, build-mac, webui-test, windows-test, macos-test, linux-test, windows-updater-smoke-test, macos-updater-smoke-test, linux-updater-smoke-test]
     uses: ./.github/workflows/release-formal.yml
 
   update-homebrew:

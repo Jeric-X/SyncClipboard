@@ -74,8 +74,13 @@ jobs:
         with:
           name: SyncClipboard_linux_${{ matrix.cpu }}.AppImage.zsync
 
-      - name: Upload release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release upload "$GITHUB_REF_NAME" SyncClipboard_linux_${{ matrix.cpu }}${{ matrix.package-dotnet-runtime }}.${{ matrix.package-type }}* --clobber
+      - name: Release
+        uses: ncipollo/release-action@v1
+        with:
+          allowUpdates: true
+          draft: true
+          prerelease: ${{ contains(github.ref_name, 'beta') }}
+          artifacts: SyncClipboard_linux_${{ matrix.cpu }}${{ matrix.package-dotnet-runtime }}.${{ matrix.package-type }}*
+          artifactErrorsFailBuild: true
+          omitBody: true
+          omitNameDuringUpdate: true

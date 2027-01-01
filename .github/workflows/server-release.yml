@@ -79,9 +79,13 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/')
       run: 7z a SyncClipboard.Server.zip ./Server/publish/*
 
-    - name: Upload release assets
+    - name: Release to gh
       if: startsWith(github.ref, 'refs/tags/')
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-      run: gh release upload "$GITHUB_REF_NAME" SyncClipboard.Server.zip --clobber
+      uses: ncipollo/release-action@v1
+      with:
+        allowUpdates: true
+        omitBody: true
+        omitNameDuringUpdate: true
+        draft: true
+        prerelease: ${{ contains(github.ref_name, 'beta') }}
+        artifacts: SyncClipboard.Server.zip
