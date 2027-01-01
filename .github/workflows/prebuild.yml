@@ -37,6 +37,46 @@ jobs:
         Add-Content -Path "feature.txt" -Value "> 不附带运行时体积更小的安装包可以在[此处下载]($env:RUN_URL)" -Encoding utf8
         Get-Content feature.txt -Encoding utf8
 
+    - name: Append release contributors to feature.txt
+      if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        $repo = $env:GITHUB_REPOSITORY
+        try {
+          $tags = @(gh api --paginate "repos/$repo/releases?per_page=100" `
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          # Start after the current release on reruns, or at the newest stable release for a new tag.
+          $start = [array]::IndexOf($tags, $env:GITHUB_REF_NAME) + 1
+          for ($i = $start; $i -lt $tags.Count; $i++) {
+            $tag = $tags[$i]
+            # A stable ancestor or an identical commit ends the search, even with no eligible authors.
+            $pages = gh api --paginate "repos/$repo/compare/$tag...${env:GITHUB_SHA}?per_page=100" `
+              --jq 'select(.behind_by == 0) | [.commits[].author | select(.type == "User") | .login] | @json'
+            if ($pages) { break }
+          }
+        } catch {
+          Write-Warning "Could not retrieve release contributors: $_"
+          exit 0
+        }
+        if (!$pages) { return }
+
+        $excluded = @(
+          'Jeric-X', 'code-factor', 'Copilot', 'copilot-swe-agent',
+          'chatgpt-codex-connector', 'claude-code', 'gemini-code-assist', 'devin-ai-integration'
+        )
+        $contributors = $pages |
+          ForEach-Object { $_ | ConvertFrom-Json } |
+          Where-Object { $_ -and $_ -notin $excluded } |
+          Sort-Object -Unique |
+          ForEach-Object { "@$_" }
+
+        if ($contributors) {
+          Add-Content -Path feature.txt -Encoding utf8 -Value "`n#### 贡献者`n$($contributors -join ' ')"
+        }
+
     - name: Upload windows change log
       uses: actions/upload-artifact@v7
       with:
