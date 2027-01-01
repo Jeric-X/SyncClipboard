@@ -4,5 +4,6 @@
     <VersionPrefix>3.4.0</VersionPrefix>
     <!-- Leave empty for stable builds, or use a value such as beta1 -->
     <VersionSuffix>beta1</VersionSuffix>
+    <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
   </PropertyGroup>
 </Project>
