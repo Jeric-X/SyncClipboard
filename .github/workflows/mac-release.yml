@@ -29,21 +29,13 @@ jobs:
 
     runs-on: ubuntu-24.04
     steps:
-      - name: Download last-job-built change log
-        uses: actions/download-artifact@v8
-        with:
-          name: feature
-
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
           name: "SyncClipboard_macos_${{ matrix.cpu }}.dmg"
 
-      - name: Release
-        uses: ncipollo/release-action@v1
-        with:
-          allowUpdates: true
-          draft: true
-          prerelease: ${{ contains(github.ref_name, 'beta') }}
-          artifacts: SyncClipboard_macos_${{ matrix.cpu }}.dmg
-          bodyFile: feature.txt
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" SyncClipboard_macos_${{ matrix.cpu }}.dmg --clobber
