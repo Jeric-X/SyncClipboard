@@ -490,6 +490,17 @@
                     <Setter Property="Width" Value="30" />
                     <Setter Property="Height" Value="30" />
                 </Style>
+                <Style Selector="Path.SidebarIcon">
+                    <Setter Property="Width" Value="16" />
+                    <Setter Property="Height" Value="16" />
+                    <Setter Property="HorizontalAlignment" Value="Center" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="Stretch" Value="None" />
+                    <Setter Property="Stroke" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}" />
+                    <Setter Property="StrokeLineCap" Value="Round" />
+                    <Setter Property="StrokeJoin" Value="Round" />
+                    <Setter Property="StrokeThickness" Value="1" />
+                </Style>
                 <Style Selector="Grid.CompactSidebar TextBlock.CategoryLabel">
                     <Setter Property="IsVisible" Value="False" />
                 </Style>
@@ -751,30 +762,14 @@
                                         Height="20"
                                         Background="{DynamicResource HistoryActiveCategory}"
                                         IsVisible="{Binding IsCustom}">
-                                    <Viewbox MaxWidth="17"
-                                             MaxHeight="18"
-                                             HorizontalAlignment="Center"
-                                             VerticalAlignment="Center"
-                                             StretchDirection="DownOnly">
-                                        <TextBlock Text="{Binding Initials}" FontSize="12" FontWeight="SemiBold" />
-                                    </Viewbox>
+                                    <TextBlock x:Name="CategoryInitials"
+                                               Text="{Binding Initials}"
+                                               FontSize="10"
+                                               FontWeight="SemiBold"
+                                               TextAlignment="Center"
+                                               VerticalAlignment="Center" />
                                 </Border>
-                                <Viewbox Width="16" Height="16" IsVisible="{Binding IconPath, Converter={x:Static vc:FuncConverter.NotNullToVisible}}">
-                                    <Path Width="24"
-                                          Height="24"
-                                          Stretch="None"
-                                          Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
-                                          StrokeLineCap="Round"
-                                          StrokeJoin="Round"
-                                          StrokeThickness="1.2"
-                                          Data="{Binding IconPath}" />
-                                </Viewbox>
-                                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                               IsVisible="{Binding HasGlyph}"
-                                               Glyph="{Binding Glyph}"
-                                               FontSize="16"
-                                               VerticalAlignment="Center"
-                                               HorizontalAlignment="Center" />
+                                <Path Classes="SidebarIcon" IsVisible="{Binding IconPath, Converter={x:Static vc:FuncConverter.NotNullToVisible}}" Data="{Binding IconPath}" />
                                 <TextBlock Grid.Column="1"
                                            Classes="CategoryLabel"
                                            Text="{Binding Name}"
@@ -827,16 +822,7 @@
                             ToolTip.Tip="{x:Static i18n:Strings.HistoryFilterTransferring}"
                             AutomationProperties.Name="{x:Static i18n:Strings.HistoryFilterTransferring}">
                         <Grid ColumnDefinitions="20,*">
-                            <Viewbox Width="16" Height="16">
-                                <Path Width="24"
-                                      Height="24"
-                                      Stretch="None"
-                                      Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
-                                      StrokeLineCap="Round"
-                                      StrokeJoin="Round"
-                                      StrokeThickness="1.2"
-                                      Data="{Binding Filters.Categories.Transfers.IconPath}" />
-                            </Viewbox>
+                            <Path Classes="SidebarIcon" Data="{Binding Filters.Categories.Transfers.IconPath}" />
                             <TextBlock Grid.Column="1"
                                        Classes="CategoryLabel"
                                        Text="{x:Static i18n:Strings.HistoryFilterTransferring}"
@@ -846,15 +832,12 @@
                                        TextTrimming="CharacterEllipsis" />
                         </Grid>
                     </Button>
-                    <Viewbox Margin="0,-4,-6,0"
-                             MaxWidth="26"
-                             MaxHeight="16"
-                             IsHitTestVisible="False"
-                             HorizontalAlignment="Right"
-                             VerticalAlignment="Top"
-                             IsVisible="{Binding Transfers.HasActiveTransfers}">
-                        <ui:FAInfoBadge Value="{Binding Transfers.ActiveCount}" />
-                    </Viewbox>
+                    <ui:FAInfoBadge Margin="0,-6,-6,0"
+                                    IsHitTestVisible="False"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    IsVisible="{Binding Transfers.HasActiveTransfers}"
+                                    Value="{Binding Transfers.ActiveCount}" />
                 </Grid>
                 <Grid Grid.Row="2" Margin="9,4,9,0">
                     <Border CornerRadius="8" Background="{DynamicResource HistoryActiveCategory}" IsVisible="{Binding Filters.Categories.IsSettingsOpen}" />
@@ -870,11 +853,7 @@
                             ToolTip.Tip="{x:Static i18n:Strings.Settings}"
                             AutomationProperties.Name="{x:Static i18n:Strings.Settings}">
                         <Grid ColumnDefinitions="20,*">
-                            <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                           Glyph="&#xE713;"
-                                           FontSize="16"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
+                            <Path Classes="SidebarIcon" Data="{Binding Filters.Categories.SettingsIconPath}" />
                             <TextBlock Grid.Column="1"
                                        Classes="CategoryLabel"
                                        Text="{x:Static i18n:Strings.Settings}"

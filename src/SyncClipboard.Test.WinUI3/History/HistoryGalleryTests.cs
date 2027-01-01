@@ -281,7 +281,9 @@ public class HistoryGalleryTests
                 .Append((Button)root.FindName("_Transfers")).Append((Button)root.FindName("_ManageCategories"));
             foreach (var item in items)
             {
-                var icon = Descendants<FrameworkElement>(item).Single(child => (child is FontIcon or Viewbox) && IsVisible(child));
+                var icon = Descendants<FrameworkElement>(item)
+                    .Where(IsVisible)
+                    .Single(child => child is Microsoft.UI.Xaml.Shapes.Path or TextBlock { Name: "CategoryInitials" });
                 var center = icon.TransformToVisual(sidebar).TransformPoint(new Windows.Foundation.Point(icon.ActualWidth / 2, 0));
                 Assert.AreEqual(compactCenter.Value, center.X, 0.5, $"Off-center icon in {item.Name} {item.DataContext}, compact={compact}.");
             }

@@ -367,7 +367,8 @@ public class HistoryBrowserTests
                     foreach (var item in categories.Append(transfers).Append(manage))
                     {
                         var icon = item.GetVisualDescendants().OfType<Control>()
-                            .Single(child => (child is FAFontIcon or Viewbox) && child.IsEffectivelyVisible);
+                            .Where(child => child.IsEffectivelyVisible)
+                            .Single(child => child is Avalonia.Controls.Shapes.Path or TextBlock { Name: "CategoryInitials" });
                         var x = icon.TranslatePoint(new Rect(icon.Bounds.Size).Center, sidebar)!.Value.X;
                         Assert.AreEqual(axis, x, 0.5, $"Off-center icon in {item.DataContext} at width {width}.");
                         var label = item.GetVisualDescendants().OfType<TextBlock>()
@@ -472,7 +473,7 @@ public class HistoryBrowserTests
             Application.Current!.Styles.Add(new FluentAvaloniaTheme());
             var listItems = model.Filters.Categories.Options;
             for (var i = 0; i < 16; i++)
-                listItems.Add(new HistoryCategoryOption(HistoryFilterType.Custom, $"Project {i}", ""));
+                listItems.Add(new HistoryCategoryOption(HistoryFilterType.Custom, $"Project {i}"));
             var window = new HistoryWindow(model, fixture.Logger.Object) { Height = 330 };
             try
             {
