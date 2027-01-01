@@ -41,8 +41,18 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             return;
         }
 
-        var dataPath = profile.GetTransferDataSavePath(persistentDir)
-            ?? throw new ProfileDataDownloadException("Profile does not support transfer data.");
+        string dataPath;
+        try
+        {
+            dataPath = profile.GetTransferDataSavePath(persistentDir)
+                ?? throw new ProfileDataDownloadException("Profile does not support transfer data.");
+        }
+        catch (InvalidAttachmentNameException ex)
+        {
+            // Retrying cannot change the remote name. Keep listening for the next clipboard item.
+            throw new RemoteServerException(ex.Message, ex);
+        }
+
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dataPath))!);
@@ -58,6 +68,11 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             }
             _logger.Write($"[PULL] Downloaded {_logger.Redact(dataPath)}");
             _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
+        }
+        catch (PathTooLongException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            var error = new InvalidAttachmentNameException(ex);
+            throw new RemoteServerException(error.Message, error);
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

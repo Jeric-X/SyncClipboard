@@ -5,6 +5,9 @@ using SyncClipboard.Shared.Utilities;
 
 namespace SyncClipboard.Shared.Profiles;
 
+public sealed class InvalidAttachmentNameException(PathTooLongException? cause = null) : ArgumentException(
+    cause is null ? "The attachment name is not valid on this device." : "The attachment path is too long for this device.", cause);
+
 public abstract class Profile
 {
     protected string? Hash;
@@ -125,7 +128,29 @@ public abstract class Profile
     /// 仅根据现有元数据计算接收传输文件的保存路径，不验证数据或创建目录。
     /// 不支持传输文件时返回 null。
     /// </summary>
+    /// <exception cref="InvalidAttachmentNameException">附件名称不适用于当前设备。</exception>
     public abstract string? GetTransferDataSavePath(string persistentDir);
+
+    // A valid name on the sending device may be unusable on this file system.
+    // Keep the original name for history and identity until the file is needed.
+    protected string GetTransferPath(string persistentDir, string name)
+    {
+        if (string.IsNullOrEmpty(name) || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            (OperatingSystem.IsWindows() && IsReservedWindowsName(name)))
+            throw new InvalidAttachmentNameException();
+        return Path.Combine(QueryGetWorkingDir(persistentDir, Type, Hash ?? string.Empty), name);
+    }
+
+    private static bool IsReservedWindowsName(string name)
+    {
+        if (name.EndsWith('.') || name.EndsWith(' '))
+            return true;
+
+        // Windows resolves device names even with an extension or spaces before the first dot.
+        var stem = name.Split('.', 2)[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+            (stem.Length == 4 && stem[..3] is "COM" or "LPT" && "123456789¹²³".Contains(stem[3]));
+    }
 
     public async Task<string> GetProfileId(CancellationToken token)
     {

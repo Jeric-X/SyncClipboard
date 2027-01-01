@@ -12,6 +12,11 @@ namespace SyncClipboard.Core.Utilities.History;
 
 public class HistoryTransferQueue : IDisposable
 {
+    private sealed class QueuedTask : TransferTask
+    {
+        public InvalidAttachmentNameException? NameError { get; set; }
+    }
+
     private readonly ILogger _logger;
     private readonly RemoteClipboardServerFactory _remoteServerFactory;
     private readonly HistoryManager _historyManager;
@@ -82,6 +87,8 @@ public class HistoryTransferQueue : IDisposable
         // A pending background task can start immediately; execution is claimed once per task.
         _ = ExecuteTaskAsync(task);
         var status = await task.CompletionSource.Task.WaitAsync(ct);
+        if (task is QueuedTask { NameError: { } error })
+            throw new RemoteServerException(error.Message, error);
         if (status != TransferTaskStatus.Completed)
             throw new InvalidOperationException(task.ErrorMessage ?? $"Transfer {status}");
         task.Profile.CopyTo(profile);
@@ -149,7 +156,7 @@ public class HistoryTransferQueue : IDisposable
                 RemoveTask(existingTask);
             }
         }
-        var task = new TransferTask
+        var task = new QueuedTask
         {
             ProfileId = profileId,
             Type = type,
@@ -472,10 +479,17 @@ public class HistoryTransferQueue : IDisposable
             CancelTask(task, backgroundOnly: false);
             return task.Status;
         }
-        catch (LocalProfileDataUnavailableException ex)
+        catch (PathTooLongException ex) when (task.Type == TransferType.Download)
+        {
+            // A temporary download path can exceed local limits even when the final name fits.
+            if (!ct.IsCancellationRequested)
+                await FailLocalDataAsync(task, new InvalidAttachmentNameException(ex), ct);
+            return task.Status;
+        }
+        catch (Exception ex) when (ex is LocalProfileDataUnavailableException or InvalidAttachmentNameException)
         {
             if (!ct.IsCancellationRequested)
-                await FailMissingLocalDataAsync(task, ex, ct);
+                await FailLocalDataAsync(task, ex, ct);
             return task.Status;
         }
         catch (Exception ex)
@@ -519,10 +533,10 @@ public class HistoryTransferQueue : IDisposable
         return task.Status;
     }
 
-    private async Task FailMissingLocalDataAsync(TransferTask task, LocalProfileDataUnavailableException ex, CancellationToken ct)
+    private async Task FailLocalDataAsync(TransferTask task, Exception ex, CancellationToken ct)
     {
-        if (task.Type == TransferType.Upload &&
-            Profile.ParseProfileId(task.ProfileId, out var type, out var hash))
+        var missingSource = task.Type == TransferType.Upload && ex is LocalProfileDataUnavailableException;
+        if (missingSource && Profile.ParseProfileId(task.ProfileId, out var type, out var hash))
         {
             try
             {
@@ -538,13 +552,15 @@ public class HistoryTransferQueue : IDisposable
         {
             if (!IsActiveTask(task))
                 return;
-            task.ErrorMessage = I18n.Strings.SourceFileMissingUnableToUpload;
+            if (task is QueuedTask queued)
+                queued.NameError = ex as InvalidAttachmentNameException;
+            task.ErrorMessage = missingSource ? I18n.Strings.SourceFileMissingUnableToUpload : ex.Message;
             task.FailureCount++;
             task.Status = TransferTaskStatus.Failed;
             task.CompletedTime = DateTime.Now;
             RemoveTask(task);
         }
-        _logger.Write($"任务 {task.TaskId} 因本地文件缺失失败: {ex.Message}");
+        _logger.Write($"任务 {task.TaskId} 的本地文件不可用: {ex.Message}");
         NotifyStatusChanged(task);
     }
 
