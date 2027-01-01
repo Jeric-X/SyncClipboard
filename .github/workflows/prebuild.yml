@@ -27,16 +27,6 @@ jobs:
         .\build\PreRelease.bat
         type feature.txt
 
-    - name: Append current run URL to feature.txt
-      shell: pwsh
-      env:
-        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      run: |
-        Add-Content -Path "feature.txt" -Value ""
-        Add-Content -Path "feature.txt" -Value "> [!NOTE]" -Encoding utf8
-        Add-Content -Path "feature.txt" -Value "> 不附带运行时体积更小的安装包可以在[此处下载]($env:RUN_URL)" -Encoding utf8
-        Get-Content feature.txt -Encoding utf8
-
     - name: Append release contributors to feature.txt
       if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
       shell: pwsh
@@ -74,8 +64,18 @@ jobs:
           ForEach-Object { "@$_" }
 
         if ($contributors) {
-          Add-Content -Path feature.txt -Encoding utf8 -Value "`n#### 贡献者`n$($contributors -join ' ')"
+          Add-Content -Path feature.txt -Encoding utf8 -Value "`n#### Contributors`n$($contributors -join ' ')"
         }
+
+    - name: Append current run URL to feature.txt
+      shell: pwsh
+      env:
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        Add-Content -Path "feature.txt" -Value ""
+        Add-Content -Path "feature.txt" -Value "> [!NOTE]" -Encoding utf8
+        Add-Content -Path "feature.txt" -Value "> 不附带运行时体积更小的安装包可以在[此处下载]($env:RUN_URL)" -Encoding utf8
+        Get-Content feature.txt -Encoding utf8
 
     - name: Upload windows change log
       uses: actions/upload-artifact@v7
