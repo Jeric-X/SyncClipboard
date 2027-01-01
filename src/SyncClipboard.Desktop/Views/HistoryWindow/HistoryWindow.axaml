@@ -766,7 +766,7 @@
                                           Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
                                           StrokeLineCap="Round"
                                           StrokeJoin="Round"
-                                          StrokeThickness="1.5"
+                                          StrokeThickness="1.2"
                                           Data="{Binding IconPath}" />
                                 </Viewbox>
                                 <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
@@ -834,7 +834,7 @@
                                       Stroke="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}"
                                       StrokeLineCap="Round"
                                       StrokeJoin="Round"
-                                      StrokeThickness="1.5"
+                                      StrokeThickness="1.2"
                                       Data="{Binding Filters.Categories.Transfers.IconPath}" />
                             </Viewbox>
                             <TextBlock Grid.Column="1"
@@ -872,7 +872,7 @@
                         <Grid ColumnDefinitions="20,*">
                             <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}"
                                            Glyph="&#xE713;"
-                                           FontSize="15"
+                                           FontSize="16"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1"
