@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
-using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.ViewModels;
 using System;
@@ -23,7 +22,7 @@ public sealed partial class ClipboardOwnerFilterSettingPage : Page
     {
         _viewModel.StopListening();
         _viewModel.OnClipboardOwnerCaptured -= OnClipboardOwnerCaptured;
-        ((MainWindow)App.Current.Services.GetRequiredService<IMainWindow>()).EnableScrollViewer();
+        App.Current.MainWindow.EnableScrollViewer();
         base.OnNavigatedFrom(e);
     }
 
@@ -33,7 +32,7 @@ public sealed partial class ClipboardOwnerFilterSettingPage : Page
             throw new ArgumentException("Clipboard owner filter setting requires a config key.", nameof(e));
         _viewModel.UseConfig(configKey);
         _viewModel.OnClipboardOwnerCaptured += OnClipboardOwnerCaptured;
-        ((MainWindow)App.Current.Services.GetRequiredService<IMainWindow>()).DispableScrollViewer();
+        App.Current.MainWindow.DispableScrollViewer();
     }
 
     private async void AddItemClick(object _, RoutedEventArgs _1)

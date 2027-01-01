@@ -1,28 +1,37 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Windows.Storage.Pickers;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using System;
 using System.Threading.Tasks;
-using Microsoft.Windows.Storage.Pickers;
 
 namespace SyncClipboard.WinUI3.Services;
 
 public class WinUIDialog : IMainWindowDialog
 {
-    private readonly XamlRoot? _xamlRoot;
+    private readonly Func<Window?> _windowProvider;
 
-    public WinUIDialog()
+    public WinUIDialog() : this(static () => App.Current.MainWindow)
     {
     }
 
-    public WinUIDialog(Window window)
+    public WinUIDialog(Window window) : this(() => window)
     {
-        _xamlRoot = window.Content.XamlRoot;
     }
+
+    public WinUIDialog(Func<Window?> windowProvider)
+    {
+        _windowProvider = windowProvider;
+    }
+
+    private Window? ResolveWindow() => _windowProvider();
 
     public async Task<bool> ShowConfirmationAsync(string title, string message)
     {
+        if (ResolveWindow()?.Content?.XamlRoot is not { } root)
+            return false;
+
         var dialog = new ContentDialog
         {
             Title = title,
@@ -30,7 +39,7 @@ public class WinUIDialog : IMainWindowDialog
             PrimaryButtonText = Strings.Confirm,
             SecondaryButtonText = Strings.Cancel,
             DefaultButton = ContentDialogButton.Secondary,
-            XamlRoot = _xamlRoot ?? App.Current.MainWindow.Content.XamlRoot
+            XamlRoot = root
         };
 
         var result = await dialog.ShowAsync();
@@ -39,6 +48,9 @@ public class WinUIDialog : IMainWindowDialog
 
     public async Task ShowMessageAsync(string title, string message)
     {
+        if (ResolveWindow()?.Content?.XamlRoot is not { } root)
+            return;
+
         var dialog = new ContentDialog
         {
             Title = title,
@@ -54,7 +66,7 @@ public class WinUIDialog : IMainWindowDialog
                 }
             },
             PrimaryButtonText = Strings.Confirm,
-            XamlRoot = _xamlRoot ?? App.Current.MainWindow.Content.XamlRoot
+            XamlRoot = root
         };
 
         await dialog.ShowAsync();
@@ -62,6 +74,9 @@ public class WinUIDialog : IMainWindowDialog
 
     public async Task<bool?> ShowThreeButtonConfirmationAsync(string title, string message, string primaryText, string secondaryText, string closeText)
     {
+        if (ResolveWindow()?.Content?.XamlRoot is not { } root)
+            return null;
+
         var dialog = new ContentDialog
         {
             Title = title,
@@ -70,7 +85,7 @@ public class WinUIDialog : IMainWindowDialog
             SecondaryButtonText = secondaryText,
             CloseButtonText = closeText,
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = _xamlRoot ?? App.Current.MainWindow.Content.XamlRoot
+            XamlRoot = root
         };
 
         var result = await dialog.ShowAsync();
@@ -85,9 +100,12 @@ public class WinUIDialog : IMainWindowDialog
 
     public async Task<string?> PickFolderAsync(string title)
     {
+        if (ResolveWindow() is not { } window)
+            return null;
+
         try
         {
-            var folderPicker = new FolderPicker(App.Current.MainWindow.AppWindow.Id)
+            var folderPicker = new FolderPicker(window.AppWindow.Id)
             {
                 SuggestedStartLocation = PickerLocationId.ComputerFolder,
                 CommitButtonText = title

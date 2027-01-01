@@ -29,7 +29,7 @@ public partial class MainWindow : Window, IMainWindow
         Width = _viewModel.Width;
     }
 
-    protected virtual bool HideOnClose => true;
+    protected virtual bool HideOnClose => false;
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
@@ -144,7 +144,7 @@ public partial class MainWindow : Window, IMainWindow
     private void CloseWindow() => this.Close();
 
     [RelayCommand]
-    protected virtual void MinimizeWindow() => this.Close();
+    protected virtual void MinimizeWindow() => WindowState = WindowState.Minimized;
 
     private FAContentDialog? GetActiveDialog() =>
         OverlayLayer.GetOverlayLayer(_MainView)?.GetVisualDescendants()

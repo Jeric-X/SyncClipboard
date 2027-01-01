@@ -1,4 +1,3 @@
-using SyncClipboard.WinUI3.Services;
 using CommunityToolkit.WinUI.Converters;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -8,7 +7,6 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using SyncClipboard.Core;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
@@ -18,6 +16,7 @@ using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
+using SyncClipboard.WinUI3.Services;
 using SyncClipboard.WinUI3.Utilities;
 using SyncClipboard.WinUI3.ValueConverters;
 using SyncClipboard.WinUI3.Win32;
@@ -113,19 +112,26 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_ExpandTagsButton, label);
     }
 
+    internal event Action? Hidden;
+
+    private readonly ConfigManager _configManager;
     private readonly HistoryViewModel _viewModel;
     private readonly HistoryListViewInteraction _listInteraction;
     public HistoryViewModel ViewModel => _viewModel;
     private bool _windowLoaded = false;
     private readonly WindowManager _windowManager;
-    private ScrollViewer? _scrollViewer = null;
+    private ScrollViewer? _scrollViewer;
+    private bool _restoreScrollPending;
+    private double? _restoreOffsetY;
     private readonly ICaretPositionProvider _caretPositionProvider;
     private readonly ILogger _logger;
     private bool _isActive;
     private bool _disposed;
 
-    public HistoryWindow(ConfigManager configManager, HistoryViewModel viewModel, ICaretPositionProvider caretPositionProvider, ILogger logger)
+    public HistoryWindow(ConfigManager configManager, HistoryViewModel viewModel,
+        ICaretPositionProvider caretPositionProvider, ILogger logger, bool initializeViewModel = true)
     {
+        _configManager = configManager;
         _viewModel = viewModel;
         _windowManager = WindowManager.Get(this);
         _caretPositionProvider = caretPositionProvider;
@@ -165,7 +171,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
         this.SizeChanged += HistoryWindow_SizeChanged;
 
-        configManager.GetAndListenConfig<ProgramConfig>(config => this.SetTheme(config.Theme));
+        _configManager.ConfigChanged += OnConfigChanged;
+        OnConfigChanged();
 
         this.Closed += OnHistoryWindowClosed;
 
@@ -203,7 +210,19 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         UpdateSelectionIcons();
         UpdateListViewWidthForPreview(); // 初始化时设置ListView宽度
         UpdateBrowserMode();
-        _ = _viewModel.Init(this);
+        if (initializeViewModel)
+            _ = _viewModel.Init(this);
+    }
+
+    private void OnConfigChanged()
+    {
+        if (_disposed)
+            return;
+
+        if (DispatcherQueue.HasThreadAccess)
+            this.SetTheme(_configManager.GetConfig<ProgramConfig>().Theme);
+        else
+            DispatcherQueue.TryEnqueue(OnConfigChanged);
     }
 
     private void OnViewModelPropertyChanging(object? sender, PropertyChangingEventArgs e)
@@ -319,6 +338,11 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         }
 
         _disposed = true;
+        _restoreScrollPending = false;
+        _configManager.ConfigChanged -= OnConfigChanged;
+        Bindings.StopTracking();
+        _PreviewPanel.ViewModel = null!;
+        _PreviewPanel.SelectedItem = null!;
         _HistoryWindowGrid.LayoutUpdated -= OnHistoryLayoutUpdated;
         _windowManager.WindowMessageReceived -= OnTagBarMessage;
         _viewModel.PropertyChanging -= OnViewModelPropertyChanging;
@@ -328,6 +352,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _viewModel.Selection.PropertyChanged -= SelectionChanged;
         _listInteraction.Detach();
         Destroy();
+        Content = null;
         GC.SuppressFinalize(this);
     }
 
@@ -364,6 +389,7 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
         _listInteraction.CancelPointer();
         AppWindow.Hide();
+        Hidden?.Invoke();
     }
 
     public void CenterOnScreen(int width, int height)
@@ -466,6 +492,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
             return;
         }
 
+        _restoreScrollPending = false;
+        _restoreOffsetY = null;
         _scrollViewer?.ScrollToVerticalOffset(0);
     }
 
@@ -724,7 +752,50 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
 
         scroll.RegisterPropertyChangedCallback(ScrollViewer.VerticalOffsetProperty, NotifyScrollViewerChange);
         scroll.RegisterPropertyChangedCallback(ScrollViewer.ViewportHeightProperty, NotifyScrollViewerChange);
-        scroll.RegisterPropertyChangedCallback(ScrollViewer.ExtentHeightProperty, NotifyScrollViewerChange);
+        scroll.RegisterPropertyChangedCallback(ScrollViewer.ExtentHeightProperty, (sender, property) =>
+        {
+            NotifyScrollViewerChange(sender, property);
+            if (_restoreScrollPending)
+            {
+                ScheduleRestoreScrollOffset();
+            }
+        });
+        ScheduleRestoreScrollOffset();
+    }
+
+    internal void RequestRestoreScrollOffset(double? offsetY)
+    {
+        _restoreOffsetY = offsetY;
+        _restoreScrollPending = true;
+        ScheduleRestoreScrollOffset();
+    }
+
+    private void ScheduleRestoreScrollOffset()
+    {
+        if (!_restoreScrollPending || _scrollViewer is null || _disposed)
+            return;
+
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, RestoreScrollOffset);
+    }
+
+    private void RestoreScrollOffset()
+    {
+        if (!_restoreScrollPending || _scrollViewer is not { } scroll || _disposed)
+            return;
+
+        if (_restoreOffsetY is { } offsetY)
+        {
+            if (offsetY > 0 && scroll.ScrollableHeight <= 0)
+                return;
+
+            _restoreScrollPending = false;
+            scroll.ChangeView(null, Math.Clamp(offsetY, 0, scroll.ScrollableHeight), null, disableAnimation: true);
+        }
+        else
+        {
+            _restoreScrollPending = false;
+            ScrollToSelectedItem();
+        }
     }
 
     public IReadOnlyList<HistoryRecordVM> GetVisibleHistoryRecords()

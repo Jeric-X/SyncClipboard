@@ -5,8 +5,10 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
+using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Desktop.Interfaces;
@@ -20,33 +22,46 @@ namespace SyncClipboard.Desktop.Utilities;
 internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
 {
     public static readonly TimeSpan DefaultIdleCloseDelay = TimeSpan.FromSeconds(60);
+    private const uint MaxIdleCloseSeconds = 2_000_000;
 
     private readonly HistoryViewModel _viewModel;
     private readonly ILogger _logger;
+    private readonly ConfigManager? _configManager;
     private readonly Func<HistoryViewModel, ILogger, HistoryWindow> _windowFactory;
-    private readonly TimeSpan _idleCloseDelay;
+    private readonly TimeSpan? _idleCloseDelayOverride;
     private readonly DispatcherTimer _idleCloseTimer;
+    private uint _configuredIdleCloseSeconds;
     private HistoryWindow? _window;
     private PixelPoint _savedPosition;
     private bool _hasSavedPosition;
+    private double _savedScrollOffsetY;
+    private bool _hasSavedScrollOffset;
     private bool _needsRestoreSelectionScroll;
     private IClassicDesktopStyleApplicationLifetime? _shutdownLifetime;
 
     public HistoryWindowHost(
         HistoryViewModel viewModel,
         ILogger logger,
+        ConfigManager? configManager,
         Func<HistoryViewModel, ILogger, HistoryWindow> windowFactory,
         TimeSpan? idleCloseDelay = null)
     {
         _viewModel = viewModel;
         _logger = logger;
+        _configManager = configManager;
         _windowFactory = windowFactory;
-        _idleCloseDelay = idleCloseDelay ?? DefaultIdleCloseDelay;
+        _idleCloseDelayOverride = idleCloseDelay;
         _idleCloseTimer = new DispatcherTimer
         {
-            Interval = _idleCloseDelay
+            Interval = GetIdleCloseDelay() ?? DefaultIdleCloseDelay
         };
         _idleCloseTimer.Tick += OnIdleCloseTimerTick;
+
+        if (_configManager is not null)
+        {
+            _configuredIdleCloseSeconds = _configManager.GetConfig<PerformanceConfig>().HistoryWindowIdleCloseSeconds;
+            _configManager.ConfigChanged += OnConfigChanged;
+        }
 
         _ = _viewModel.Init(this);
     }
@@ -94,11 +109,16 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
             _needsRestoreSelectionScroll = false;
             if (!_viewModel.ScrollToTopOnReopen)
             {
+                var restoreScrollOffset = _hasSavedScrollOffset;
+                var savedOffsetY = _savedScrollOffsetY;
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (ReferenceEquals(_window, window) && window.IsVisible && !_viewModel.ScrollToTopOnReopen)
                     {
-                        window.ScrollToSelectedItem();
+                        if (!restoreScrollOffset || !window.RestoreScrollOffset(savedOffsetY))
+                        {
+                            window.ScrollToSelectedItem();
+                        }
                     }
                 }, DispatcherPriority.Loaded);
             }
@@ -160,7 +180,12 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
     public IReadOnlyList<HistoryRecordVM> GetVisibleHistoryRecords() =>
         (_window as IHistoryWindow)?.GetVisibleHistoryRecords() ?? [];
 
-    public void ScrollToTop() => _window?.ScrollToTop();
+    public void ScrollToTop()
+    {
+        _hasSavedScrollOffset = false;
+        _needsRestoreSelectionScroll = false;
+        _window?.ScrollToTop();
+    }
 
     public void ScrollToSelectedItem() => _window?.ScrollToSelectedItem();
 
@@ -215,7 +240,7 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
     private void OnIdleCloseTimerTick(object? sender, EventArgs e)
     {
         StopIdleCloseTimer();
-        if (_window is null || _window.IsVisible)
+        if (_window is null || _window.IsVisible || GetIdleCloseDelay() is null)
         {
             return;
         }
@@ -228,6 +253,16 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
 
         _savedPosition = _window.Position;
         _hasSavedPosition = true;
+        if (_window.GetScrollViewMetrics(out var offsetY, out _, out _))
+        {
+            _savedScrollOffsetY = offsetY;
+            _hasSavedScrollOffset = true;
+        }
+        else
+        {
+            _hasSavedScrollOffset = false;
+        }
+
         _window.AllowClose = true;
         _window.Close();
     }
@@ -266,6 +301,8 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
     private void OnApplicationExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
     {
         StopIdleCloseTimer();
+        _configManager?.ConfigChanged -= OnConfigChanged;
+
         if (_shutdownLifetime is not null)
         {
             _shutdownLifetime.ShutdownRequested -= OnShutdownRequested;
@@ -280,10 +317,69 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
         }
     }
 
+    private void OnConfigChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            ApplyIdleCloseConfig();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(ApplyIdleCloseConfig);
+        }
+    }
+
+    private void ApplyIdleCloseConfig()
+    {
+        if (_configManager is null)
+        {
+            return;
+        }
+
+        var seconds = _configManager.GetConfig<PerformanceConfig>().HistoryWindowIdleCloseSeconds;
+        if (seconds == _configuredIdleCloseSeconds)
+        {
+            return;
+        }
+
+        _configuredIdleCloseSeconds = seconds;
+        if (seconds == 0)
+        {
+            StopIdleCloseTimer();
+            return;
+        }
+
+        if (_window is not null && !_window.IsVisible)
+        {
+            ScheduleIdleClose();
+        }
+    }
+
+    private TimeSpan? GetIdleCloseDelay()
+    {
+        if (_configManager is not null)
+        {
+            var seconds = _configManager.GetConfig<PerformanceConfig>().HistoryWindowIdleCloseSeconds;
+            if (seconds == 0)
+            {
+                return null;
+            }
+
+            return _idleCloseDelayOverride ?? TimeSpan.FromSeconds(Math.Min(seconds, MaxIdleCloseSeconds));
+        }
+
+        return _idleCloseDelayOverride ?? DefaultIdleCloseDelay;
+    }
+
     private void ScheduleIdleClose()
     {
         _idleCloseTimer.Stop();
-        _idleCloseTimer.Interval = _idleCloseDelay;
+        if (GetIdleCloseDelay() is not { } delay)
+        {
+            return;
+        }
+
+        _idleCloseTimer.Interval = delay;
         _idleCloseTimer.Start();
     }
 

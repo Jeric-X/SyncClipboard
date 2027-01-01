@@ -1,4 +1,3 @@
-using H.NotifyIcon;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -30,20 +29,16 @@ namespace SyncClipboard.WinUI3.Views
     /// </summary>
     public sealed partial class MainWindow : Window, IMainWindow, IDisposable
     {
-        private readonly TaskbarIcon _taskbarIcon;
+        private readonly ConfigManager _configManager;
         private readonly MainViewModel _viewModel;
         private bool _mainWindowLoaded = false;
         private bool _disposed;
 
-        public MainWindow(TaskbarIcon taskbarIcon)
+        public MainWindow()
         {
-            _taskbarIcon = taskbarIcon;
+            _configManager = App.Current.Services.GetRequiredService<ConfigManager>();
             _viewModel = App.Current.Services.GetRequiredService<MainViewModel>();
             this.InitializeComponent();
-            if (_taskbarIcon.IsCreated)
-                _Grid.Children.Add(_taskbarIcon);
-            else
-                _taskbarIcon.TrayIcon.Created += OnTrayIconCreated;
 
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(_AppTitleBar.DraggableArea);
@@ -58,20 +53,24 @@ namespace SyncClipboard.WinUI3.Views
 
             _MenuList.SelectedIndex = 0;
 
-            App.Current.Services.GetRequiredService<ConfigManager>().GetAndListenConfig<ProgramConfig>(config =>
-                this.SetTheme(config.Theme)
-            );
+            _configManager.ConfigChanged += OnConfigChanged;
+            OnConfigChanged();
         }
 
-        private void OnTrayIconCreated(object? sender, EventArgs args)
+        private void OnConfigChanged() => RunOnMainThread(() =>
         {
-            // Inherit the window theme without letting Loaded register the icon before our startup retry.
-            _taskbarIcon.TrayIcon.Created -= OnTrayIconCreated;
-            _Grid.Children.Add(_taskbarIcon);
-        }
+            if (!_disposed)
+                this.SetTheme(_configManager.GetConfig<ProgramConfig>().Theme);
+        });
 
-        private void OnWindowLoaded()
+        private static bool s_iconFontChecked;
+
+        private static void OnWindowLoaded()
         {
+            if (s_iconFontChecked)
+                return;
+
+            s_iconFontChecked = true;
             if (!IsIconFontInstalled())
             {
                 var manager = App.Current.Services.GetRequiredService<INotificationManager>();
@@ -156,25 +155,40 @@ namespace SyncClipboard.WinUI3.Views
 
         private void SettingWindow_Closed(object _, WindowEventArgs args)
         {
-            this.AppWindow.Hide();
-            args.Handled = true;
+            if (this.HasActiveDialog())
+            {
+                args.Handled = true;
+                return;
+            }
+
+            CleanupBeforeClose();
         }
 
-        private void Destroy()
+        private void CleanupBeforeClose()
         {
+            _disposed = true;
             Closed -= SettingWindow_Closed;
+            _configManager.ConfigChanged -= OnConfigChanged;
+            // 导航离开当前页面，让页面在 OnNavigatedFrom 中解除订阅。
+            if (SettingContentFrame.Content is Page)
+                SettingContentFrame.Navigate(typeof(Page), null, new SuppressNavigationTransitionInfo());
+            SettingContentFrame.BackStack.Clear();
+            SettingContentFrame.Content = null;
+            Bindings.StopTracking();
+            _MenuList.ItemsSource = null;
+        }
+
+        internal void Destroy()
+        {
+            if (_disposed)
+                return;
+
+            CleanupBeforeClose();
             Close();
         }
 
         public void Dispose()
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            _taskbarIcon.TrayIcon.Created -= OnTrayIconCreated;
             Destroy();
             GC.SuppressFinalize(this);
         }

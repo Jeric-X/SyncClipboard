@@ -45,6 +45,7 @@ public class WindowLifecycleHostTests
             var host = new HistoryWindowHost(
                 fixture.ViewModel,
                 fixture.Logger.Object,
+                null,
                 (vm, logger) =>
                 {
                     var window = new TestHistoryWindow(vm, logger) { Width = 800, Height = 600 };
@@ -155,6 +156,7 @@ public class WindowLifecycleHostTests
             var host = new HistoryWindowHost(
                 fixture.ViewModel,
                 fixture.Logger.Object,
+                null,
                 (vm, logger) => new TestHistoryWindow(vm, logger) { Width = 800, Height = 600 },
                 idleCloseDelay: TimeSpan.FromMilliseconds(60));
             fixture.AttachWindow(host);
@@ -208,6 +210,7 @@ public class WindowLifecycleHostTests
             var host = new HistoryWindowHost(
                 fixture.ViewModel,
                 fixture.Logger.Object,
+                null,
                 (vm, logger) => new TestHistoryWindow(vm, logger) { Width = 800, Height = 600 },
                 idleCloseDelay: TimeSpan.FromMilliseconds(60));
             fixture.AttachWindow(host);
@@ -255,6 +258,148 @@ public class WindowLifecycleHostTests
                     Dispatcher.UIThread.RunJobs();
                     window.AllowClose = true;
                     window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            }
+
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task HistoryWindowHost_FollowsIdleCloseSecondsConfig_DisableAndDynamicUpdates()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(WindowLifecycleHostTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            fixture.Config.SetConfig(new PerformanceConfig { HistoryWindowIdleCloseSeconds = 0 });
+            var host = new HistoryWindowHost(
+                fixture.ViewModel,
+                fixture.Logger.Object,
+                fixture.Config,
+                (vm, logger) => new TestHistoryWindow(vm, logger) { Width = 800, Height = 600 },
+                idleCloseDelay: TimeSpan.FromMilliseconds(60));
+            fixture.AttachWindow(host);
+
+            try
+            {
+                host.Show(activate: true);
+                Dispatcher.UIThread.RunJobs();
+                var window = (TestHistoryWindow)host.CurrentWindow!;
+
+                // 设为 0 时隐藏窗口不会触发自动销毁。
+                host.Hide();
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(150, token);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(window, host.CurrentWindow);
+                Assert.IsFalse(window.WasClosed);
+
+                // 隐藏期间从 0 改为正数，然后立即改回 0，应取消待销毁计时器。
+                fixture.Config.SetConfig(new PerformanceConfig { HistoryWindowIdleCloseSeconds = 120 });
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(20, token);
+                fixture.Config.SetConfig(new PerformanceConfig { HistoryWindowIdleCloseSeconds = 0 });
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(150, token);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(window, host.CurrentWindow);
+                Assert.IsFalse(window.WasClosed);
+
+                // 隐藏期间再次从 0 改为正数，应调度并销毁窗口。
+                fixture.Config.SetConfig(new PerformanceConfig { HistoryWindowIdleCloseSeconds = 60 });
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(180, token);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(host.CurrentWindow);
+                Assert.IsTrue(window.WasClosed);
+            }
+            finally
+            {
+                if (host.CurrentWindow is HistoryWindow remaining)
+                {
+                    remaining.AllowClose = true;
+                    remaining.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            }
+
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
+    public async Task HistoryWindowHost_RestoresScrollOffsetAfterIdleClose_WhenScrollToTopOnReopenIsFalse()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(WindowLifecycleHostTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            fixture.ViewModel.ScrollToTopOnReopen = false;
+            var created = new List<TestHistoryWindow>();
+            var host = new HistoryWindowHost(
+                fixture.ViewModel,
+                fixture.Logger.Object,
+                null,
+                (vm, logger) =>
+                {
+                    var window = new TestHistoryWindow(vm, logger) { Width = 800, Height = 400 };
+                    created.Add(window);
+                    return window;
+                },
+                idleCloseDelay: TimeSpan.FromMilliseconds(60));
+            fixture.AttachWindow(host);
+
+            try
+            {
+                host.Show(activate: true);
+                Dispatcher.UIThread.RunJobs();
+                var first = created[0];
+                first.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+
+                var listBox = first.FindControl<ListBox>("_ListBox")!;
+                var firstScroll = (ScrollViewer)listBox.Scroll!;
+                var maxOffset = Math.Max(0, firstScroll.Extent.Height - firstScroll.Viewport.Height);
+                Assert.IsGreaterThan(10, maxOffset, "History list should be scrollable for offset restoration test.");
+
+                var targetOffset = Math.Min(120, maxOffset);
+                Assert.IsTrue(first.RestoreScrollOffset(targetOffset));
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsTrue(host.GetScrollViewMetrics(out var savedOffset, out _, out _));
+                Assert.AreEqual(targetOffset, savedOffset, 0.5);
+
+                // 隐藏并等待空闲销毁，重建后应恢复先前保存的滚动位置。
+                host.Hide();
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(180, token);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(host.CurrentWindow);
+                Assert.IsTrue(first.WasClosed);
+
+                host.Show(activate: true);
+                Dispatcher.UIThread.RunJobs();
+                Assert.HasCount(2, created);
+                var second = created[1];
+                second.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.IsTrue(host.GetScrollViewMetrics(out var restoredOffset, out _, out _));
+                Assert.AreEqual(targetOffset, restoredOffset, 0.5);
+            }
+            finally
+            {
+                if (host.CurrentWindow is HistoryWindow remaining)
+                {
+                    remaining.AllowClose = true;
+                    remaining.Close();
                     Dispatcher.UIThread.RunJobs();
                 }
             }

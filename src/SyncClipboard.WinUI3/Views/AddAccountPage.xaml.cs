@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using SyncClipboard.Core.Commons;
-using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.ViewModels;
 using System.ComponentModel;
@@ -21,9 +20,7 @@ public sealed partial class AddAccountPage : Page
     {
         this.InitializeComponent();
         _viewModel = App.Current.Services.GetRequiredService<AddAccountViewModel>();
-        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         this.DataContext = _viewModel;
-        UpdateConfigurationContent();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -56,12 +53,14 @@ public sealed partial class AddAccountPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ConfigurationFrame.Navigate(typeof(Page));
         base.OnNavigatedFrom(e);
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         UpdateConfigurationContent();
         base.OnNavigatedTo(e);
     }

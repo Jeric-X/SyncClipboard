@@ -18,6 +18,7 @@ using SyncClipboard.Core.ViewModels.Sub;
 using SyncClipboard.Shared.Profiles;
 using SyncClipboard.Test.WinUI3.App;
 using SyncClipboard.WinUI3.Controls;
+using SyncClipboard.WinUI3.Interfaces;
 using SyncClipboard.WinUI3.Views;
 using Windows.Graphics;
 
@@ -121,14 +122,19 @@ public class HistoryGalleryTests
         await UITestProcess.RunAsync(RunRowAsync, TestContext.CancellationTokenSource.Token);
     }
 
+    private static HistoryWindow GetHistoryWindow()
+    {
+        var service = AppCore.Current.Services.GetRequiredService<IHistoryWindow>();
+        return service is IWindowProvider provider ? (HistoryWindow)provider.GetOrCreateWindow() : (HistoryWindow)service;
+    }
+
     private static async Task<Grid> ShowHistoryAsync(HistoryViewModel model)
     {
         // Attach before constructing the window to keep the browser on in-memory rows.
         model.Attach(Mock.Of<IHistoryWindow>());
-        var services = AppCore.Current.Services;
         Application.Current.Resources["IconToggleButtonStyle"] = new Style(typeof(ToggleButton));
 
-        var window = (HistoryWindow)services.GetRequiredService<IHistoryWindow>();
+        var window = GetHistoryWindow();
         window.AppWindow.Move(new PointInt32(-32000, -32000));
         // Window-level x:Bind subscriptions start on Activated, even when testing offscreen.
         window.Activate();
@@ -198,7 +204,7 @@ public class HistoryGalleryTests
         model.Filters.TagOptions.Add(new HistoryTagFilter(null, 1, false, _ => { }));
         model.Filters.TagOptions.Add(new HistoryTagFilter("Sample", 1, false, _ => { }));
         var root = await ShowHistoryAsync(model);
-        var window = (HistoryWindow)AppCore.Current.Services.GetRequiredService<IHistoryWindow>();
+        var window = GetHistoryWindow();
         var source = InputNonClientPointerSource.GetForWindowId(window.AppWindow.Id);
         var categories = (ListView)root.FindName("_Categories");
         var tags = (ItemsControl)root.FindName("_TagFilterItems");

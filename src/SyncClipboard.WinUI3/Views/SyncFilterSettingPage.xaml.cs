@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using SyncClipboard.Core.I18n;
-using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.ViewModels;
 using System;
 
@@ -20,7 +19,7 @@ public sealed partial class SyncFilterSettingPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
-        ((MainWindow)App.Current.Services.GetRequiredService<IMainWindow>()).EnableScrollViewer();
+        App.Current.MainWindow.EnableScrollViewer();
         base.OnNavigatedFrom(e);
     }
 
@@ -28,7 +27,7 @@ public sealed partial class SyncFilterSettingPage : Page
     {
         _viewModel = App.Current.Services.GetRequiredKeyedService<SyncFilterSettingViewModel>(e.Parameter);
         Bindings.Update();
-        ((MainWindow)App.Current.Services.GetRequiredService<IMainWindow>()).DispableScrollViewer();
+        App.Current.MainWindow.DispableScrollViewer();
     }
 
     private async void EditRuleClick(object sender, RoutedEventArgs _)

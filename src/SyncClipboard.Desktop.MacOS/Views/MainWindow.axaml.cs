@@ -6,8 +6,6 @@ namespace SyncClipboard.Desktop.MacOS.Views;
 
 public class MainWindow : Desktop.Views.MainWindow
 {
-    protected override bool HideOnClose => false;
-
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Desktop.MacOS.Utilities;
@@ -21,11 +22,10 @@ public class AppServices
         services.AddSingleton<IMousePositionProvider, MousePositionProvider>();
         services.AddSingleton<IClipboardOwnerProvider, Utilities.ClipboardOwnerProvider>();
         services.AddSingleton<IMainWindow, MacMainWindowHost>();
-        services.AddSingleton<IMainWindowDialog>(sp => new Desktop.Services.AvaloniaDialog(
-            () => (sp.GetRequiredService<IMainWindow>() as Desktop.Interfaces.IWindowProvider)?.CurrentWindow));
         services.AddSingleton<IHistoryWindow>(sp => new Desktop.Utilities.HistoryWindowHost(
             sp.GetRequiredService<HistoryViewModel>(),
             sp.GetRequiredService<ILogger>(),
+            sp.GetRequiredService<ConfigManager>(),
             static (vm, logger) => new HistoryWindow(vm, logger)));
         services.AddSingleton<ITrayIcon, TrayIconImpl>();
         services.AddSingleton<IWifiNetworkInfoProvider, MacWifiNetworkInfoProvider>();

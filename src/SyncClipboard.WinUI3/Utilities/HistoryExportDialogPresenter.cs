@@ -6,8 +6,9 @@ using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.ViewModels;
-using SyncClipboard.WinUI3.Views;
+using SyncClipboard.WinUI3.Interfaces;
 using SyncClipboard.WinUI3.Services;
+using SyncClipboard.WinUI3.Views;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -18,9 +19,10 @@ public sealed class HistoryExportDialogPresenter(IServiceProvider services, Hist
 {
     public async Task ShowAsync(IReadOnlyList<HistoryRecordKey>? selected = null, bool fromHistoryWindow = false)
     {
-        var owner = fromHistoryWindow
-            ? (Window)services.GetRequiredService<IHistoryWindow>()
-            : (Window)services.GetRequiredService<IMainWindow>();
+        object service = fromHistoryWindow
+            ? services.GetRequiredService<IHistoryWindow>()
+            : services.GetRequiredService<IMainWindow>();
+        var owner = service is IWindowProvider provider ? provider.GetOrCreateWindow() : (Window)service;
         var messages = new WinUIDialog(owner);
         using var session = manager.TryBeginBackupSession();
         if (session is null)
@@ -45,12 +47,13 @@ public sealed class HistoryExportDialogPresenter(IServiceProvider services, Hist
                 return (await picker.PickSingleFolderAsync())?.Path;
             }
             var directory = await PickDirectory();
-            if (directory is null)
+            if (directory is null || owner.Content?.XamlRoot is not { } xamlRoot)
                 return;
-            using var viewModel = services.GetRequiredService<HistoryExportViewModel>();
+            using var scope = services.CreateScope();
+            var viewModel = scope.ServiceProvider.GetRequiredService<HistoryExportViewModel>();
             var dialog = new HistoryExportDialog(viewModel,
                 () => viewModel.InitializeAsync(directory, selected, PickDirectory))
-            { XamlRoot = owner.Content.XamlRoot };
+            { XamlRoot = xamlRoot };
             await dialog.ShowAsync();
         }
         catch (Exception ex)

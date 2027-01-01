@@ -29,6 +29,15 @@
                                        ButtonSpinnerLocation="Right" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
+                <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.HistoryWindowIdleCloseTimeout}" Description="{x:Static i18n:Strings.HistoryWindowIdleCloseTimeoutDescription}">
+                    <ui:FASettingsExpanderItem.Footer>
+                        <NumericUpDown Minimum="0"
+                                       Maximum="4294967295"
+                                       Value="{Binding HistoryWindowIdleCloseSeconds, Mode=TwoWay}"
+                                       Increment="10"
+                                       ButtonSpinnerLocation="Right" />
+                    </ui:FASettingsExpanderItem.Footer>
+                </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{x:Static i18n:Strings.ImageLoadConcurrency}" Description="{x:Static i18n:Strings.ImageLoadConcurrencyDescription}">
                     <ui:FASettingsExpanderItem.Footer>
                         <NumericUpDown Minimum="1"

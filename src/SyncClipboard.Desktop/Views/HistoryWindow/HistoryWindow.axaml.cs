@@ -502,6 +502,18 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
         return false;
     }
 
+    internal bool RestoreScrollOffset(double offsetY)
+    {
+        if (_scrollViewer is null)
+        {
+            return false;
+        }
+
+        var maxOffset = Math.Max(0, _scrollViewer.Extent.Height - _scrollViewer.Viewport.Height);
+        _scrollViewer.Offset = new Vector(_scrollViewer.Offset.X, Math.Clamp(offsetY, 0, maxOffset));
+        return true;
+    }
+
     private sealed class ChoiceMenuItem(Action select) : FARadioMenuFlyoutItem
     {
         protected override void OnClick()
