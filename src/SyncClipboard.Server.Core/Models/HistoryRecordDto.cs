@@ -42,8 +42,18 @@ public class HistoryRecordDto
         };
     }
 
-    public HistoryRecordEntity ToEntity(string userId)
+    internal static (string[]? Tags, string? Title) NormalizeMetadata(string[]? tags, string? title, bool encrypted)
     {
+        if (!encrypted)
+            return (tags is null ? null : HistoryTags.Normalize(tags), HistoryTitles.Normalize(title));
+
+        EncryptedPayload.ValidateMetadata(tags, title);
+        return (tags?.ToArray(), title);
+    }
+
+    public HistoryRecordEntity ToEntity(string userId, bool encrypted = false)
+    {
+        var (tags, title) = NormalizeMetadata(Tags, Title, encrypted);
         return new HistoryRecordEntity
         {
             UserId = userId,
@@ -53,8 +63,8 @@ public class HistoryRecordDto
             CreateTime = this.CreateTime.UtcDateTime,
             LastAccessed = this.LastAccessed.UtcDateTime,
             LastModified = this.LastModified.UtcDateTime,
-            Tags = this.Tags is null ? null : HistoryTags.Normalize(this.Tags),
-            Title = HistoryTitles.Normalize(this.Title),
+            Tags = tags,
+            Title = title,
             Stared = this.Starred,
             Pinned = this.Pinned,
             Size = this.Size,
