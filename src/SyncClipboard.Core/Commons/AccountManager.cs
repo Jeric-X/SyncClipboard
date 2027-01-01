@@ -1,3 +1,4 @@
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -74,20 +75,14 @@ public class AccountManager
     {
         var registeredType = GetRegisteredType(type) ?? throw new ArgumentException($"Type '{type}' is not registered.", nameof(type));
 
-        var accountsNode = _configManager.GetNode(AccountConfig.SavedAccountsConfigKey) ?? new JsonObject();
-        if (accountsNode[type] is null)
+        var saved = JsonSerializer.SerializeToNode(config, registeredType)!.AsObject();
+        _configManager.UpdateNode(AccountConfig.SavedAccountsConfigKey, accounts =>
         {
-            accountsNode[type] = new JsonObject();
-        }
-        accountsNode[type]![accountId] = JsonSerializer.SerializeToNode(config, registeredType);
-        _configManager.SetNode(AccountConfig.SavedAccountsConfigKey, accountsNode);
-
-        if (accountId == _accountConfig?.AccountId && type == _accountConfig?.AccountType)
-        {
-            _currentAccount = config;
-            var currentConfig = new AccountConfig { AccountId = accountId, AccountType = type };
-            CurrentAccountChanged?.Invoke(currentConfig, config);
-        }
+            accounts[type] ??= new JsonObject();
+            saved[AccountKey.Property] = JsonSerializer.SerializeToNode(AccountKey.Read(accounts[type]![accountId]) ?? AccountKey.Create());
+            accounts[type]![accountId] = saved;
+            return true;
+        }, notify: true);
     }
 
     public string CreateAccountId(string type)

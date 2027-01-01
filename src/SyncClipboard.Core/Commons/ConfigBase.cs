@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using NativeNotification.Interface;
-using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -17,6 +16,7 @@ namespace SyncClipboard.Core.Commons
         private readonly Dictionary<string, Type> _registedTypeList = [];
         private readonly Dictionary<string, HashSet<MessageDispatcher>> _registedChangedHandlerList = [];
 
+        private readonly Lock _nodeLock = new();
         private JsonNode _jsonNode = new JsonObject();
         private JsonNode _jsonNodeBackUp = new JsonObject();
 
@@ -34,7 +34,7 @@ namespace SyncClipboard.Core.Commons
 
         public T? GetConfig<T>(string key) where T : IEquatable<T>, new()
         {
-            var node = _jsonNode[key];
+            var node = GetNode(key);
             if (node is null)
             {
                 //SetConfig<T>(key, new());
@@ -99,7 +99,7 @@ namespace SyncClipboard.Core.Commons
             ArgumentNullException.ThrowIfNull(newValue);
             RegistConfigType(key, typeof(T));
 
-            var exist = _jsonNode[key];
+            var exist = GetNode(key);
             if (exist is not null)
             {
                 var oldValue = exist.Deserialize<T>();
@@ -109,9 +109,8 @@ namespace SyncClipboard.Core.Commons
                 }
             }
 
-            _jsonNode[key] = JsonSerializer.SerializeToNode(newValue);
-            Save();
-            NotifyRegistedHandler(key, typeof(T), _jsonNode[key]);
+            SaveState(key, JsonSerializer.SerializeToNode(newValue));
+            NotifyRegistedHandler(key, typeof(T), GetNode(key));
             ConfigChanged?.Invoke();
         }
 
@@ -122,13 +121,39 @@ namespace SyncClipboard.Core.Commons
 
         public JsonNode? GetNode(string key)
         {
-            return _jsonNode[key];
+            lock (_nodeLock)
+                return _jsonNode[key];
+        }
+
+        private void SaveState(string key, JsonNode? node)
+        {
+            lock (_nodeLock)
+            {
+                _jsonNode[key] = node;
+                Save();
+            }
+        }
+
+        // Edit a copy under the write lock so readers never see a partially updated object.
+        internal bool UpdateNode(string key, Func<JsonObject, bool> update, bool notify)
+        {
+            lock (_nodeLock)
+            {
+                var node = _jsonNode[key]?.DeepClone().AsObject() ?? [];
+                if (!update(node))
+                    return false;
+                _jsonNode[key] = node;
+                if (!Save())
+                    return false;
+            }
+            if (notify)
+                ConfigChanged?.Invoke();
+            return true;
         }
 
         public void SetNode(string key, JsonNode? node)
         {
-            _jsonNode[key] = node;
-            Save();
+            SaveState(key, node);
             ConfigChanged?.Invoke();
         }
 
