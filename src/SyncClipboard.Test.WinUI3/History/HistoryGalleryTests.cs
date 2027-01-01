@@ -271,6 +271,7 @@ public class HistoryGalleryTests
         var sidebar = (Grid)root.FindName("_Sidebar");
         var categories = (ListView)root.FindName("_Categories");
         double? compactCenter = null;
+        List<Windows.Foundation.Point>? initialCenters = null;
         foreach (var compact in new[] { true, false, true })
         {
             model.ShowPreviewPanel = compact;
@@ -279,14 +280,21 @@ public class HistoryGalleryTests
             Assert.AreEqual(compact, sidebar.ActualWidth / 2 == compactCenter);
             var items = categories.Items.Cast<object>().Select(item => (FrameworkElement)categories.ContainerFromItem(item))
                 .Append((Button)root.FindName("_Transfers")).Append((Button)root.FindName("_ManageCategories"));
+            var centers = new List<Windows.Foundation.Point>();
             foreach (var item in items)
             {
                 var icon = Descendants<FrameworkElement>(item)
                     .Where(IsVisible)
                     .Single(child => child is Microsoft.UI.Xaml.Shapes.Path or TextBlock { Name: "CategoryInitials" });
-                var center = icon.TransformToVisual(sidebar).TransformPoint(new Windows.Foundation.Point(icon.ActualWidth / 2, 0));
-                Assert.AreEqual(compactCenter.Value, center.X, 0.5, $"Off-center icon in {item.Name} {item.DataContext}, compact={compact}.");
+                var localCenter = new Windows.Foundation.Point(icon.ActualWidth / 2, icon.ActualHeight / 2);
+                var center = icon.TransformToVisual(sidebar).TransformPoint(localCenter);
+                Assert.AreEqual(compactCenter.Value, center.X, 0.5,
+                    $"Off-center icon at index {centers.Count} {item.Name} {icon.Name}, compact={compact}.");
+                centers.Add(center);
             }
+
+            initialCenters ??= centers;
+            CollectionAssert.AreEqual(initialCenters, centers, $"Sidebar icons moved, compact={compact}.");
         }
     }
 

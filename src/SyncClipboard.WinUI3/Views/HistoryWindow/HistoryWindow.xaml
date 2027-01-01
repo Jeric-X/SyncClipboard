@@ -665,6 +665,7 @@
                                                FontWeight="SemiBold"
                                                IsTextScaleFactorEnabled="False"
                                                TextAlignment="Center"
+                                               HorizontalAlignment="Center"
                                                VerticalAlignment="Center" />
                                 </Border>
                                 <Path Style="{StaticResource SidebarIconPathStyle}"
@@ -692,6 +693,7 @@
                             Height="34"
                             Padding="12,0"
                             HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
                             Command="{x:Bind _viewModel.Filters.Categories.ShowTransfersCommand}"
                             x:Name="_Transfers"
                             ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryFilterTransferring}"
@@ -722,6 +724,7 @@
                             Height="34"
                             Padding="12,0"
                             HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
                             Command="{x:Bind _viewModel.Filters.Categories.ShowSettingsCommand}"
                             x:Name="_ManageCategories"
                             ToolTipService.ToolTip="{x:Bind i18n:Strings.Settings}"
