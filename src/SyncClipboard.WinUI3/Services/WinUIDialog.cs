@@ -8,10 +8,8 @@ using System.Threading.Tasks;
 
 namespace SyncClipboard.WinUI3.Services;
 
-public class WinUIDialog : IMainWindowDialog
+public class WinUIDialog(Func<Window?> windowProvider) : IMainWindowDialog
 {
-    private readonly Func<Window?> _windowProvider;
-
     public WinUIDialog() : this(static () => App.Current.MainWindow)
     {
     }
@@ -20,12 +18,7 @@ public class WinUIDialog : IMainWindowDialog
     {
     }
 
-    public WinUIDialog(Func<Window?> windowProvider)
-    {
-        _windowProvider = windowProvider;
-    }
-
-    private Window? ResolveWindow() => _windowProvider();
+    private Window? ResolveWindow() => windowProvider();
 
     public async Task<bool> ShowConfirmationAsync(string title, string message)
     {

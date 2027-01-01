@@ -22,19 +22,15 @@ public sealed partial class ServerConfigPage : Page
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            if (_owner is not null)
-                _owner.VisibilityChanged -= WindowVisibilityChanged;
+            _owner?.VisibilityChanged -= WindowVisibilityChanged;
             _owner = App.Current.MainWindow;
             _owner.VisibilityChanged += WindowVisibilityChanged;
             UpdateVisibility(_owner.Visible);
         };
         Unloaded += (_, _) =>
         {
-            if (_owner is not null)
-            {
-                _owner.VisibilityChanged -= WindowVisibilityChanged;
-                _owner = null;
-            }
+            _owner?.VisibilityChanged -= WindowVisibilityChanged;
+            _owner = null;
             _viewModel.PageClosed();
         };
     }

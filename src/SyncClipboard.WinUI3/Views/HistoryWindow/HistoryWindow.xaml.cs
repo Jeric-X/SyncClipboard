@@ -351,8 +351,8 @@ public sealed partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenu
         _shortcuts?.Dispose();
         _viewModel.Selection.PropertyChanged -= SelectionChanged;
         _listInteraction.Detach();
-        Destroy();
         Content = null;
+        Destroy();
         GC.SuppressFinalize(this);
     }
 

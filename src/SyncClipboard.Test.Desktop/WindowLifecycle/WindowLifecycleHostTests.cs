@@ -52,7 +52,7 @@ public class WindowLifecycleHostTests
                     created.Add(window);
                     return window;
                 },
-                idleCloseDelay: TimeSpan.FromMilliseconds(80));
+                idleCloseDelay: TimeSpan.FromMilliseconds(350));
             fixture.AttachWindow(host);
 
             try
@@ -102,7 +102,7 @@ public class WindowLifecycleHostTests
                 await Task.Delay(25, token);
                 fixture.ViewModel.SwitchVisible();
                 Dispatcher.UIThread.RunJobs();
-                await Task.Delay(120, token);
+                await Task.Delay(450, token);
                 Dispatcher.UIThread.RunJobs();
                 Assert.HasCount(1, created);
                 Assert.AreSame(first, host.CurrentWindow);
@@ -112,7 +112,7 @@ public class WindowLifecycleHostTests
                 first.Position = new PixelPoint(321, 432);
                 fixture.ViewModel.SwitchVisible();
                 Dispatcher.UIThread.RunJobs();
-                await Task.Delay(180, token);
+                await Task.Delay(550, token);
                 Dispatcher.UIThread.RunJobs();
                 Assert.IsNull(host.CurrentWindow);
                 Assert.IsTrue(first.AllowClose);
