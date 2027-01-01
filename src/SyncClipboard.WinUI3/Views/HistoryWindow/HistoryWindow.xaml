@@ -37,16 +37,16 @@
                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                             BorderThickness="1,1,1,2">
                         <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <TextBlock Text="{x:Bind Label, Mode=OneWay}"
+                            <TextBlock Text="{x:Bind Label}"
                                        FontSize="12"
                                        FontWeight="Medium"
-                                       Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(ShowWindowsLogo), Mode=OneWay}" />
+                                       Visibility="{x:Bind vc:ConvertMethod.BoolToVisibilityNegate(ShowWindowsLogo)}" />
                             <Path Width="11"
                                   Height="11"
                                   Stretch="Uniform"
                                   Fill="{ThemeResource TextFillColorPrimaryBrush}"
                                   Data="M0,0h5v5H0z M6,0h5v5H6z M0,6h5v5H0z M6,6h5v5H6z"
-                                  Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(ShowWindowsLogo), Mode=OneWay}" />
+                                  Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(ShowWindowsLogo)}" />
                         </Grid>
                     </Border>
                 </DataTemplate>
@@ -641,8 +641,8 @@
                         <DataTemplate x:DataType="vm:HistoryCategoryOption">
                             <Grid ColumnDefinitions="20,*"
                                   Height="36"
-                                  ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}"
-                                  AutomationProperties.Name="{x:Bind Name, Mode=OneWay}">
+                                  ToolTipService.ToolTip="{x:Bind Name}"
+                                  AutomationProperties.Name="{x:Bind Name}">
                                 <Border CornerRadius="6"
                                         Width="20"
                                         Height="20"
@@ -667,14 +667,14 @@
                                           Data="{x:Bind vc:ConvertMethod.CategoryGeometry(IconPath)}" />
                                 </Viewbox>
                                 <FontIcon Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(HasGlyph)}"
-                                          Glyph="{x:Bind Glyph, Mode=OneWay}"
+                                          Glyph="{x:Bind Glyph}"
                                           FontSize="16"
                                           VerticalAlignment="Center"
                                           HorizontalAlignment="Center" />
                                 <TextBlock x:Name="CategoryLabel"
                                            Grid.Column="1"
                                            Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(local:HistoryListModeProxy.Current.ShowLabels), Mode=OneWay}"
-                                           Text="{x:Bind Name, Mode=OneWay}"
+                                           Text="{x:Bind Name}"
                                            Margin="9,0,0,0"
                                            FontWeight="Normal"
                                            FontSize="13"
