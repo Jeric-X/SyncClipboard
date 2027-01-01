@@ -122,10 +122,10 @@ internal static class ServerDatabaseFile
     private static void WriteDowngradeNotice(string path, ILogger logger)
     {
         const string notice = """
-            确认服务器已升级至 v3.3.7 或更高版本，数据完整、服务运行正常，且今后不会回退到 v3.3.7 之前的版本，即可删除 history.db 文件夹。
+            确认服务器已升级至 v3.4.0-beta1 或更高版本，数据完整、服务运行正常，且今后不会回退到 v3.4.0-beta1 之前的版本，即可删除 history.db 文件夹。
 
-            You can delete the history.db folder once you confirm that the server has been upgraded to v3.3.7 or later,
-            your data is intact, the server is running normally, and it won't roll back to a version earlier than v3.3.7.
+            You can delete the history.db folder once you confirm that the server has been upgraded to v3.4.0-beta1 or later,
+            your data is intact, the server is running normally, and it won't roll back to a version earlier than v3.4.0-beta1.
             """;
         try
         {

@@ -1,3 +1,34 @@
+v3.4.0-beta1
+#### 服务端
+- 服务端进行了较大的重构，升级时会自动迁移数据并保留旧数据库的备份。建议升级前先停服，备份服务器配置和完整数据目录。也可在桌面端同步完成后导出历史记录作为额外备份
+- 添加了服务器管理网页，大部分配置可以在网页中修改
+- 服务器数据库仅保存密码的加盐哈希值。升级后仍可用原密码同步，但首次登录管理网页时必须修改密码。若忘记密码，请参考[密码重置指南](https://github.com/Jeric-X/SyncClipboard-Docs/blob/server-dev/docs/server/recovery.md)
+- 支持多账号。每个账号的剪贴板、历史记录相互独立，支持配置每个用户的储存配额。目前数据未加密，服务器管理员有能力查看所有用户数据
+- Docker 用户可使用 `jericx/syncclipboard-server:v3.4.0-beta1` 试用，`latest` 仍指向正式版
+#### 桌面端
+- 优化了历史记录面板UI布局 (#768)
+- 支持调节历史记录面板整体缩放，移除了单独的字体调节
+- 日志默认不再记录剪贴板正文 (#771)
+- 减小 macOS 应用体积，降低启动时的内存占用 (#777 by @MooreFoss)
+- 修复 macOS 和 Linux 客户端长时间运行时的部分内存泄漏，以及诊断页面未及时释放图片的问题 (#776 by @MooreFoss)
+- 修复历史记录上传和下载未遵循同步超时设置的问题 (#671)
+- 修复 Windows 资源管理器未运行时，客户端可能无法启动的问题 (#690)
+---
+#### Server
+- The server has undergone a major overhaul. It automatically migrates your data and keeps a backup of the old database. Before upgrading, we recommend stopping the server and backing up its configuration and entire data directory. For an extra backup, you can export your clipboard history from the desktop app once it finishes syncing.
+- You can now manage most server settings through a web interface.
+- The server database stores only salted password hashes. You can keep syncing with your existing password after the upgrade, but you must change it the first time you sign in to the web interface. If you forget your password, follow the [password reset guide](https://github.com/Jeric-X/SyncClipboard-Docs/blob/server-dev/docs/en/server/recovery.md).
+- The server now supports multiple accounts. Each account has its own clipboard and history, and administrators can set a storage quota for each user. Clipboard data is currently unencrypted, so server administrators can access all users’ data.
+- Docker users can try the beta with `jericx/syncclipboard-server:v3.4.0-beta1`. The `latest` tag still points to the stable release.
+#### Desktop
+- Improved the layout of the clipboard history panel (#768).
+- You can now scale the entire history panel. The separate font size setting has been removed.
+- Logs no longer include clipboard contents by default (#771).
+- Reduced the macOS app’s size and memory use at startup (#777 by @MooreFoss).
+- Fixed several memory leaks that affected long-running sessions on macOS and Linux. The diagnostics page now releases images promptly (#776 by @MooreFoss).
+- Fixed an issue where history uploads and downloads ignored the sync timeout setting (#671).
+- Fixed an issue that could prevent the Windows app from starting when Windows Explorer was not running (#690).
+
 v3.3.6
 - 修复：Windows 剪贴板为空时，首次使用快捷键下载并粘贴远程内容可能需要额外等待数秒 (#666)
 - 修复：Windows 客户端启动时，创建托盘图标失败可能导致程序退出。现在会自动重试，若一分钟后仍未成功，会发送系统通知 (#669)

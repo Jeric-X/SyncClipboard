@@ -1,0 +1,3 @@
+interface:
+  display_name: "SyncClipboard 版本变更"
+  short_description: "更新正式版或 Beta 版本号，整理双语更新日志并核对贡献者署名"
