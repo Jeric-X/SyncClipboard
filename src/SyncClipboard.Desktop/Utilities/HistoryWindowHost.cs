@@ -235,7 +235,7 @@ internal sealed class HistoryWindowHost : IHistoryWindow, IWindowProvider
     private static bool HasActiveDialog(HistoryWindow window) =>
         OverlayLayer.GetOverlayLayer(window)?.GetVisualDescendants()
             .OfType<FAContentDialog>()
-            .Any(static dialog => dialog.IsEffectivelyVisible) == true;
+            .Any(static dialog => dialog.IsVisible) == true;
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {

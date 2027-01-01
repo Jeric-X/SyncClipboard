@@ -196,6 +196,74 @@ public class WindowLifecycleHostTests
     }
 
     [TestMethod]
+    public async Task HistoryWindowHost_DefersIdleCloseWhileContentDialogIsOpenInHiddenWindow()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        await fixture.LoadAsync();
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(WindowLifecycleHostTests));
+        await session.Dispatch(async () =>
+        {
+            Application.Current!.Styles.Add(new FluentAvaloniaTheme());
+            var host = new HistoryWindowHost(
+                fixture.ViewModel,
+                fixture.Logger.Object,
+                (vm, logger) => new TestHistoryWindow(vm, logger) { Width = 800, Height = 600 },
+                idleCloseDelay: TimeSpan.FromMilliseconds(60));
+            fixture.AttachWindow(host);
+
+            host.Show(activate: true);
+            Dispatcher.UIThread.RunJobs();
+            var window = (TestHistoryWindow)host.CurrentWindow!;
+
+            var dialog = new FAContentDialog
+            {
+                Title = "批量删除确认",
+                Content = "确认删除所选记录？",
+                CloseButtonText = "取消"
+            };
+            var dialogTask = dialog.ShowAsync(window);
+            Dispatcher.UIThread.RunJobs();
+
+            try
+            {
+                // 失焦隐藏后祖先窗口不可见（IsEffectivelyVisible 为 false），但对话框本身仍打开，不能销毁窗口。
+                host.Hide();
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsFalse(dialog.IsEffectivelyVisible);
+                Assert.IsTrue(dialog.IsVisible);
+
+                await Task.Delay(150, token);
+                Dispatcher.UIThread.RunJobs();
+                Assert.AreSame(window, host.CurrentWindow);
+                Assert.IsFalse(window.WasClosed);
+
+                dialog.Hide();
+                await dialogTask;
+                Dispatcher.UIThread.RunJobs();
+
+                await Task.Delay(180, token);
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsNull(host.CurrentWindow);
+                Assert.IsTrue(window.WasClosed);
+            }
+            finally
+            {
+                if (!window.WasClosed)
+                {
+                    dialog.Hide();
+                    Dispatcher.UIThread.RunJobs();
+                    window.AllowClose = true;
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            }
+
+            return true;
+        }, token);
+    }
+
+    [TestMethod]
     public async Task HistoryWindow_CloseUnsubscribesPreviewPanelFromTransfersPropertyChanged()
     {
         var token = TestContext.CancellationTokenSource.Token;
