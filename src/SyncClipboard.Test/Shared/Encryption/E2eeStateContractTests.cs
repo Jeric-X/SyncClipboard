@@ -1,5 +1,4 @@
 using System.Text.Json;
-using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Shared;
 
 namespace SyncClipboard.Test.Shared.Encryption;
@@ -72,15 +71,5 @@ public sealed class E2eeStateContractTests
         var state = new E2eeState(true, Check[..^4], Salt: Salt);
         Assert.IsTrue(state.HasValidParameters());
         Assert.IsFalse(E2eeState.IsValidCheck(state.Check));
-    }
-
-    [TestMethod]
-    public void HistoryRecord_PreservesEncryptedMetadataBeyondPlaintextLimits()
-    {
-        var ciphertext = "sc1." + Convert.ToBase64String(new byte[256]);
-        var record = new HistoryRecordDto { Tags = [ciphertext], Title = ciphertext };
-        var entity = record.ToEntity("user", encrypted: true);
-        Assert.AreEqual(ciphertext, entity.Title);
-        Assert.AreEqual(ciphertext, entity.Tags?.Single());
     }
 }

@@ -105,4 +105,14 @@ public class HistoryTagDtoTests
             Tags = Enumerable.Range(0, 33).Select(i => $"tag{i}").ToArray()
         }.ToEntity("user"));
     }
+
+    [TestMethod]
+    public void HistoryRecord_PreservesEncryptedMetadataBeyondPlaintextLimits()
+    {
+        var ciphertext = "sc1." + Convert.ToBase64String(new byte[256]);
+        var record = new HistoryRecordDto { Tags = [ciphertext], Title = ciphertext };
+        var entity = record.ToEntity("user", encrypted: true);
+        Assert.AreEqual(ciphertext, entity.Title);
+        Assert.AreEqual(ciphertext, entity.Tags?.Single());
+    }
 }
