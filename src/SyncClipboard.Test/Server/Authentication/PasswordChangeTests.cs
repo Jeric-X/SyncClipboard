@@ -59,7 +59,7 @@ public class PasswordChangeTests
 
     private async Task<HttpStatusCode> SetupAsync(HttpClient client, string userName, string newPassword)
     {
-        using var response = await client.PutAsJsonAsync("/api/account/initial-credentials", new { userName, newPassword }, Token);
+        using var response = await client.PutAsJsonAsync("/api/credentials/initial", new { userName, newPassword }, Token);
         return response.StatusCode;
     }
 

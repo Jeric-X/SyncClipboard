@@ -5,12 +5,14 @@ using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Services.User;
+using SyncClipboard.Server.Core.Swagger;
 using System.Data.Common;
 using System.Text.Json.Serialization;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
+[Tags(ApiTags.Storage)]
 [Authorize(Policy = WebAuthentication.CookieOnly)]
 // Apply before MVC can short-circuit an invalid request body.
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
@@ -18,17 +20,17 @@ namespace SyncClipboard.Server.Core.Controllers;
 public sealed class StorageController(StorageQuotaService quotas, HistoryService history,
     DatabaseCredentialChecker credentials, ILogger<StorageController> logger) : ControllerBase
 {
-    private const string Account = "api/account/storage";
-    private const string Admin = "api/admin/storage";
-    private const string Target = Admin + "/users/{userId}";
+    private const string Account = "api/storage";
+    private const string Server = "api/server/storage";
+    private const string Target = "api/users/{id}/storage";
 
     [HttpGet(Account)]
     public Task<IActionResult> GetAccount(CancellationToken token) => GetUserAsync(User.GetUserId(), false, token);
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpGet(Target)]
-    [TrackTargetUser(nameof(userId))]
-    public Task<IActionResult> GetUser(string userId, CancellationToken token) => GetUserAsync(userId, true, token);
+    [TrackTargetUser(nameof(id))]
+    public Task<IActionResult> GetUser(string id, CancellationToken token) => GetUserAsync(id, true, token);
 
     private Task<IActionResult> GetUserAsync(string userId, bool includeAdminDetails, CancellationToken token) =>
         ExecuteAsync(async () =>
@@ -47,7 +49,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
         });
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
-    [HttpGet(Admin)]
+    [HttpGet(Server)]
     public Task<IActionResult> GetInstance(CancellationToken token) => ExecuteAsync(async () =>
     {
         var quota = await quotas.GetInstanceAsync(token);
@@ -57,7 +59,7 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
     });
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
-    [HttpPut(Admin + "/limits")]
+    [HttpPut(Server + "/limits")]
     public Task<IActionResult> SaveLimits([FromBody] InstanceQuota limits, CancellationToken token) => ExecuteAsync(async () =>
     {
         await quotas.SaveInstanceAsync(limits, token);
@@ -65,16 +67,16 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
     });
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
-    [HttpPut(Target)]
-    [TrackTargetUser(nameof(userId))]
-    public Task<IActionResult> SaveOverrides(string userId, [FromBody] UserQuotaOverrides overrides, CancellationToken token) =>
+    [HttpPut(Target + "/limits")]
+    [TrackTargetUser(nameof(id))]
+    public Task<IActionResult> SaveOverrides(string id, [FromBody] UserQuotaOverrides overrides, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
             // UserOperations holds the target until this request ends, preventing deletion and ID reuse.
-            if (Request.RequireUserRevision() != credentials.GetAccountVersion(userId))
+            if (Request.RequireUserRevision() != credentials.GetAccountVersion(id))
                 throw new UserManagementException(412, "stale_revision");
 
-            return await quotas.SaveOverridesAsync(userId, overrides, token) ? Ok(overrides) : NotFound();
+            return await quotas.SaveOverridesAsync(id, overrides, token) ? Ok(overrides) : NotFound();
         });
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -86,9 +88,9 @@ public sealed class StorageController(StorageQuotaService quotas, HistoryService
 
     [Authorize(Roles = WebAuthentication.OwnerRole)]
     [HttpPost(Target + "/recalculate")]
-    [TrackTargetUser(nameof(userId))]
-    public Task<IActionResult> RecalculateUser([FromRoute] string userId, [FromBody] RecalculateRequest _,
-        CancellationToken token) => RecalculateAsync(userId, token);
+    [TrackTargetUser(nameof(id))]
+    public Task<IActionResult> RecalculateUser([FromRoute] string id, [FromBody] RecalculateRequest _,
+        CancellationToken token) => RecalculateAsync(id, token);
 
     private Task<IActionResult> RecalculateAsync(string userId, CancellationToken token) =>
         ExecuteAsync(async () =>

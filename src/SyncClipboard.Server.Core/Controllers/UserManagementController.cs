@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.User;
+using SyncClipboard.Server.Core.Swagger;
 using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -10,10 +12,12 @@ using System.Text.Json.Serialization;
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
-[Route("api/admin/users")]
+[Tags(ApiTags.Users)]
+[Route("api/users")]
 [Authorize(Policy = WebAuthentication.CookieOnly, Roles = WebAuthentication.OwnerRole)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None, Order = int.MinValue)]
-public sealed class UserManagementController(UserAccountService accounts, UserStateService states) : ControllerBase
+public sealed class UserManagementController(UserAccountService accounts, UserStateService states,
+    ILogger<UserManagementController> logger) : ControllerBase
 {
     private static readonly JsonSerializerOptions Input = new()
     {
@@ -23,6 +27,7 @@ public sealed class UserManagementController(UserAccountService accounts, UserSt
     };
 
     private sealed record CreateRequest(string UserName);
+    private sealed record UpdateUserRequest(string State);
 
     private sealed record Summary(string UserId, string UserName, bool IsOwner, string State,
         bool PasswordChangeRequired, string Revision,
@@ -54,19 +59,26 @@ public sealed class UserManagementController(UserAccountService accounts, UserSt
         return Ok(new { user = ToSummary(user), temporaryPassword });
     });
 
-    [HttpPost("{id}/disable")]
-    public IActionResult Disable(string id, CancellationToken token) => ChangeState(id, UserState.Disabled, token);
-
-    [HttpPost("{id}/enable")]
-    public IActionResult Enable(string id, CancellationToken token) => ChangeState(id, UserState.Enabled, token);
+    [HttpPatch("{id}")]
+    [RequestSizeLimit(4096)]
+    public IActionResult Update(string id, [FromBody] JsonElement body, CancellationToken token) => Execute(() =>
+    {
+        var state = body.Deserialize<UpdateUserRequest>(Input)?.State switch
+        {
+            "enabled" => UserState.Enabled,
+            "disabled" => UserState.Disabled,
+            _ => throw new UserManagementException(400, "invalid_request")
+        };
+        states.ChangeState(User, id, Request.RequireUserRevision(), state, token);
+        logger.LogOperation(User.GetUserId(), id, state == UserState.Enabled ? "enable_user" : "disable_user", "success");
+        return NoContent();
+    });
 
     [HttpDelete("{id}")]
-    public IActionResult Delete(string id, CancellationToken token) => ChangeState(id, UserState.Deleting, token);
-
-    private IActionResult ChangeState(string id, UserState state, CancellationToken token) => Execute(() =>
+    public IActionResult Delete(string id, CancellationToken token) => Execute(() =>
     {
-        states.ChangeState(User, id, Request.RequireUserRevision(), state, token);
-        return state == UserState.Deleting ? Accepted() : NoContent();
+        states.ChangeState(User, id, Request.RequireUserRevision(), UserState.Deleting, token);
+        return Accepted();
     });
 
     private IActionResult Execute(Func<IActionResult> operation)

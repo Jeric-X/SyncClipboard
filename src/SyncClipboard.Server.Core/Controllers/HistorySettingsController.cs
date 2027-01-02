@@ -2,13 +2,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Swagger;
 using System.Data.Common;
 using System.Security.Claims;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
-[Route("api/account/history-settings")]
+[Tags(ApiTags.History)]
+[Route("api/history/settings")]
 [Authorize(Policy = WebAuthentication.Cookie)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class HistorySettingsController(UserHistorySettingsService service,

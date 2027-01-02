@@ -113,6 +113,7 @@ public class Web
         services.AddEndpointsApiExplorer();
         services.AddSwaggerGen(options =>
         {
+            options.DocumentFilter<ApiTags>();
             options.OperationFilter<MultipartFormDataOperationFilter>();
             options.OperationFilter<QueryHistoryOperationFilter>();
         });

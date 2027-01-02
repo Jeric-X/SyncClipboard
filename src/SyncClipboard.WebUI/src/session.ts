@@ -60,7 +60,7 @@ export function isAdminUser(value: unknown): value is AdminUser {
 }
 
 export async function listUsers(signal: AbortSignal) {
-  const { status, ok, data } = await request(signal, 'admin/users')
+  const { status, ok, data } = await request(signal, 'users')
   const users: AdminUser[] | undefined =
     ok && Array.isArray(data) && data.every(isAdminUser) ? data : undefined
   return { status, ok, data: users }
@@ -170,7 +170,7 @@ async function readAccount(
   signal: AbortSignal,
   expected = account.value?.sessionMarker,
 ): Promise<Account | null> {
-  const response = await request(signal, 'account')
+  const response = await request(signal, 'session')
   if (response.status === 401) return null
   if (!response.ok) throw new Error('Account unavailable')
   const { data, marker } = response
@@ -342,7 +342,7 @@ export function useSession() {
     return submit(
       'changeUserName',
       async signal => {
-        const response = await request(signal, 'account/username', 'PUT', { userName })
+        const response = await request(signal, 'credentials/username', 'PUT', { userName })
         if (signal.aborted) return
         if (response.status === 204) await endSession('renamed')
         else if (response.status === 401) await endSession('expired')
@@ -359,7 +359,7 @@ export function useSession() {
   ) {
     return submit('changePassword', async signal => {
       const initial = 'userName' in change
-      const path = initial ? 'account/initial-credentials' : 'account/password'
+      const path = initial ? 'credentials/initial' : 'credentials/password'
       const response = await request(signal, path, 'PUT', change)
       if (signal.aborted) return
       if (response.status === 204) {

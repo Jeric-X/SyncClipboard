@@ -20,10 +20,11 @@ public class StorageApiTests
 {
     private const string Owner = HistoryService.HARD_CODED_USER_ID;
     private const string Member = "second";
-    private const string Account = "/api/account/storage";
-    private const string Admin = "/api/admin/storage";
+    private const string Account = "/api/storage";
+    private const string Admin = "/api/server/storage";
     private const string Limits = Admin + "/limits";
-    private const string Target = Admin + "/users/" + Member;
+    private const string Target = "/api/users/" + Member + "/storage";
+    private const string TargetLimits = Target + "/limits";
     private const string Recalculate = "/recalculate";
     private static readonly AuthenticationHeaderValue MemberBasic =
         new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Owner}:password")));
@@ -106,7 +107,7 @@ public class StorageApiTests
         (string Path, string? Body)[] endpoints =
         [
             (Account, null), (Account + Recalculate, "{}"), (Admin, null), (Limits, Config),
-            (Target, null), (Target, Overrides), (Target + Recalculate, "{}")
+            (Target, null), (TargetLimits, Overrides), (Target + Recalculate, "{}")
         ];
         foreach (var (path, body) in endpoints)
         {
@@ -118,7 +119,7 @@ public class StorageApiTests
             member.DefaultRequestHeaders.Authorization = MemberBasic;
             await SendAsync(member, path, body, HttpStatusCode.Forbidden);
             member.DefaultRequestHeaders.Authorization = null;
-            if (path.StartsWith(Admin))
+            if (path.StartsWith(Admin) || path.StartsWith(Target))
                 await SendAsync(member, path, body, HttpStatusCode.Forbidden);
             if (path.StartsWith(Target))
                 await SendAsync(member, path.Replace(Member, "missing"), body, HttpStatusCode.Forbidden);
@@ -143,12 +144,12 @@ public class StorageApiTests
         owner.DefaultRequestHeaders.Authorization = null;
         owner.DefaultRequestHeaders.Remove(Header);
         await SendAsync(owner, Limits, Config, HttpStatusCode.Forbidden);
-        await SendAsync(owner, Target, Overrides, HttpStatusCode.Forbidden);
+        await SendAsync(owner, TargetLimits, Overrides, HttpStatusCode.Forbidden);
         await SendAsync(owner, Target + Recalculate, "{}", HttpStatusCode.Forbidden);
         owner.DefaultRequestHeaders.Add(Header, "1");
-        var missing = Admin + "/users/missing";
+        const string missing = "/api/users/missing/storage";
         await SendAsync(owner, missing, null, HttpStatusCode.NotFound);
-        await SendAsync(owner, missing, Overrides, HttpStatusCode.NotFound);
+        await SendAsync(owner, missing + "/limits", Overrides, HttpStatusCode.NotFound);
         await SendAsync(owner, missing + Recalculate, "{}", HttpStatusCode.NotFound);
         using var text = new StringContent("{}");
         using var rejected = await owner.PostAsync(Target + Recalculate, text, Token);
@@ -160,9 +161,9 @@ public class StorageApiTests
             await SendAsync(member, Account + Recalculate, body, HttpStatusCode.BadRequest);
         }
 
-        await SendAsync(owner, Target, Overrides, HttpStatusCode.PreconditionRequired);
+        await SendAsync(owner, TargetLimits, Overrides, HttpStatusCode.PreconditionRequired);
         owner.DefaultRequestHeaders.IfMatch.ParseAdd("*");
-        await SendAsync(owner, Target, Overrides, HttpStatusCode.BadRequest);
+        await SendAsync(owner, TargetLimits, Overrides, HttpStatusCode.BadRequest);
         owner.DefaultRequestHeaders.IfMatch.Clear();
         MatchMember(owner, app);
         foreach (var body in new[]
@@ -172,7 +173,7 @@ public class StorageApiTests
             """{"storageBytes":1,"historyCount":2,"usedBytes":10}"""
         })
         {
-            await SendAsync(owner, Target, body, HttpStatusCode.BadRequest);
+            await SendAsync(owner, TargetLimits, body, HttpStatusCode.BadRequest);
             var instance = "{\"instanceBytes\":1,\"defaults\":" + body + "}";
             await SendAsync(owner, Limits, instance, HttpStatusCode.BadRequest);
         }
@@ -225,7 +226,7 @@ public class StorageApiTests
             var limits = await SendAsync(owner, Limits, Config);
             Assert.AreEqual(99, limits.GetProperty("instanceBytes").GetInt32());
             MatchMember(owner, app);
-            var saved = await SendAsync(owner, Target, Overrides);
+            var saved = await SendAsync(owner, TargetLimits, Overrides);
             Assert.AreEqual(0, saved.GetProperty("storageBytes").GetInt64());
             var self = await SendAsync(member, Account);
             AssertUsage(self, 0, 1);
@@ -267,7 +268,7 @@ public class StorageApiTests
         Assert.DoesNotContain("private", target.GetRawText());
         Assert.DoesNotContain("personal.txt", target.GetRawText());
         MatchMember(admin, restarted);
-        await SendAsync(admin, Target, """{"storageBytes":null,"historyCount":null}""");
+        await SendAsync(admin, TargetLimits, """{"storageBytes":null,"historyCount":null}""");
         var inherited = (await SendAsync(admin, Target)).GetProperty("effectiveLimits");
         Assert.AreEqual(22L, inherited.GetProperty("storageBytes").GetInt64());
         Assert.AreEqual(3, inherited.GetProperty("historyCount").GetInt32());
@@ -291,7 +292,7 @@ public class StorageApiTests
         Assert.AreEqual(3, target.GetProperty("defaults").GetProperty("historyCount").GetInt32());
 
         MatchMember(owner, app);
-        await SendAsync(owner, Target, Overrides);
+        await SendAsync(owner, TargetLimits, Overrides);
         var updated = await SendAsync(owner, Target);
         Assert.AreEqual(22L, updated.GetProperty("defaults").GetProperty("storageBytes").GetInt64());
         Assert.AreEqual(0L, updated.GetProperty("effectiveLimits").GetProperty("storageBytes").GetInt64());

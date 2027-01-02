@@ -114,7 +114,7 @@ public class EmbeddedServerTests
         using var response = await client.PostAsJsonAsync("/api/session", login, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
         var change = new { userName = "updated", newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+        using var changed = await client.PutAsJsonAsync("/api/credentials/initial", change, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
         Assert.IsFalse(_page.ShowCredentials);
         Assert.IsEmpty(_page.InitialPassword);
@@ -255,7 +255,7 @@ public class EmbeddedServerTests
         using var response = await client.PostAsJsonAsync("/api/session", login, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
         var change = new { userName = "updated", newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+        using var changed = await client.PutAsJsonAsync("/api/credentials/initial", change, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
         Assert.IsFalse(_page.ShowCredentials);
         Assert.IsEmpty(_page.InitialPassword);
@@ -316,7 +316,7 @@ public class EmbeddedServerTests
         using var login = await client.PostAsJsonAsync("/api/session", new { userName = name, password }, Token);
         login.EnsureSuccessStatusCode();
         var invalid = new { userName = "updated", newPassword = password };
-        using var failed = await client.PutAsJsonAsync("/api/account/initial-credentials", invalid, Token);
+        using var failed = await client.PutAsJsonAsync("/api/credentials/initial", invalid, Token);
         Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
         client.DefaultRequestHeaders.Authorization = Basic(name, password);
         using var blocked = await client.GetAsync("/file/saved.txt", Token);
@@ -324,7 +324,7 @@ public class EmbeddedServerTests
 
         client.DefaultRequestHeaders.Authorization = null;
         var change = new { userName = "updated", newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+        using var changed = await client.PutAsJsonAsync("/api/credentials/initial", change, Token);
         changed.EnsureSuccessStatusCode();
         client.DefaultRequestHeaders.Authorization = Basic(change.userName, change.newPassword);
         Assert.AreEqual("attachment", await client.GetStringAsync("/file/saved.txt", Token));

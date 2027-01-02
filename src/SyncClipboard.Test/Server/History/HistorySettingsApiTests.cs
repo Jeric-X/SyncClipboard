@@ -13,7 +13,7 @@ namespace SyncClipboard.Test.Server.History;
 [TestClass]
 public class HistorySettingsApiTests
 {
-    private const string Route = "/api/account/history-settings";
+    private const string Route = "/api/history/settings";
     private const string Header = "X-SyncClipboard-Request";
     private readonly AuthenticationTestHost _host = new();
     private sealed record Settings(uint MaxSavedHistoryCount, uint HistoryRetentionMinutes,
@@ -44,7 +44,7 @@ public class HistorySettingsApiTests
 
     private async Task ChangePassword(HttpClient client, string currentPassword, string newPassword)
     {
-        using var response = await client.PutAsJsonAsync("/api/account/password", new { currentPassword, newPassword }, Token);
+        using var response = await client.PutAsJsonAsync("/api/credentials/password", new { currentPassword, newPassword }, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
     }
 
@@ -52,7 +52,7 @@ public class HistorySettingsApiTests
     {
         await Login(client, "initial");
         var setup = new { userName = "updated", newPassword = "changed" };
-        Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, setup, "/api/account/initial-credentials"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, setup, "/api/credentials/initial"));
         await Login(client, "changed", "updated");
     }
 
@@ -93,7 +93,7 @@ public class HistorySettingsApiTests
         await CheckDenied(client, HttpStatusCode.Forbidden);
         client.DefaultRequestHeaders.Authorization = null;
         var setup = new { userName = "updated", newPassword = "changed" };
-        Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, setup, "/api/account/initial-credentials"));
+        Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, setup, "/api/credentials/initial"));
         await CheckDenied(client, HttpStatusCode.Unauthorized);
         await Login(client, "changed", "updated");
         client.DefaultRequestHeaders.Remove(Header);
@@ -159,7 +159,7 @@ public class HistorySettingsApiTests
             Assert.AreEqual(HttpStatusCode.NoContent, await Put(client, Custom, query));
             await CheckSettings(client, Custom);
 
-            using var rename = await client.PutAsJsonAsync("/api/account/username", new { userName = "new" }, Token);
+            using var rename = await client.PutAsJsonAsync("/api/credentials/username", new { userName = "new" }, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, rename.StatusCode);
             await Login(client, "changed", "new");
             await CheckSettings(client, Custom);

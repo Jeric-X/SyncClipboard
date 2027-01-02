@@ -101,13 +101,13 @@ public class AuthenticationProtectionTests
         client.PostAsJsonAsync("/api/session", new { userName, password }, Token);
 
     private Task<HttpResponseMessage> Setup(HttpClient client, string newPassword = "new") =>
-        client.PutAsJsonAsync("/api/account/initial-credentials", new { userName = "updated", newPassword }, Token);
+        client.PutAsJsonAsync("/api/credentials/initial", new { userName = "updated", newPassword }, Token);
 
     private Task<HttpResponseMessage> Change(HttpClient client, string currentPassword, string newPassword) =>
-        client.PutAsJsonAsync("/api/account/password", new { currentPassword, newPassword }, Token);
+        client.PutAsJsonAsync("/api/credentials/password", new { currentPassword, newPassword }, Token);
 
     private Task<HttpResponseMessage> Rename(HttpClient client, string userName) =>
-        client.PutAsJsonAsync("/api/account/username", new { userName }, Token);
+        client.PutAsJsonAsync("/api/credentials/username", new { userName }, Token);
 
     private static void Blocked(HttpResponseMessage response, int? seconds = 60)
     {
@@ -234,9 +234,9 @@ public class AuthenticationProtectionTests
 
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
         await Assert.ThrowsAsync<HttpRequestException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10), Token));
-        Expect(HttpStatusCode.Unauthorized, await oldSession.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.Unauthorized, await oldSession.GetAsync("/api/session", Token));
         Expect(HttpStatusCode.Unauthorized, await oldSync.GetAsync("/api/time", Token));
-        Expect(HttpStatusCode.OK, await survivor.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.OK, await survivor.GetAsync("/api/session", Token));
         var calls = _hasher.Calls;
         Expect(HttpStatusCode.OK, await otherSync.GetAsync("/api/time", Token));
         if (!embedded)
@@ -292,7 +292,7 @@ public class AuthenticationProtectionTests
         {
             await switching.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
             using var other = Client(app);
-            var requests = Task.WhenAll(browser.GetAsync("/api/account", Token), sync.GetAsync("/api/time", Token),
+            var requests = Task.WhenAll(browser.GetAsync("/api/session", Token), sync.GetAsync("/api/time", Token),
                 Login(other, "member", "secret"));
             var responses = await requests.WaitAsync(TimeSpan.FromSeconds(10), Token);
             Expect(HttpStatusCode.OK, responses[0]);
@@ -322,16 +322,16 @@ public class AuthenticationProtectionTests
         Expect(HttpStatusCode.NoContent, await Login(member, "member", "secret"));
         Expect(HttpStatusCode.NoContent, await Login(second, "member", "secret"));
         var conflict = new { userName = "owner", newPassword = "new" };
-        Expect(HttpStatusCode.BadRequest, await member.PutAsJsonAsync("/api/account/initial-credentials", conflict, Token));
-        Expect(HttpStatusCode.OK, await second.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.BadRequest, await member.PutAsJsonAsync("/api/credentials/initial", conflict, Token));
+        Expect(HttpStatusCode.OK, await second.GetAsync("/api/session", Token));
         Expect(HttpStatusCode.NoContent, await Setup(member));
-        Expect(HttpStatusCode.Unauthorized, await second.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.Unauthorized, await second.GetAsync("/api/session", Token));
         Expect(HttpStatusCode.Unauthorized, await Login(second, "member", "secret"));
         Expect(HttpStatusCode.NoContent, await Login(member, "updated", "new"));
         Expect(HttpStatusCode.NoContent, await Login(second, "updated", "new"));
         Expect(HttpStatusCode.NoContent, await member.DeleteAsync("/api/session", Token));
-        Expect(HttpStatusCode.OK, await second.GetAsync("/api/account", Token));
-        Expect(HttpStatusCode.OK, await owner.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.OK, await second.GetAsync("/api/session", Token));
+        Expect(HttpStatusCode.OK, await owner.GetAsync("/api/session", Token));
     }
 
     [TestMethod]
@@ -397,13 +397,13 @@ public class AuthenticationProtectionTests
         owner.DefaultRequestHeaders.Add("X-Cancel-During-Verification", "1");
         Expect((HttpStatusCode)499, await Login(owner, "member", "secret"));
         owner.DefaultRequestHeaders.Remove("X-Cancel-During-Verification");
-        Expect(HttpStatusCode.OK, await owner.GetAsync("/api/account", Token));
-        Expect(HttpStatusCode.OK, await first.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.OK, await owner.GetAsync("/api/session", Token));
+        Expect(HttpStatusCode.OK, await first.GetAsync("/api/session", Token));
 
         using var extra = Client(app);
         Expect(HttpStatusCode.NoContent, await Login(extra, "member", "secret"));
-        Expect(HttpStatusCode.Unauthorized, await first.GetAsync("/api/account", Token));
-        Expect(HttpStatusCode.OK, await owner.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.Unauthorized, await first.GetAsync("/api/session", Token));
+        Expect(HttpStatusCode.OK, await owner.GetAsync("/api/session", Token));
     }
 
     [TestMethod]
@@ -519,7 +519,7 @@ public class AuthenticationProtectionTests
         Blocked(await sync.SendAsync(new HttpRequestMessage(new HttpMethod("PROPFIND"), "/"), Token));
         Blocked(await sync.GetAsync("/api/history/statistics", Token));
         Blocked(await sync.GetAsync("/file/test.txt", Token));
-        Expect(HttpStatusCode.OK, await browser.GetAsync("/api/account", Token));
+        Expect(HttpStatusCode.OK, await browser.GetAsync("/api/session", Token));
         Assert.AreEqual(hash, _host.Owner().PasswordHash);
         Assert.IsTrue(_host.Owner().PasswordChangeRequired);
         _clock.Advance(12.25);
@@ -558,7 +558,7 @@ public class AuthenticationProtectionTests
         Blocked(await Login(other, "renamed", "new"));
         Blocked(await Change(browser, "new", "next"));
         Expect(HttpStatusCode.Unauthorized, await Login(other, "owner"));
-        Expect(HttpStatusCode.OK, await browser.GetAsync("/api/account/history-settings", Token));
+        Expect(HttpStatusCode.OK, await browser.GetAsync("/api/history/settings", Token));
         Assert.AreEqual(calls, _hasher.Calls);
 
         _clock.Advance(60);

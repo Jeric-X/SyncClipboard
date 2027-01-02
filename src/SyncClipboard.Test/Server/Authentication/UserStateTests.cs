@@ -28,7 +28,7 @@ public class UserStateTests
 {
     private const string Member = "member";
     private const string Owner = HistoryService.HARD_CODED_USER_ID;
-    private const string Target = "/api/admin/storage/users/" + Member;
+    private const string Target = "/api/users/" + Member + "/storage";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
     private readonly AuthenticationTestHost _host = new();
     private ClaimsPrincipal _actor = null!;
@@ -130,15 +130,15 @@ public class UserStateTests
         await hub.StartAsync(Token);
         var disabled = Change(app, original, UserState.Disabled);
         await Until(() => hub.State == HubConnectionState.Disconnected);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/account", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/session", Token)).StatusCode);
         Assert.AreEqual(412, Assert.Throws<UserManagementException>(() => Change(app, original, UserState.Enabled)).Status);
         Assert.IsNull(AuthenticationTestHost.Credentials(app).Authenticate(null, Member, "secret").Account);
 
         Change(app, disabled, UserState.Enabled);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/account", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/session", Token)).StatusCode);
         using var fresh = await Login(app, Member);
-        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
-        Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync("/api/account", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/session", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync("/api/session", Token)).StatusCode);
     }
 
     [TestMethod]
@@ -153,7 +153,7 @@ public class UserStateTests
             var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             app.Use(async (http, next) =>
             {
-                if (http.Request.Path == "/api/account/password")
+                if (http.Request.Path == "/api/credentials/password")
                 {
                     editing.TrySetResult();
                     await Task.Delay(Timeout, http.RequestAborted).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -167,7 +167,7 @@ public class UserStateTests
             using var owner = await Login(app);
             using var member = await Login(app, Member);
             var original = Version(app);
-            var request = member.PutAsJsonAsync("/api/account/password",
+            var request = member.PutAsJsonAsync("/api/credentials/password",
                 new { currentPassword = "secret", newPassword = "new" }, Token);
             await editing.Task.WaitAsync(Timeout, Token);
             beforeRestart = Change(app, original, UserState.Disabled);
@@ -186,7 +186,7 @@ public class UserStateTests
             Change(restarted, beforeRestart, UserState.Enabled)).Status);
         Change(restarted, Version(restarted), UserState.Enabled);
         using var fresh = await Login(restarted, Member);
-        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/session", Token)).StatusCode);
     }
 
     [TestMethod]
@@ -203,7 +203,7 @@ public class UserStateTests
         events.OnValidatePrincipal = async context =>
         {
             await validate(context);
-            if (context.Request.Path == "/api/account/password")
+            if (context.Request.Path == "/api/credentials/password")
             {
                 authenticated.TrySetResult();
                 await resume.Task.WaitAsync(Timeout, Token);
@@ -213,10 +213,10 @@ public class UserStateTests
         await app.StartAsync(Token);
         using var member = await Login(app, Member);
         using var other = await Login(app, Member);
-        var password = member.PutAsJsonAsync("/api/account/password",
+        var password = member.PutAsJsonAsync("/api/credentials/password",
             new { currentPassword = "secret", newPassword = "changed" }, Token);
         await authenticated.Task.WaitAsync(Timeout, Token);
-        using var rename = await other.PutAsJsonAsync("/api/account/username", new { userName = "renamed" }, Token);
+        using var rename = await other.PutAsJsonAsync("/api/credentials/username", new { userName = "renamed" }, Token);
         resume.TrySetResult();
         rename.EnsureSuccessStatusCode();
         using var response = await password.WaitAsync(Timeout, Token);
@@ -233,7 +233,7 @@ public class UserStateTests
         using var owner = await Login(app);
         using var member = await Login(app, Member);
         var original = Version(app);
-        using var changed = await member.PutAsJsonAsync("/api/account/password",
+        using var changed = await member.PutAsJsonAsync("/api/credentials/password",
             new { currentPassword = "secret", newPassword = "changed" }, Token);
         changed.EnsureSuccessStatusCode();
         Assert.AreEqual(412, Assert.Throws<UserManagementException>(() => Change(app, original, UserState.Disabled)).Status);
@@ -243,7 +243,7 @@ public class UserStateTests
         logout.EnsureSuccessStatusCode();
         var latest = Version(app);
         Assert.AreEqual(401, Assert.Throws<UserManagementException>(() => Change(app, latest, UserState.Disabled)).Status);
-        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/account", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await fresh.GetAsync("/api/session", Token)).StatusCode);
     }
 
     [TestMethod]
@@ -269,13 +269,13 @@ public class UserStateTests
             Change(app, Version(app), UserState.Enabled)).Status);
 
         var limits = new UserQuotaOverrides(2048, 10);
-        using var update = await owner.PutAsJsonAsync(Target, limits, Token);
+        using var update = await owner.PutAsJsonAsync(Target + "/limits", limits, Token);
         Assert.AreEqual(HttpStatusCode.Conflict, update.StatusCode);
         using var scan = await owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
         Assert.AreEqual(HttpStatusCode.Conflict, scan.StatusCode);
         Assert.IsNull(db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxStorageBytes);
         owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{Version(app, Owner)}\"");
-        using var other = await owner.PutAsJsonAsync("/api/admin/storage/users/" + Owner, limits, Token);
+        using var other = await owner.PutAsJsonAsync($"/api/users/{Owner}/storage/limits", limits, Token);
         Assert.AreEqual(HttpStatusCode.OK, other.StatusCode);
 
         db.Database.ExecuteSqlRaw("DROP TRIGGER fail_delete");
@@ -302,7 +302,7 @@ public class UserStateTests
 
             var disabled = Change(app, Version(app), UserState.Disabled);
             owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{disabled}\"");
-            using var deletion = await owner.DeleteAsync("/api/admin/users/" + Member, Token);
+            using var deletion = await owner.DeleteAsync("/api/users/" + Member, Token);
             Assert.AreEqual(HttpStatusCode.Accepted, deletion.StatusCode);
             await app.StopAsync(Token);
         }
@@ -311,8 +311,8 @@ public class UserStateTests
         var lines = Directory.GetFiles(directory, "*.log").SelectMany(File.ReadLines).ToArray();
         var actorAndTarget = $"actor={Owner} target={Member}";
         Assert.Contains(line => line.Contains("GET /quota/") && line.Contains($"{actorAndTarget} status=200"), lines);
-        Assert.Contains(line => line.Contains("GET api/admin/storage/users/") && line.Contains($"{actorAndTarget} status=200"), lines);
-        Assert.Contains(line => line.Contains("DELETE api/admin/users/") && line.Contains($"{actorAndTarget} status=202"), lines);
+        Assert.Contains(line => line.Contains("GET api/users/") && line.Contains($"{actorAndTarget} status=200"), lines);
+        Assert.Contains(line => line.Contains("DELETE api/users/") && line.Contains($"{actorAndTarget} status=202"), lines);
     }
 
     [TestMethod]
@@ -359,14 +359,14 @@ public class UserStateTests
         owner.DefaultRequestHeaders.Add("Hold-Request", "1");
         var read = owner.GetAsync(Target, Token);
         owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{Version(app)}\"");
-        var write = owner.PutAsJsonAsync(Target, new UserQuotaOverrides(2048, 10), Token);
+        var write = owner.PutAsJsonAsync(Target + "/limits", new UserQuotaOverrides(2048, 10), Token);
         owner.DefaultRequestHeaders.IfMatch.Clear();
         var scan = owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token);
         owner.DefaultRequestHeaders.Remove("Hold-Request");
         try
         {
             await Task.WhenAll(entered.Task, reading.Task).WaitAsync(Timeout, Token);
-            using var change = await member.PutAsJsonAsync("/api/account/password",
+            using var change = await member.PutAsJsonAsync("/api/credentials/password",
                 new { currentPassword = "secret", newPassword = "updated" }, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, change.StatusCode);
             await revoked.Task.WaitAsync(Timeout, Token);
@@ -378,7 +378,7 @@ public class UserStateTests
             await cancelled.Task.WaitAsync(Timeout, Token);
             Assert.IsTrue(db.Users.Any(u => u.UserId == Member));
             Assert.AreEqual(HttpStatusCode.Conflict, (await owner.GetAsync(Target, Token)).StatusCode);
-            Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync("/api/account/storage", Token)).StatusCode);
+            Assert.AreEqual(HttpStatusCode.OK, (await owner.GetAsync("/api/storage", Token)).StatusCode);
         }
         finally
         {
@@ -413,7 +413,7 @@ public class UserStateTests
 
         var limits = new UserQuotaOverrides(2048, 10);
         owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{original}\"");
-        using var stale = await owner.PutAsJsonAsync(Target, limits, Token);
+        using var stale = await owner.PutAsJsonAsync(Target + "/limits", limits, Token);
         Assert.AreEqual(HttpStatusCode.PreconditionFailed, stale.StatusCode);
         var quota = db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member);
         Assert.IsNull(quota.MaxStorageBytes);
@@ -421,9 +421,9 @@ public class UserStateTests
 
         owner.DefaultRequestHeaders.IfMatch.Clear();
         owner.DefaultRequestHeaders.IfMatch.ParseAdd($"\"{Version(app)}\"");
-        using var save = await owner.PutAsJsonAsync(Target, limits, Token);
+        using var save = await owner.PutAsJsonAsync(Target + "/limits", limits, Token);
         Assert.AreEqual(HttpStatusCode.OK, save.StatusCode);
-        using var later = await owner.PutAsJsonAsync(Target, limits with { HistoryCount = 20 }, Token);
+        using var later = await owner.PutAsJsonAsync(Target + "/limits", limits with { HistoryCount = 20 }, Token);
         Assert.AreEqual(HttpStatusCode.OK, later.StatusCode);
         Assert.AreEqual(20, db.UserStorageQuotas.AsNoTracking().Single(q => q.UserId == Member).MaxHistoryCount);
     }
@@ -452,7 +452,7 @@ public class UserStateTests
         // Resume an old request that had already committed but had not yet scheduled cleanup.
         await service.ScheduleAsync(Member, pending).WaitAsync(Timeout, Token);
         Assert.AreEqual(HubConnectionState.Connected, hub.State);
-        Assert.AreEqual(HttpStatusCode.OK, (await member.GetAsync("/api/account", Token)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await member.GetAsync("/api/session", Token)).StatusCode);
     }
 
     private sealed class SlowUpload(Task release) : HttpContent
@@ -566,7 +566,7 @@ public class UserStateTests
             var pending = Change(app, disabled, UserState.Deleting);
             Assert.AreEqual(pending, Change(app, pending, UserState.Deleting));
             Assert.AreEqual(409, Assert.Throws<UserManagementException>(() => Change(app, pending, UserState.Enabled)).Status);
-            using var save = await owner.PutAsJsonAsync(Target, new UserQuotaOverrides(0, 0), Token);
+            using var save = await owner.PutAsJsonAsync(Target + "/limits", new UserQuotaOverrides(0, 0), Token);
             Assert.AreEqual(HttpStatusCode.Conflict, save.StatusCode);
             Assert.AreEqual(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(Target + "/recalculate", new { }, Token)).StatusCode);
             Assert.AreEqual(UserState.Deleting, db.Users.AsNoTracking().Single(u => u.UserId == Member).State);

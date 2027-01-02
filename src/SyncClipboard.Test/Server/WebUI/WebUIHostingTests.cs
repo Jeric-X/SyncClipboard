@@ -108,9 +108,9 @@ public class WebUIHostingTests
             Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode, path);
         }
 
-        using var wrongMethod = await client.GetAsync("/api/session", Token);
+        using var wrongMethod = await client.PutAsync("/api/session", null, Token);
         Assert.AreEqual(HttpStatusCode.MethodNotAllowed, wrongMethod.StatusCode);
-        using var account = await client.GetAsync("/api/account", Token);
+        using var account = await client.GetAsync("/api/session", Token);
         Assert.AreEqual(HttpStatusCode.Unauthorized, account.StatusCode);
         Assert.IsEmpty(account.Headers.WwwAuthenticate);
 
@@ -149,7 +149,7 @@ public class WebUIHostingTests
         var config = EmbeddedConfig();
         var webRoot = InstallSite();
         var desktop = JsonSerializer.Deserialize<ServerConfig>("""{"UserName":"owner","Password":"initial"}""")!;
-        const string settingsPath = "/api/account/history-settings";
+        const string settingsPath = "/api/history/settings";
         await using (var app = Web.ConfigureEmbedded(config, db => EmbeddedServerAccount.Initialize(db, desktop), webRoot))
         {
             await app.StartAsync(Token);
@@ -167,7 +167,7 @@ public class WebUIHostingTests
             Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
 
             var change = new { userName = "updated", newPassword = "replacement" };
-            using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+            using var changed = await client.PutAsJsonAsync("/api/credentials/initial", change, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
             using var browser = await LoginAsync(app, "replacement", "updated");
             var settings = new UserHistorySettings
@@ -216,7 +216,7 @@ public class WebUIHostingTests
         using var blocked = await client.GetAsync("/api/time", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, blocked.StatusCode);
         var change = new { userName = "updated", newPassword = "replacement" };
-        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+        using var changed = await client.PutAsJsonAsync("/api/credentials/initial", change, Token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
         client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{change.userName}:replacement")));
         using var sync = await client.GetAsync("/api/time", Token);

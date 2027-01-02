@@ -242,7 +242,7 @@ public class DatabaseCredentialCheckerTests
         using var login = await browser.PostAsJsonAsync("/api/session", credentials, token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
         var change = new { userName = "updated", newPassword = "replacement" };
-        using var changed = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, token);
+        using var changed = await browser.PutAsJsonAsync("/api/credentials/initial", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
     }
 
@@ -279,7 +279,7 @@ public class DatabaseCredentialCheckerTests
         using var login = await browser.PostAsJsonAsync("/api/session", new { userName, password }, token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
         var change = new { userName = "updated", newPassword = "replacement" };
-        using var changed = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, token);
+        using var changed = await browser.PutAsJsonAsync("/api/credentials/initial", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
     }
 
@@ -400,7 +400,7 @@ public class DatabaseCredentialCheckerTests
         using var login = await browser.PostAsJsonAsync("/api/session", new { userName = name, password }, token);
         Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
         var change = new { userName = "updated", newPassword = "new:password" };
-        using var changed = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, token);
+        using var changed = await browser.PutAsJsonAsync("/api/credentials/initial", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
 
         account = account with { UserName = change.userName, Password = change.newPassword };

@@ -54,20 +54,20 @@ public class WebAuthenticationTests
         string newPassword = Replacement)
     {
         var change = new { currentPassword, newPassword };
-        using var response = await client.PutAsJsonAsync("/api/account/password", change, Token);
+        using var response = await client.PutAsJsonAsync("/api/credentials/password", change, Token);
         return response.StatusCode;
     }
 
     private async Task<HttpStatusCode> Setup(HttpClient client, string newPassword = Replacement, string userName = "user")
     {
         var change = new { userName, newPassword };
-        using var response = await client.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+        using var response = await client.PutAsJsonAsync("/api/credentials/initial", change, Token);
         return response.StatusCode;
     }
 
     private async Task<HttpStatusCode> Rename(HttpClient client, string userName)
     {
-        using var response = await client.PutAsJsonAsync("/api/account/username", new { userName }, Token);
+        using var response = await client.PutAsJsonAsync("/api/credentials/username", new { userName }, Token);
         return response.StatusCode;
     }
 
@@ -80,7 +80,7 @@ public class WebAuthenticationTests
 
     private async Task CheckAccount(HttpClient client, bool? pending, string userName = "user", bool isOwner = true)
     {
-        using var response = await client.GetAsync("/api/account", Token);
+        using var response = await client.GetAsync("/api/session", Token);
         Assert.IsEmpty(response.Headers.WwwAuthenticate);
         Assert.IsNull(response.Headers.Location);
         if (pending is null)
@@ -238,7 +238,7 @@ public class WebAuthenticationTests
             Assert.AreEqual(HttpStatusCode.NoContent, session.StatusCode);
             await CheckAccount(client, false, MemberName, isOwner: false);
             var settings = await client.GetFromJsonAsync<UserHistorySettings>(
-                "/api/account/history-settings?userId=default_user", Token);
+                "/api/history/settings?userId=default_user", Token);
             Assert.AreEqual(73u, settings!.MaxSavedHistoryCount);
 
             var authorization = LoginHeader(MemberName, Original);
@@ -331,7 +331,7 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.Unauthorized, await Login(client, temporary, name));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client, Replacement, name));
         await CheckAccount(client, false, name);
-        using var settings = await client.GetAsync("/api/account/history-settings", Token);
+        using var settings = await client.GetAsync("/api/history/settings", Token);
         Assert.AreEqual(HttpStatusCode.OK, settings.StatusCode);
         client.DefaultRequestHeaders.Authorization = LoginHeader(name, Replacement);
         using var time = await client.GetAsync("/api/time", Token);
@@ -371,9 +371,9 @@ public class WebAuthenticationTests
     private async Task CheckPendingPermissions(HttpClient client, bool canSync)
     {
         Assert.AreEqual(HttpStatusCode.Forbidden, await Rename(client, "other"));
-        using var settings = await client.GetAsync("/api/account/history-settings", Token);
+        using var settings = await client.GetAsync("/api/history/settings", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, settings.StatusCode);
-        using var update = await client.PutAsJsonAsync("/api/account/history-settings", new { }, Token);
+        using var update = await client.PutAsJsonAsync("/api/history/settings", new { }, Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, update.StatusCode);
         using var statistics = await client.GetAsync("/api/history/statistics", Token);
         Assert.AreEqual(HttpStatusCode.Forbidden, statistics.StatusCode);
@@ -448,10 +448,10 @@ public class WebAuthenticationTests
         client.DefaultRequestHeaders.Add("X-Forwarded-Prefix", "/sync");
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(client));
         Assert.AreEqual("/sync", cookies.GetAllCookies().Single().Path);
-        Assert.IsEmpty(cookies.GetCookieHeader(new Uri(client.BaseAddress!, "/other/api/account")));
+        Assert.IsEmpty(cookies.GetCookieHeader(new Uri(client.BaseAddress!, "/other/api/session")));
 
         // The proxy forwards the browser's cookie and strips /sync from the request path.
-        var external = new Uri(client.BaseAddress!, "/sync/api/account");
+        var external = new Uri(client.BaseAddress!, "/sync/api/session");
         client.DefaultRequestHeaders.Add("Cookie", cookies.GetCookieHeader(external));
         await CheckAccount(client, true);
         using var logout = await client.DeleteAsync("/api/session", Token);
@@ -555,18 +555,18 @@ public class WebAuthenticationTests
 
         async Task CheckError(string path, object change, string code)
         {
-            using var response = await browser.PutAsJsonAsync("/api/account/" + path, change, Token);
+            using var response = await browser.PutAsJsonAsync("/api/credentials/" + path, change, Token);
             Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
             var error = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
             Assert.AreEqual(code, error.GetProperty("code").GetString());
         }
 
         AddExistingUser();
-        await CheckError("initial-credentials", new { userName = "taken", newPassword = Replacement }, "username_taken");
+        await CheckError("initial", new { userName = "taken", newPassword = Replacement }, "username_taken");
         var tooLong = new string('中', 5461);
-        await CheckError("initial-credentials", new { userName = "user", newPassword = tooLong }, "credentials_too_long");
-        await CheckError("initial-credentials", new { userName = "user", newPassword = " " }, "empty_password");
-        await CheckError("initial-credentials", new { userName = "renamed", newPassword = Original }, "unchanged_password");
+        await CheckError("initial", new { userName = "user", newPassword = tooLong }, "credentials_too_long");
+        await CheckError("initial", new { userName = "user", newPassword = " " }, "empty_password");
+        await CheckError("initial", new { userName = "renamed", newPassword = Original }, "unchanged_password");
         await CheckAccount(browser, true);
         Assert.AreEqual(HttpStatusCode.NoContent, await Setup(browser));
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
@@ -615,7 +615,7 @@ public class WebAuthenticationTests
         Assert.AreEqual(HttpStatusCode.NoContent, await Login(browser, Replacement));
         await CheckAccount(browser, false);
         Assert.AreEqual(HttpStatusCode.Forbidden, await Setup(browser, "third", "third"));
-        using var rejected = await browser.PutAsJsonAsync("/api/account/password",
+        using var rejected = await browser.PutAsJsonAsync("/api/credentials/password",
             new { currentPassword = "wrong", newPassword = "next" }, Token);
         Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
         var error = await rejected.Content.ReadFromJsonAsync<JsonElement>(Token);
@@ -650,7 +650,7 @@ public class WebAuthenticationTests
             Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, name));
 
         var extra = new { userName = "new", userId = "other" };
-        using var rejected = await browser.PutAsJsonAsync("/api/account/username", extra, Token);
+        using var rejected = await browser.PutAsJsonAsync("/api/credentials/username", extra, Token);
         Assert.AreEqual(HttpStatusCode.BadRequest, rejected.StatusCode);
         AddExistingUser();
         Assert.AreEqual(HttpStatusCode.BadRequest, await Rename(browser, "taken"));
