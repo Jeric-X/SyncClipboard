@@ -1,0 +1,75 @@
+using System.Text.Json;
+using SyncClipboard.Shared;
+
+namespace SyncClipboard.Test.Shared.Encryption;
+
+[TestClass]
+public sealed class E2eeStateContractTests
+{
+    private const string Salt = "AAECAwQFBgcICQoLDA0ODw==";
+    private static readonly string Check = "sc1." + Convert.ToBase64String(new byte[55]);
+
+    [TestMethod]
+    public void State_RejectsMissingEnabled()
+    {
+        Assert.ThrowsExactly<JsonException>(() =>
+            JsonSerializer.Deserialize<E2eeState>("""{"version":1}""", JsonSerializerOptions.Web));
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    public void StateWithoutVerifier_PreservesEnabledAndPending(bool enabled, bool pending)
+    {
+        var json = JsonSerializer.SerializeToElement(new { enabled, pending });
+        var state = json.Deserialize<E2eeState>(JsonSerializerOptions.Web);
+        Assert.IsNotNull(state);
+        Assert.AreEqual(new E2eeState(enabled, Pending: pending), state);
+        Assert.IsTrue(state.HasValidParameters());
+    }
+
+    [TestMethod]
+    public void InitializedState_RoundTripsParameters()
+    {
+        var state = new E2eeState(true, Check, Salt: Salt);
+        var parameters = JsonSerializer.SerializeToElement(state, JsonSerializerOptions.Web);
+        Assert.IsTrue(parameters.GetProperty("enabled").GetBoolean());
+        Assert.AreEqual(1, parameters.GetProperty("version").GetInt32());
+        Assert.AreEqual(Salt, parameters.GetProperty("salt").GetString());
+        Assert.AreEqual(Check, parameters.GetProperty("check").GetString());
+
+        var restored = parameters.Deserialize<E2eeState>(JsonSerializerOptions.Web);
+        Assert.IsNotNull(restored);
+        Assert.AreEqual(state, restored);
+        Assert.IsTrue(restored.HasValidParameters());
+        Assert.IsTrue(E2eeState.IsValidCheck(restored.Check));
+    }
+
+    [TestMethod]
+    public void Parameters_RejectUnsupportedVersionOrInconsistentVerifier()
+    {
+        Assert.IsFalse(new E2eeState(Version: 2).HasValidParameters());
+        Assert.IsFalse(new E2eeState(false, Check, Salt: Salt).HasValidParameters());
+        Assert.IsFalse(new E2eeState(true, Check).HasValidParameters());
+        Assert.IsFalse(new E2eeState(true, Salt: Salt).HasValidParameters());
+    }
+
+    [TestMethod]
+    [DataRow("AAECAwQFBgcICQoLDA0O")]
+    [DataRow("AAECAwQFBgcICQoLDA0ODw==\n")]
+    [DataRow("AAECAwQFBgcICQoLDA0ODx==")]
+    public void Parameters_RejectIncorrectLengthOrNonCanonicalSalt(string salt)
+    {
+        Assert.IsFalse(new E2eeState(true, Check, Salt: salt).HasValidParameters());
+    }
+
+    [TestMethod]
+    public void DamagedCheck_IsDistinguishableFromInvalidParameters()
+    {
+        var state = new E2eeState(true, Check[..^4], Salt: Salt);
+        Assert.IsTrue(state.HasValidParameters());
+        Assert.IsFalse(E2eeState.IsValidCheck(state.Check));
+    }
+}
