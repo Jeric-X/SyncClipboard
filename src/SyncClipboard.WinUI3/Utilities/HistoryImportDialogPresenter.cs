@@ -5,8 +5,9 @@ using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.ViewModels;
-using SyncClipboard.WinUI3.Views;
+using SyncClipboard.WinUI3.Interfaces;
 using SyncClipboard.WinUI3.Services;
+using SyncClipboard.WinUI3.Views;
 using System;
 using System.Threading.Tasks;
 
@@ -16,7 +17,8 @@ public sealed class HistoryImportDialogPresenter(IServiceProvider services, Hist
 {
     public async Task ShowAsync()
     {
-        var owner = (Window)services.GetRequiredService<IMainWindow>();
+        var service = services.GetRequiredService<IMainWindow>();
+        var owner = service is IWindowProvider provider ? provider.GetOrCreateWindow() : (Window)service;
         var messages = new WinUIDialog(owner);
         using var session = manager.TryBeginBackupSession();
         if (session is null)
@@ -30,11 +32,12 @@ public sealed class HistoryImportDialogPresenter(IServiceProvider services, Hist
             picker.FileTypeFilter.Add(".json");
             picker.FileTypeFilter.Add(".zip");
             var path = (await picker.PickSingleFileAsync())?.Path;
-            if (path is null)
+            if (path is null || owner.Content?.XamlRoot is not { } xamlRoot)
                 return;
-            using var viewModel = services.GetRequiredService<HistoryImportViewModel>();
+            using var scope = services.CreateScope();
+            var viewModel = scope.ServiceProvider.GetRequiredService<HistoryImportViewModel>();
             var dialog = new HistoryImportDialog(viewModel, () => viewModel.InitializeAsync(path))
-            { XamlRoot = owner.Content.XamlRoot };
+            { XamlRoot = xamlRoot };
             await dialog.ShowAsync();
         }
         catch (Exception ex)

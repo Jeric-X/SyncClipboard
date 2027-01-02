@@ -1,5 +1,7 @@
-﻿using Avalonia.Controls;
+﻿using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Threading;
 using FluentAvalonia.UI.Controls;
 using FluentAvalonia.UI.Media.Animation;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,18 +14,15 @@ namespace SyncClipboard.Desktop.Views;
 
 public partial class MainView : UserControl
 {
-    readonly MainViewModel _viewModel;
+    private readonly MainViewModel _viewModel;
+    private readonly ConfigManager _config;
 
     public MainView()
     {
         _viewModel = App.Current.Services.GetRequiredService<MainViewModel>();
+        _config = App.Current.Services.GetRequiredService<ConfigManager>();
 
-        var config = App.Current.Services.GetRequiredService<ConfigManager>();
-        config.ListenConfig<ProgramConfig>(HandleDiagnoseModeChanged);
-        if (config.GetConfig<ProgramConfig>().DiagnoseMode is true)
-        {
-            _viewModel.MainWindowPage.Add(PageDefinition.Diagnose);
-        }
+        UpdateDiagnosePage(_config.GetConfig<ProgramConfig>());
 
         DataContext = _viewModel;
         InitializeComponent();
@@ -31,17 +30,56 @@ public partial class MainView : UserControl
         _MenuList.SelectedIndex = 0;
     }
 
-    private void HandleDiagnoseModeChanged(ProgramConfig config)
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _config.ConfigChanged -= HandleConfigChanged;
+        _config.ConfigChanged += HandleConfigChanged;
+        UpdateDiagnosePage(_config.GetConfig<ProgramConfig>());
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _config.ConfigChanged -= HandleConfigChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void HandleConfigChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            UpdateDiagnosePage(_config.GetConfig<ProgramConfig>());
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() => UpdateDiagnosePage(_config.GetConfig<ProgramConfig>()));
+        }
+    }
+
+    private void UpdateDiagnosePage(ProgramConfig config)
     {
         if (config.DiagnoseMode is true)
         {
             if (_viewModel.MainWindowPage.Contains(PageDefinition.Diagnose) is false)
+            {
                 _viewModel.MainWindowPage.Add(PageDefinition.Diagnose);
+            }
         }
         else
         {
             _viewModel.MainWindowPage.Remove(PageDefinition.Diagnose);
         }
+    }
+
+    internal void CleanupBeforeClose()
+    {
+        _config.ConfigChanged -= HandleConfigChanged;
+        if (SettingContentFrame.Content is not null)
+        {
+            SettingContentFrame.Navigate(typeof(UserControl));
+            SettingContentFrame.Content = null;
+        }
+        SettingContentFrame.BackStack.Clear();
     }
 
     internal void NavigateTo(

@@ -109,13 +109,14 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
 
     private readonly HistoryViewModel _viewModel;
     private readonly ILogger _logger;
+    internal bool AllowClose { get; set; }
     public HistoryViewModel ViewModel => _viewModel;
     public HistoryWindow() : this(App.Current.Services.GetRequiredService<HistoryViewModel>(), App.Current.Services.GetRequiredService<ILogger>())
     {
         _ = _viewModel.Init(this);
     }
 
-    internal HistoryWindow(HistoryViewModel model, ILogger logger)
+    protected internal HistoryWindow(HistoryViewModel model, ILogger logger)
     {
         _viewModel = model;
         _logger = logger;
@@ -168,6 +169,9 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
             _shortcuts?.Dispose();
             _viewModel.Selection.PropertyChanged -= SelectionChanged;
             _listInteraction.Detach();
+            _PreviewPanel.ViewModel = null!;
+            _PreviewPanel.SelectedItem = null!;
+            DataContext = null;
         };
 
         this.Deactivated += (_, _) =>
@@ -359,7 +363,7 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         ResetPointerInteractionState();
-        if (e.CloseReason == WindowCloseReason.ApplicationShutdown || e.CloseReason == WindowCloseReason.OSShutdown)
+        if (AllowClose || e.CloseReason == WindowCloseReason.ApplicationShutdown || e.CloseReason == WindowCloseReason.OSShutdown)
         {
             base.OnClosing(e);
             return;
@@ -496,6 +500,18 @@ public partial class HistoryWindow : Window, IHistoryWindow, IHistoryMenuView
             return true;
         }
         return false;
+    }
+
+    internal bool RestoreScrollOffset(double offsetY)
+    {
+        if (_scrollViewer is null)
+        {
+            return false;
+        }
+
+        var maxOffset = Math.Max(0, _scrollViewer.Extent.Height - _scrollViewer.Viewport.Height);
+        _scrollViewer.Offset = new Vector(_scrollViewer.Offset.X, Math.Clamp(offsetY, 0, maxOffset));
+        return true;
     }
 
     private sealed class ChoiceMenuItem(Action select) : FARadioMenuFlyoutItem

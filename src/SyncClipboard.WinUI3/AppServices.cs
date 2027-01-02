@@ -6,6 +6,7 @@ using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.WinUI3.ClipboardWinUI;
+using SyncClipboard.WinUI3.Interfaces;
 using SyncClipboard.WinUI3.Views;
 using SyncClipboard.WinUI3.Win32;
 using SyncClipboard.WinUI3.Utilities;
@@ -35,16 +36,14 @@ public class AppServices
         services.AddSingleton(sp => PreviewImageProvider.CreateCache(sp.GetRequiredService<ConfigManager>()));
 
         services.AddSingleton<IGlobalDialog, Services.WinUIGlobalDialog>();
-        services.AddSingleton<IMainWindowDialog, Services.WinUIDialog>();
+        services.AddSingleton<IMainWindowDialog>(sp => new Services.WinUIDialog(
+            () => (sp.GetRequiredService<IMainWindow>() as IWindowProvider)?.CurrentWindow));
         services.AddSingleton<IHistoryExportDialog, HistoryExportDialogPresenter>();
         services.AddSingleton<IHistoryImportDialog, HistoryImportDialogPresenter>();
-        services.AddKeyedSingleton<IMainWindowDialog>(nameof(HistoryWindow), (sp, key) =>
-        {
-            var historyWindow = sp.GetRequiredService<IHistoryWindow>() as HistoryWindow;
-            return new Services.WinUIDialog(historyWindow!);
-        });
-        services.AddSingleton<IMainWindow, MainWindow>();
-        services.AddSingleton<IHistoryWindow, HistoryWindow>();
+        services.AddKeyedSingleton<IMainWindowDialog>(nameof(HistoryWindow), (sp, _) => new Services.WinUIDialog(
+            () => (sp.GetRequiredService<IHistoryWindow>() as IWindowProvider)?.CurrentWindow));
+        services.AddSingleton<IMainWindow, MainWindowHost>();
+        services.AddSingleton<IHistoryWindow, HistoryWindowHost>();
         services.AddSingleton<ClipboardListener>();
         services.AddSingleton<IClipboardChangingListener>(sp => sp.GetRequiredService<ClipboardListener>());
         services.AddSingleton<IClipboardMoniter>(sp => sp.GetRequiredService<ClipboardListener>());
@@ -52,7 +51,8 @@ public class AppServices
         services.AddSingleton<TaskbarIcon>();
         services.AddSingleton<ITrayIcon, TrayIconImpl>();
         services.AddSingleton<IContextMenu, TrayIconContextMenu>();
-        services.AddSingleton<INativeHotkeyRegistry>(sp => new NativeHotkeyRegistry((MainWindow)sp.GetRequiredService<IMainWindow>()));
+        services.AddSingleton<INativeHotkeyRegistry>(sp =>
+            new NativeHotkeyRegistry(((MainWindowHost)sp.GetRequiredService<IMainWindow>()).HostWindow));
         services.AddSingleton<ICaretPositionProvider, CaretPositionProvider>();
         services.AddSingleton<INativeWindowController, Win32NativeWindowController>();
         services.AddSingleton<INativeForegroundWindowWatcher, WinEventForegroundWindowWatcher>();

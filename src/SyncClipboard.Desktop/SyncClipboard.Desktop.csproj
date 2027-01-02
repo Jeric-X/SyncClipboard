@@ -39,6 +39,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SyncClipboard.Core\SyncClipboard.Core.csproj" />
+    <InternalsVisibleTo Include="SyncClipboard.Desktop.MacOS" />
     <InternalsVisibleTo Include="SyncClipboard.Test.Desktop" />
   </ItemGroup>
 

@@ -1691,6 +1691,12 @@ Choose whether to use the default location or select another folder.</value>
   <data name="ImageCacheIdleTimeoutDescription" xml:space="preserve">
     <value>Remove unused image caches after the specified time. Set to 0 to disable expiration.</value>
   </data>
+  <data name="HistoryWindowIdleCloseTimeout" xml:space="preserve">
+    <value>History window idle destroy (seconds)</value>
+  </data>
+  <data name="HistoryWindowIdleCloseTimeoutDescription" xml:space="preserve">
+    <value>Destroy the hidden history window after the specified idle time to release memory. Set to 0 to disable auto-destroy.</value>
+  </data>
   <data name="Advanced" xml:space="preserve">
     <value>Advanced</value>
   </data>

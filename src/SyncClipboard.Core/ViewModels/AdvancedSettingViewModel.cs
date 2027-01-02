@@ -33,6 +33,14 @@ public partial class AdvancedSettingViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    private uint historyWindowIdleCloseSeconds;
+    partial void OnHistoryWindowIdleCloseSecondsChanged(uint value)
+    {
+        if (!_isLoadingPerformanceConfig)
+            _configManager.SetConfig(_configManager.GetConfig<PerformanceConfig>() with { HistoryWindowIdleCloseSeconds = value });
+    }
+
+    [ObservableProperty]
     private int historyImageLoadConcurrency;
     partial void OnHistoryImageLoadConcurrencyChanged(int value)
     {
@@ -51,6 +59,7 @@ public partial class AdvancedSettingViewModel : ObservableObject
         {
             HistoryImageCacheSizeMB = config.HistoryImageCacheSizeMB;
             HistoryImageCacheIdleTimeoutMinutes = config.HistoryImageCacheIdleTimeoutMinutes;
+            HistoryWindowIdleCloseSeconds = config.HistoryWindowIdleCloseSeconds;
             HistoryImageLoadConcurrency = Math.Max(1, config.HistoryImageLoadConcurrency);
         }
         finally

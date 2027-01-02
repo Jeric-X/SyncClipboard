@@ -1,7 +1,11 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
+using Vanara.PInvoke;
 using Windows.Graphics;
 using Windows.UI;
 
@@ -124,8 +128,16 @@ public static partial class WindowExtention
     public static void SetWindowIcon(this Window window, string path)
     {
         IntPtr icon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 64, 64, LR_LOADFROMFILE);
+        if (icon == IntPtr.Zero)
+            return;
+
         IntPtr hWnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         _ = SendMessage(hWnd, WM_SETICON, ICON_BIG, icon);
+        window.AppWindow.Destroying += (_, _) =>
+        {
+            _ = SendMessage(hWnd, WM_SETICON, ICON_BIG, IntPtr.Zero);
+            _ = User32.DestroyIcon(new HICON(icon));
+        };
     }
 
     public static void SetTitleBarButtonForegroundColor(this Window window)
@@ -144,6 +156,10 @@ public static partial class WindowExtention
         ChangeTitleBarButtonForegroundColor((FrameworkElement)window.Content, null);
         ((FrameworkElement)window.Content).ActualThemeChanged += ChangeTitleBarButtonForegroundColor;
     }
+
+    internal static bool HasActiveDialog(this Window window) =>
+        window.Content?.XamlRoot is { } root &&
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(static popup => popup.Child is ContentDialog);
 
     public static void SetTheme(this Window window, string theme)
     {

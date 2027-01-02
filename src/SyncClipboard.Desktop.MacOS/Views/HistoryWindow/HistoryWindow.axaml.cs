@@ -3,12 +3,14 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using ObjCRuntime;
+using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
+using SyncClipboard.Core.ViewModels;
 using SyncClipboard.Desktop.MacOS.Utilities;
 
 namespace SyncClipboard.Desktop.MacOS.Views;
 
-public class HistoryWindow : Desktop.Views.HistoryWindow
+public class HistoryWindow(HistoryViewModel model, ILogger logger) : Desktop.Views.HistoryWindow(model, logger)
 {
     private bool _collectionBehaviorSet = false;
 

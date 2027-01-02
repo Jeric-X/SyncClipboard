@@ -30,7 +30,7 @@ internal class FileClipboardSetter : ClipboardSetterBase<FileProfile>, IClipboar
 
     protected static async Task FillFileItem(DataTransferItem item, string file)
     {
-        var provider = App.Current.MainWindow.StorageProvider;
+        var provider = App.Current.StorageProvider;
         IStorageItem? storageItem;
         if (Directory.Exists(file))
         {

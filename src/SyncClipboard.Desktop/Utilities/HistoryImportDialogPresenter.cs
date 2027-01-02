@@ -5,6 +5,7 @@ using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.ViewModels;
+using SyncClipboard.Desktop.Interfaces;
 using SyncClipboard.Desktop.Views;
 using SyncClipboard.Desktop.Services;
 using System;
@@ -16,7 +17,10 @@ public sealed class HistoryImportDialogPresenter(IServiceProvider services, Hist
 {
     public async Task ShowAsync()
     {
-        var owner = (Window)services.GetRequiredService<IMainWindow>();
+        var mainWindow = services.GetRequiredService<IMainWindow>();
+        var owner = mainWindow is IWindowProvider provider
+            ? provider.GetOrCreateWindow()
+            : (Window)mainWindow;
         var messages = new AvaloniaDialog(owner);
         using var session = manager.TryBeginBackupSession();
         if (session is null)
@@ -35,7 +39,8 @@ public sealed class HistoryImportDialogPresenter(IServiceProvider services, Hist
             var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
             if (path is null)
                 return;
-            using var viewModel = services.GetRequiredService<HistoryImportViewModel>();
+            using var scope = services.CreateScope();
+            var viewModel = scope.ServiceProvider.GetRequiredService<HistoryImportViewModel>();
             var dialog = new HistoryImportDialog(viewModel, () => viewModel.InitializeAsync(path));
             await dialog.ShowAsync(owner);
         }

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Dispatching;
 using SyncClipboard.Core;
 using SyncClipboard.Core.Interfaces;
+using SyncClipboard.WinUI3.Interfaces;
 using SyncClipboard.WinUI3.Views;
 using System;
 using System.Diagnostics;
@@ -24,8 +25,18 @@ namespace SyncClipboard.WinUI3
         public new static App Current => (App)Application.Current;
         public IServiceProvider Services { get; private set; }
         public ILogger Logger { get; private set; }
-        public MainWindow MainWindow => (MainWindow)Services.GetRequiredService<IMainWindow>();
         public AppCore AppCore { get; private set; }
+
+        // 服务容器释放时，页面的 OnNavigatedFrom 仍需访问正在关闭的窗口。
+        private IMainWindow? _mainWindowService;
+        public MainWindow MainWindow
+        {
+            get
+            {
+                var service = _mainWindowService ??= Services.GetRequiredService<IMainWindow>();
+                return service is IWindowProvider provider ? (MainWindow)provider.GetOrCreateWindow() : (MainWindow)service;
+            }
+        }
 
 #pragma warning disable CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑添加 "required" 修饰符或声明为可为 null。
         public App()

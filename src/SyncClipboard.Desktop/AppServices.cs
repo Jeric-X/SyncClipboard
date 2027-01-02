@@ -11,6 +11,7 @@ using SyncClipboard.Desktop.ClipboardAva;
 using SyncClipboard.Desktop.ClipboardAva.ClipboardReader;
 using SyncClipboard.Desktop.ClipboardAva.ClipboardWriter;
 using SyncClipboard.Desktop.ClipboardAva.Fingerprint;
+using SyncClipboard.Desktop.Interfaces;
 using SyncClipboard.Desktop.Utilities;
 using SyncClipboard.Desktop.Utilities.CaretPositionProvider;
 using SyncClipboard.Desktop.Utilities.NativeWindowController;
@@ -18,6 +19,7 @@ using SyncClipboard.Desktop.Utilities.MousePositionProvider;
 using SyncClipboard.Desktop.Views;
 using SyncClipboard.Desktop.ViewModels;
 using SyncClipboard.Core.Utilities.Network;
+using SyncClipboard.Core.ViewModels;
 
 namespace SyncClipboard.Desktop;
 
@@ -35,18 +37,27 @@ public class AppServices
         services.AddSingleton(sp => PreviewImageProvider.CreateCache(sp.GetRequiredService<ConfigManager>()));
 
         services.AddSingleton<IGlobalDialog, Services.AvaloniaGlobalDialog>();
-        services.AddSingleton<IMainWindowDialog, Services.AvaloniaDialog>();
+        services.AddSingleton<IMainWindowDialog>(sp => new Services.AvaloniaDialog(
+            () => (sp.GetRequiredService<IMainWindow>() as IWindowProvider)?.CurrentWindow));
         services.AddSingleton<IHistoryExportDialog, HistoryExportDialogPresenter>();
         services.AddSingleton<IHistoryImportDialog, HistoryImportDialogPresenter>();
         services.AddKeyedSingleton<IMainWindowDialog>("HistoryWindow", (sp, key) =>
-        {
-            var historyWindow = sp.GetRequiredService<IHistoryWindow>() as HistoryWindow;
-            return new Services.AvaloniaDialog(historyWindow!);
-        });
+            new Services.AvaloniaDialog(() =>
+            {
+                var historyWindow = sp.GetRequiredService<IHistoryWindow>();
+                return historyWindow is IWindowProvider provider
+                    ? provider.CurrentWindow
+                    : historyWindow as Window;
+            }));
         services.AddSingleton<IContextMenu, TrayIconContextMenu>();
         services.AddSingleton<IClipboard>(sp =>
-            ((Window)sp.GetRequiredService<IMainWindow>()).Clipboard
-            ?? throw new InvalidOperationException("Main window clipboard is unavailable."));
+        {
+            var mainWindow = sp.GetRequiredService<IMainWindow>();
+            var clipboard = mainWindow is ITopLevelResourceHost host
+                ? host.Clipboard
+                : ((Window)mainWindow).Clipboard;
+            return clipboard ?? throw new InvalidOperationException("Main window clipboard is unavailable.");
+        });
         services.AddSingleton<ClipboardReaderSelector>();
         services.AddSingleton<ClipboardWriterSelector>();
         services.AddSingleton<IClipboardWriteCapabilities>(sp => sp.GetRequiredService<ClipboardWriterSelector>());
@@ -104,10 +115,14 @@ public class AppServices
 
         if (!OperatingSystem.IsMacOS())
         {
-            services.AddSingleton<IMainWindow, MainWindow>();
+            services.AddSingleton<IMainWindow>(_ => new MainWindowHost(static () => new MainWindow()));
             services.AddSingleton<INativeHotkeyRegistry, SharpHookHotkeyRegistry>();
             services.AddSingleton<IClipboardOwnerProvider, ClipboardOwnerProvider>();
-            services.AddSingleton<IHistoryWindow, HistoryWindow>();
+            services.AddSingleton<IHistoryWindow>(sp => new HistoryWindowHost(
+                sp.GetRequiredService<HistoryViewModel>(),
+                sp.GetRequiredService<ILogger>(),
+                sp.GetRequiredService<ConfigManager>(),
+                static (vm, logger) => new HistoryWindow(vm, logger)));
         }
     }
 

@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
 using SyncClipboard.Core.I18n;
-using SyncClipboard.Core.Utilities;
 using SyncClipboard.Core.ViewModels;
 using System;
 using System.Collections.Generic;
@@ -15,6 +14,7 @@ namespace SyncClipboard.WinUI3.Views;
 public sealed partial class ServerConfigPage : Page
 {
     private readonly ServerConfigViewModel _viewModel;
+    private Window? _owner;
 
     public ServerConfigPage()
     {
@@ -22,12 +22,15 @@ public sealed partial class ServerConfigPage : Page
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            App.Current.MainWindow.VisibilityChanged += WindowVisibilityChanged;
-            UpdateVisibility(App.Current.MainWindow.Visible);
+            _owner?.VisibilityChanged -= WindowVisibilityChanged;
+            _owner = App.Current.MainWindow;
+            _owner.VisibilityChanged += WindowVisibilityChanged;
+            UpdateVisibility(_owner.Visible);
         };
         Unloaded += (_, _) =>
         {
-            App.Current.MainWindow.VisibilityChanged -= WindowVisibilityChanged;
+            _owner?.VisibilityChanged -= WindowVisibilityChanged;
+            _owner = null;
             _viewModel.PageClosed();
         };
     }
@@ -119,10 +122,13 @@ public sealed partial class ServerConfigPage : Page
 
     private async Task<string?> GetFileByPicker(Button button, IEnumerable<string> types)
     {
+        if (_owner is null)
+            return null;
+
         button.IsEnabled = false;
         using ScopeGuard scropGuard = new(() => button.IsEnabled = true);
 
-        var openPicker = new FileOpenPicker(App.Current.MainWindow.AppWindow.Id)
+        var openPicker = new FileOpenPicker(_owner.AppWindow.Id)
         {
             ViewMode = PickerViewMode.List
         };

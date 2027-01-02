@@ -1691,6 +1691,12 @@ Shift + 左键：选中连续范围</value>
   <data name="ImageCacheIdleTimeoutDescription" xml:space="preserve">
     <value>清理超过指定时间未被使用的图片缓存。设为 0 时关闭超时清理。</value>
   </data>
+  <data name="HistoryWindowIdleCloseTimeout" xml:space="preserve">
+    <value>历史窗口空闲销毁时间（秒）</value>
+  </data>
+  <data name="HistoryWindowIdleCloseTimeoutDescription" xml:space="preserve">
+    <value>历史窗口隐藏超过指定时间后自动销毁以释放内存。设为 0 时关闭自动销毁。</value>
+  </data>
   <data name="Advanced" xml:space="preserve">
     <value>高级</value>
   </data>
