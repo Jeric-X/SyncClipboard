@@ -7,6 +7,21 @@ using System.Text.Json.Nodes;
 
 namespace SyncClipboard.Core.Commons;
 
+// Local key-store flags are independent of editable adapter settings.
+internal sealed record E2eeKeySettings(bool Stored = false, bool AutoRead = false)
+{
+    internal const string Property = "E2eeKey";
+
+    internal static E2eeKeySettings Read(JsonNode? node)
+    {
+        static bool IsTrue(JsonNode? value) => value is JsonValue flag && flag.TryGetValue<bool>(out var result) && result;
+
+        if (node is not JsonObject settings || !IsTrue(settings[nameof(Stored)]))
+            return new();
+        return new(true, IsTrue(settings[nameof(AutoRead)]));
+    }
+}
+
 public class AccountManager
 {
     public enum AccountSelectionOrigin
@@ -73,52 +88,47 @@ public class AccountManager
     public void SetConfig(string accountId, string type, object config)
     {
         var registeredType = GetRegisteredType(type) ?? throw new ArgumentException($"Type '{type}' is not registered.", nameof(type));
+        if (!IsValidId(accountId))
+            throw new ArgumentException("Expected a non-empty account UUID.", nameof(accountId));
 
-        var accountsNode = _configManager.GetNode(AccountConfig.SavedAccountsConfigKey) ?? new JsonObject();
-        if (accountsNode[type] is null)
+        var saved = JsonSerializer.SerializeToNode(config, registeredType)!.AsObject();
+        _configManager.UpdateNode(AccountConfig.SavedAccountsConfigKey, accounts =>
         {
-            accountsNode[type] = new JsonObject();
-        }
-        accountsNode[type]![accountId] = JsonSerializer.SerializeToNode(config, registeredType);
-        _configManager.SetNode(AccountConfig.SavedAccountsConfigKey, accountsNode);
-
-        if (accountId == _accountConfig?.AccountId && type == _accountConfig?.AccountType)
-        {
-            _currentAccount = config;
-            var currentConfig = new AccountConfig { AccountId = accountId, AccountType = type };
-            CurrentAccountChanged?.Invoke(currentConfig, config);
-        }
+            accounts[type] ??= new JsonObject();
+            var key = E2eeKeySettings.Read(accounts[type]![accountId]?[E2eeKeySettings.Property]);
+            saved[E2eeKeySettings.Property] = JsonSerializer.SerializeToNode(key);
+            accounts[type]![accountId] = saved;
+            return true;
+        }, notify: true);
     }
 
-    public string CreateAccountId(string type)
+    // Keep the public instance signature used by existing account creation flows.
+#pragma warning disable IDE0060, CA1822
+    public string CreateAccountId(string type) => Guid.NewGuid().ToString("D");
+#pragma warning restore IDE0060, CA1822
+
+    internal static bool IsValidId(string id) =>
+        Guid.TryParseExact(id, "D", out var uuid) && uuid != Guid.Empty && id == uuid.ToString("D");
+
+    internal E2eeKeySettings? GetE2eeKey(AccountConfig account)
     {
-        var accountsNode = _configManager.GetNode(AccountConfig.SavedAccountsConfigKey);
-        if (accountsNode is null)
+        if (!IsValidId(account.AccountId))
+            return null;
+        var saved = _configManager.GetNode(AccountConfig.SavedAccountsConfigKey)?[account.AccountType]?[account.AccountId];
+        return saved is null ? null : E2eeKeySettings.Read(saved[E2eeKeySettings.Property]);
+    }
+
+    internal void SetE2eeKey(AccountConfig account, E2eeKeySettings key)
+    {
+        var updated = _configManager.UpdateNode(AccountConfig.SavedAccountsConfigKey, accounts =>
         {
-            return "1";
-        }
-
-        var typeAccounts = accountsNode[type];
-        if (typeAccounts is null)
-        {
-            return "1";
-        }
-
-        UInt128 maxId = 0;
-
-        foreach (var accountNode in typeAccounts.AsObject())
-        {
-            var accountId = accountNode.Key;
-            if (UInt128.TryParse(accountId, out var id))
-            {
-                if (id > maxId)
-                {
-                    maxId = id;
-                }
-            }
-        }
-
-        return (maxId + 1).ToString();
+            if (!IsValidId(account.AccountId) || accounts[account.AccountType]?[account.AccountId] is not JsonObject current)
+                return false;
+            current[E2eeKeySettings.Property] = JsonSerializer.SerializeToNode(key);
+            return true;
+        }, notify: false);
+        if (!updated)
+            throw new IOException("Unable to save the account's E2EE key settings.");
     }
 
     public void SelectAccount(AccountConfig accountConfig, AccountSelectionOrigin origin)

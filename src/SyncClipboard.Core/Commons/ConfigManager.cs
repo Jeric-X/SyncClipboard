@@ -93,7 +93,7 @@ public class ConfigManager : ConfigBase
     public static string GetConfigPath(bool portableUserConfig) =>
         portableUserConfig ? Env.PortableUserConfigFile : Env.UserConfigFile;
 
-    private static void ValidateSavedAccounts(JsonObject root)
+    internal static void ValidateSavedAccounts(JsonObject root, bool validateIds = true)
     {
         if (root[AccountConfig.SavedAccountsConfigKey] is not { } savedAccountsNode)
         {
@@ -136,18 +136,21 @@ public class ConfigManager : ConfigBase
 
             foreach (var account in accounts)
             {
+                var path = $"{AccountConfig.SavedAccountsConfigKey}.{accountTypeNode.Key}.{account.Key}";
                 if (account.Value is null)
                 {
                     throw new SyncClipboardConfigUpgradeException(
-                        $"Account '{accountTypeNode.Key}/{account.Key}' cannot be null.",
+                        $"Account '{path}' cannot be null.",
                         AccountConfig.SavedAccountsConfigKey);
                 }
 
-                ValidateSection(
-                    $"{AccountConfig.SavedAccountsConfigKey}.{accountTypeNode.Key}.{account.Key}",
-                    account.Value,
-                    adapterConfig.ConfigType,
-                    AccountConfig.SavedAccountsConfigKey);
+                ValidateSection(path, account.Value, adapterConfig.ConfigType, AccountConfig.SavedAccountsConfigKey);
+                if (validateIds && !AccountManager.IsValidId(account.Key))
+                {
+                    throw new SyncClipboardConfigUpgradeException(
+                        $"Account '{path}' must have a non-empty, lowercase UUID in D format.",
+                        AccountConfig.SavedAccountsConfigKey);
+                }
             }
         }
     }
