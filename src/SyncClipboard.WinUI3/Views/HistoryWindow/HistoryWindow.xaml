@@ -28,6 +28,17 @@
                     <Setter Property="SystemBackdrop" Value="{x:Null}" />
                     <Setter Property="Background" Value="{ThemeResource HistorySurface}" />
                 </Style>
+                <Style x:Key="SidebarIconPathStyle" TargetType="Path">
+                    <Setter Property="Width" Value="16" />
+                    <Setter Property="Height" Value="16" />
+                    <Setter Property="HorizontalAlignment" Value="Center" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="Stretch" Value="None" />
+                    <Setter Property="StrokeEndLineCap" Value="Round" />
+                    <Setter Property="StrokeLineJoin" Value="Round" />
+                    <Setter Property="StrokeStartLineCap" Value="Round" />
+                    <Setter Property="StrokeThickness" Value="1" />
+                </Style>
                 <DataTemplate x:Key="HistoryKeycapTemplate" x:DataType="vms:HistoryKeycap">
                     <Border MinWidth="20"
                             Height="21"
@@ -648,29 +659,19 @@
                                         Height="20"
                                         Background="{ThemeResource HistoryActiveCategory}"
                                         Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(IsCustom)}">
-                                    <Viewbox MaxWidth="17"
-                                             MaxHeight="18"
-                                             HorizontalAlignment="Center"
-                                             VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind Initials}" FontSize="12" FontWeight="SemiBold" />
-                                    </Viewbox>
+                                    <TextBlock x:Name="CategoryInitials"
+                                               Text="{x:Bind Initials}"
+                                               FontSize="10"
+                                               FontWeight="SemiBold"
+                                               IsTextScaleFactorEnabled="False"
+                                               TextAlignment="Center"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
                                 </Border>
-                                <Viewbox Width="16" Height="16" Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(IconPath)}">
-                                    <Path Width="24"
-                                          Height="24"
-                                          Stretch="None"
-                                          Stroke="{Binding Foreground, ElementName=CategoryLabel}"
-                                          StrokeEndLineCap="Round"
-                                          StrokeLineJoin="Round"
-                                          StrokeStartLineCap="Round"
-                                          StrokeThickness="1.5"
-                                          Data="{x:Bind vc:ConvertMethod.CategoryGeometry(IconPath)}" />
-                                </Viewbox>
-                                <FontIcon Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(HasGlyph)}"
-                                          Glyph="{x:Bind Glyph}"
-                                          FontSize="16"
-                                          VerticalAlignment="Center"
-                                          HorizontalAlignment="Center" />
+                                <Path Style="{StaticResource SidebarIconPathStyle}"
+                                      Visibility="{x:Bind vc:ConvertMethod.ObjectToVisibility(IconPath)}"
+                                      Stroke="{Binding Foreground, ElementName=CategoryLabel}"
+                                      Data="{x:Bind vc:ConvertMethod.CategoryGeometry(IconPath)}" />
                                 <TextBlock x:Name="CategoryLabel"
                                            Grid.Column="1"
                                            Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(local:HistoryListModeProxy.Current.ShowLabels), Mode=OneWay}"
@@ -692,23 +693,15 @@
                             Height="34"
                             Padding="12,0"
                             HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
                             Command="{x:Bind _viewModel.Filters.Categories.ShowTransfersCommand}"
                             x:Name="_Transfers"
                             ToolTipService.ToolTip="{x:Bind i18n:Strings.HistoryFilterTransferring}"
                             AutomationProperties.Name="{x:Bind i18n:Strings.HistoryFilterTransferring}">
                         <Grid ColumnDefinitions="20,*">
-                            <Viewbox Width="16" Height="16">
-                                <Path Width="24"
-                                      Height="24"
-                                      Stretch="None"
-                                      Stroke="{ThemeResource TextFillColorPrimaryBrush}"
-                                      StrokeEndLineCap="Round"
-                                      StrokeLineJoin="Round"
-                                      StrokeStartLineCap="Round"
-                                      StrokeThickness="1.5"
-                                      Data="{x:Bind vc:ConvertMethod.CategoryGeometry(_viewModel.Filters.Categories.Transfers.IconPath)}" />
-                            </Viewbox>
-                            <TextBlock Grid.Column="1"
+                            <Path Style="{StaticResource SidebarIconPathStyle}" Stroke="{Binding Foreground, ElementName=TransfersLabel}" Data="{x:Bind vc:ConvertMethod.CategoryGeometry(_viewModel.Filters.Categories.Transfers.IconPath)}" />
+                            <TextBlock x:Name="TransfersLabel"
+                                       Grid.Column="1"
                                        Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(local:HistoryListModeProxy.Current.ShowLabels), Mode=OneWay}"
                                        Text="{x:Bind i18n:Strings.HistoryFilterTransferring}"
                                        Margin="8,0,0,0"
@@ -717,15 +710,12 @@
                                        TextTrimming="CharacterEllipsis" />
                         </Grid>
                     </Button>
-                    <Viewbox Margin="0,-4,-6,0"
-                             MaxWidth="26"
-                             MaxHeight="16"
-                             IsHitTestVisible="False"
-                             HorizontalAlignment="Right"
-                             VerticalAlignment="Top"
-                             Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Transfers.HasActiveTransfers), Mode=OneWay}">
-                        <InfoBadge Value="{x:Bind _viewModel.Transfers.ActiveCount, Mode=OneWay}" />
-                    </Viewbox>
+                    <InfoBadge Margin="0,-6,-6,0"
+                               IsHitTestVisible="False"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Top"
+                               Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Transfers.HasActiveTransfers), Mode=OneWay}"
+                               Value="{x:Bind _viewModel.Transfers.ActiveCount, Mode=OneWay}" />
                 </Grid>
                 <Grid Grid.Row="2" Margin="7,4,7,0">
                     <Border CornerRadius="8" Background="{ThemeResource HistoryActiveCategory}" Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(_viewModel.Filters.Categories.IsSettingsOpen), Mode=OneWay}" />
@@ -734,16 +724,15 @@
                             Height="34"
                             Padding="12,0"
                             HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
                             Command="{x:Bind _viewModel.Filters.Categories.ShowSettingsCommand}"
                             x:Name="_ManageCategories"
                             ToolTipService.ToolTip="{x:Bind i18n:Strings.Settings}"
                             AutomationProperties.Name="{x:Bind i18n:Strings.Settings}">
                         <Grid ColumnDefinitions="20,*">
-                            <FontIcon Glyph="&#xE713;"
-                                      FontSize="15"
-                                      HorizontalAlignment="Center"
-                                      VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
+                            <Path Style="{StaticResource SidebarIconPathStyle}" Stroke="{Binding Foreground, ElementName=SettingsLabel}" Data="{x:Bind vc:ConvertMethod.CategoryGeometry(_viewModel.Filters.Categories.SettingsIconPath)}" />
+                            <TextBlock x:Name="SettingsLabel"
+                                       Grid.Column="1"
                                        Visibility="{x:Bind vc:ConvertMethod.BoolToVisibility(local:HistoryListModeProxy.Current.ShowLabels), Mode=OneWay}"
                                        Text="{x:Bind i18n:Strings.Settings}"
                                        Margin="8,0,0,0"

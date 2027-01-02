@@ -223,7 +223,17 @@ public class HistoryViewModelSelectionTests
         await using var fixture = await Fixture.CreateAsync(Token);
         var selection = fixture.ViewModel.Selection;
         fixture.Manager.HistoryRemoved += fixture.ViewModel.Browser.OnHistoryRemoved;
+
+        // Loading the page can finish before the first row is automatically selected.
+        var initialSelection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        selection.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(selection.SelectedItem) && selection.SelectedItem is not null)
+                initialSelection.TrySetResult();
+        };
         await fixture.LoadAsync();
+        await initialSelection.Task.WaitAsync(Timeout, Token);
+
         selection.SelectedItem = fixture.Records[selected];
         var target = fixture.Records[expected];
         var deleted = fixture.Records[removed];
