@@ -11,14 +11,10 @@ public sealed class EncryptionModeContractTests
     private static readonly string Check = "sc1." + Convert.ToBase64String(new byte[55]);
 
     [TestMethod]
-    public void Capabilities_DistinguishMissingModeFromMissingEnabled()
+    public void Mode_RejectsMissingEnabled()
     {
-        var legacy = JsonSerializer.Deserialize<ServerCapabilitiesDto>("""{"historySync":true}""", JsonSerializerOptions.Web);
-        Assert.IsNotNull(legacy);
-        Assert.IsNull(legacy.Encryption);
-
-        Assert.ThrowsExactly<JsonException>(() => JsonSerializer.Deserialize<ServerCapabilitiesDto>(
-            """{"encryption":{"version":1}}""", JsonSerializerOptions.Web));
+        Assert.ThrowsExactly<JsonException>(() =>
+            JsonSerializer.Deserialize<EncryptionMode>("""{"version":1}""", JsonSerializerOptions.Web));
     }
 
     [TestMethod]
@@ -36,17 +32,16 @@ public sealed class EncryptionModeContractTests
     }
 
     [TestMethod]
-    public void Capabilities_RoundTripInitializedMode()
+    public void InitializedMode_RoundTripsParameters()
     {
         var mode = new EncryptionMode(true, Check, Salt: Salt);
-        var json = JsonSerializer.SerializeToElement(new ServerCapabilitiesDto { Encryption = mode }, JsonSerializerOptions.Web);
-        var parameters = json.GetProperty("encryption");
+        var parameters = JsonSerializer.SerializeToElement(mode, JsonSerializerOptions.Web);
         Assert.IsTrue(parameters.GetProperty("enabled").GetBoolean());
         Assert.AreEqual(1, parameters.GetProperty("version").GetInt32());
         Assert.AreEqual(Salt, parameters.GetProperty("salt").GetString());
         Assert.AreEqual(Check, parameters.GetProperty("check").GetString());
 
-        var restored = json.Deserialize<ServerCapabilitiesDto>(JsonSerializerOptions.Web)?.Encryption;
+        var restored = parameters.Deserialize<EncryptionMode>(JsonSerializerOptions.Web);
         Assert.IsNotNull(restored);
         Assert.AreEqual(mode, restored);
         Assert.IsTrue(restored.HasValidParameters());
