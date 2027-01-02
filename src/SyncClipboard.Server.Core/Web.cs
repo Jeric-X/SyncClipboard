@@ -108,6 +108,7 @@ public class Web
 
         services.AddDbContext<ServerDbContext>();
         services.AddScoped<HistoryService>();
+        services.AddScoped<EncryptionModeService>();
 
         // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
         services.AddEndpointsApiExplorer();
@@ -120,6 +121,7 @@ public class Web
         services.AddServerProfileEnvProvider();
         services.AddSingleton<CurrentClipboardStore>();
         services.AddSingleton<PendingUploadStore>();
+        services.AddHostedService<EncryptionModeRecovery>();
         services.AddSingleton<UserDeletionService>();
         services.AddHostedService(sp => sp.GetRequiredService<UserDeletionService>());
         services.AddHostedService<PendingUploadCleaner>();
@@ -171,6 +173,7 @@ public class Web
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(UserOperations.TrackRequestAsync);
+        app.Use(EncryptionModeService.TrackSyncAsync);
         app.MapControllers();
         app.MapHub<SyncClipboardHub>(Constants.SignalRConstants.HubPath);
 

@@ -211,7 +211,7 @@ public class TextProfile : Profile
         }
 
         var name = _transferDataName ?? Path.GetFileName(_transferDataPath) ?? $"{Type}_{Utility.CreateTimeBasedFileName()}.txt";
-        return Path.Combine(QueryGetWorkingDir(persistentDir, Type, Hash ?? string.Empty), name);
+        return GetTransferPath(persistentDir, name);
     }
 
     private readonly SemaphoreSlim _persistentLock = new(1, 1);

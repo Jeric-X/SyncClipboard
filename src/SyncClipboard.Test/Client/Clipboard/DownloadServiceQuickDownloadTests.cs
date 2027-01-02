@@ -7,6 +7,8 @@ using SharpHook.Data;
 using SharpHook.Simulation;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Commons;
+using SyncClipboard.Core.Encryption;
+using SyncClipboard.Core.I18n;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.Keyboard;
@@ -43,6 +45,20 @@ public class DownloadServiceQuickDownloadTests
 
         Assert.AreEqual(fixture.RemoteText, fixture.LocalText);
         Assert.DoesNotContain(fixture.RemoteText, fixture.Log);
+    }
+
+    [TestMethod]
+    public async Task QuickDownload_BlockedBeforeReceivingAProfileShowsSetupGuidance()
+    {
+        var token = TestContext.CancellationTokenSource.Token;
+        await using var fixture = await Fixture.CreateAsync(token);
+        fixture.Adapter.Setup(adapter => adapter.GetProfileAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new EncryptionSyncException(EncryptionStatus.Setup, storage: false));
+
+        await fixture.DownloadAsync(token);
+
+        Assert.AreEqual(0, fixture.ClipboardWrites);
+        fixture.Notifications.Verify(n => n.Show(Strings.EncryptionPaused, Strings.EncryptionSetupPaused, null), Times.Once);
     }
 
     [TestMethod]
@@ -289,6 +305,7 @@ public class DownloadServiceQuickDownloadTests
         private readonly Mock<ILogger> _logger = new();
         public string Log => string.Join('\n', _logger.Invocations.SelectMany(call => call.Arguments).OfType<string>());
 
+        public Mock<INotificationManager> Notifications { get; } = new();
         public Mock<IStorageBasedServerAdapter> Adapter { get; } = new();
         public string RemoteText { get; set; } = "remote first";
         public string LocalText { get; private set; } = "local initial";
@@ -344,7 +361,7 @@ public class DownloadServiceQuickDownloadTests
                 .AddSingleton<AccountManager>()
                 .AddSingleton(_logger.Object)
                 .AddSingleton(Mock.Of<ITrayIcon>())
-                .AddSingleton(Mock.Of<INotificationManager>())
+                .AddSingleton(Notifications.Object)
                 .AddSingleton(profileEnv.Object)
                 .AddSingleton(clipboard.Object)
                 .AddSingleton(setter.Object)

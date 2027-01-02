@@ -921,11 +921,8 @@ public class GroupProfile : Profile
         }
     }
 
-    public override string GetTransferDataSavePath(string persistentDir)
-    {
-        return Path.Combine(
-            QueryGetWorkingDir(persistentDir, Type, Hash ?? string.Empty), _transferDataName ?? CreateNewDataFileName());
-    }
+    public override string GetTransferDataSavePath(string persistentDir) =>
+        GetTransferPath(persistentDir, _transferDataName ?? CreateNewDataFileName());
 
     public override async Task<bool> IsDataComplete(bool quick, CancellationToken token)
     {

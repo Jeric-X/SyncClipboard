@@ -3,5 +3,6 @@ namespace SyncClipboard.Core.Interfaces;
 public enum PollStatus
 {
     StoppedDueToNetworkIssues,
-    Resumed
+    Resumed,
+    EncryptionRequired
 }

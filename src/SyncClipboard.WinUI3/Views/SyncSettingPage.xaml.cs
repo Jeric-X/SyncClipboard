@@ -19,7 +19,11 @@ namespace SyncClipboard.WinUI3.Views
             this.InitializeComponent();
             _viewModel = App.Current.Services.GetRequiredService<SyncSettingViewModel>();
             this.DataContext = _viewModel;
-            Loaded += (_, _) => _viewModel.ActivateNetworkAccountSwitchStatus();
+            Loaded += (_, _) =>
+            {
+                _viewModel.CheckEncryptionOnEntry();
+                _viewModel.ActivateNetworkAccountSwitchStatus();
+            };
             Unloaded += (_, _) => _viewModel.DeactivateNetworkAccountSwitchStatus();
         }
     }

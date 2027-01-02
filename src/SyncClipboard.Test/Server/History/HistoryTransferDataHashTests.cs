@@ -1105,6 +1105,9 @@ public class HistoryTransferDataHashTests
         }
 
         public Task RemoteHistoryChanged(HistoryRecordDto historyRecordDto) => Task.CompletedTask;
+        public Task EncryptionChanged() => Task.CompletedTask;
+        public Task EncryptedProfileChanged(ProfileDto profile) => RemoteProfileChanged(profile);
+        public Task EncryptedHistoryChanged(HistoryRecordDto historyRecordDto) => Task.CompletedTask;
     }
 
     private sealed class TestGroupManager : IGroupManager

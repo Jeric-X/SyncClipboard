@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EncryptionSettings from './EncryptionSettings.vue'
 import FormFeedback from './FormFeedback.vue'
 import CredentialField from './CredentialField.vue'
 import SaveActions from './SaveActions.vue'
@@ -57,6 +58,7 @@ function save() {
         </div>
         <UserNameDialog :user-name="account.userName" />
       </div>
+      <EncryptionSettings />
     </template>
     <form method="post" novalidate @submit.prevent="save">
       <fieldset class="credentials" :disabled="busy">

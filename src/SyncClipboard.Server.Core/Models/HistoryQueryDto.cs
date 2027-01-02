@@ -8,6 +8,8 @@ namespace SyncClipboard.Server.Core.Models;
 /// </summary>
 public class HistoryQueryDto
 {
+    public const int PageSize = 50;
+
     /// <summary>Match any of these exact tag names, after normalization. Form value is a JSON array.</summary>
     [FromForm]
     [ModelBinder(BinderType = typeof(JsonStringArrayFormBinder))]

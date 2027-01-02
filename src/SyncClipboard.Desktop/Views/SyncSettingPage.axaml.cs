@@ -8,12 +8,21 @@ public partial class SyncSettingPage : UserControl
 {
     private readonly SyncSettingViewModel _viewModel;
 
-    public SyncSettingPage()
+    public SyncSettingPage() : this(App.Current.Services.GetRequiredService<SyncSettingViewModel>()) { }
+
+    internal SyncSettingPage(SyncSettingViewModel viewModel)
     {
         this.InitializeComponent();
-        _viewModel = App.Current.Services.GetRequiredService<SyncSettingViewModel>();
+        _viewModel = viewModel;
         this.DataContext = _viewModel;
-        AttachedToVisualTree += (_, _) => _viewModel.ActivateNetworkAccountSwitchStatus();
-        DetachedFromVisualTree += (_, _) => _viewModel.DeactivateNetworkAccountSwitchStatus();
+        AttachedToVisualTree += (_, _) =>
+        {
+            _viewModel.CheckEncryptionOnEntry();
+            _viewModel.ActivateNetworkAccountSwitchStatus();
+        };
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _viewModel.DeactivateNetworkAccountSwitchStatus();
+        };
     }
 }

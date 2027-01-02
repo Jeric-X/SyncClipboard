@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using SyncClipboard.Core.Clipboard;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
@@ -17,6 +18,25 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
     private readonly ILogger _logger = sp.GetRequiredService<ILogger>();
     private readonly ITrayIcon _trayIcon = sp.GetRequiredService<ITrayIcon>();
     private readonly IProfileEnv _profileEnv = sp.GetRequiredService<IProfileEnv>();
+    internal ServerEncryption? Encryption { get; } =
+        serverAdapter is IEncryptionTarget target && sp.GetService<EncryptionManager>() is { } manager
+            ? new ServerEncryption(target, manager) : null;
+
+    private async Task<EncryptedClipboard?> OpenClipboardAsync(CancellationToken token)
+    {
+        if (_serverAdapter is not IEncryptedStorageAdapter storage)
+            return null;
+        if (Encryption is null)
+            throw new InvalidOperationException("Storage encryption policy is unavailable.");
+
+        StorageSnapshot? snapshot = null;
+        var cipher = await Encryption.GetCipherAsync(token, async cancellationToken =>
+        {
+            snapshot = await storage.ReadStateAsync(cancellationToken);
+            return IEncryptedStorageAdapter.ModeOf(snapshot);
+        });
+        return cipher == null ? null : new EncryptedClipboard(storage, cipher, snapshot!, _logger);
+    }
 
     public event Action? ExceptionOccurred;
 
@@ -34,7 +54,8 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
 
     public async Task DownloadProfileDataAsync(Profile profile, IProgress<HttpDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        var shouldFillBack = await IsProfileDtoMetadataIncompleteAsync(profile, cancellationToken);
+        var encrypted = await OpenClipboardAsync(cancellationToken);
+        var shouldFillBack = encrypted is null && await IsProfileDtoMetadataIncompleteAsync(profile, cancellationToken);
         var persistentDir = _profileEnv.GetPersistentDir();
         if (await profile.TryLocalize(persistentDir, true, cancellationToken))
         {
@@ -46,18 +67,17 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dataPath))!);
-            var fileName = Path.GetFileName(dataPath);
-            await _serverAdapter.DownloadFileAsync(fileName, dataPath, progress, cancellationToken);
-            var transferDataHash = await Utility.VerifyFileSHA256(
-                dataPath, profile.TransferDataHash, cancellationToken);
+            var transferDataHash = encrypted == null
+                ? await DownloadPlainAsync(profile, dataPath, progress, cancellationToken)
+                : await encrypted.DownloadAsync(profile, dataPath, progress, cancellationToken);
             await profile.SetAndMoveTransferData(
                 persistentDir, new FileHashInfo(dataPath, transferDataHash), cancellationToken);
             if (shouldFillBack)
             {
                 await FillBackRemoteProfile(profile, cancellationToken);
             }
-            _logger.Write($"[PULL] Downloaded {_logger.Redact(dataPath)}");
-            _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
+            _logger.Write($"[PULL] Downloaded {(encrypted == null ? _logger.Redact(dataPath) : "encrypted profile data")}");
+            _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.", false);
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -70,6 +90,15 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
             SetErrorStatus("Failed to download profile data", ex);
             throw new ProfileDataDownloadException("Failed to download profile data", ex);
         }
+    }
+
+    private async Task<string> DownloadPlainAsync(
+        Profile profile, string dataPath, IProgress<HttpDownloadProgress>? progress, CancellationToken token)
+    {
+        if (EncryptedClipboard.HasEncryptedAttachment(profile))
+            throw new InvalidDataException("Attachment does not match the active encryption mode.");
+        await _serverAdapter.DownloadFileAsync(Path.GetFileName(dataPath), dataPath, progress, token);
+        return await Utility.VerifyFileSHA256(dataPath, profile.TransferDataHash, token);
     }
 
     private static async Task<bool> IsProfileDtoMetadataIncompleteAsync(
@@ -233,6 +262,11 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
     [DoesNotReturn]
     public void ThrowServerException(string message, Exception? innerException = null)
     {
+        if (innerException?.GetBaseException() is EncryptionSyncException blocked)
+        {
+            _trayIcon.SetStatusString(ServerConstants.StatusName, blocked.Message, true);
+            throw new RemoteServerException(blocked.Message, blocked);
+        }
         SetErrorStatus(message, innerException);
         ExceptionOccurred?.Invoke();
         throw new RemoteServerException(message, innerException);
@@ -242,13 +276,27 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
     {
         try
         {
+            var encrypted = await OpenClipboardAsync(cancellationToken);
+            var profile = encrypted?.Read() ?? await ReadLegacyProfileAsync(cancellationToken);
+            _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.", false);
+            return profile;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            ThrowServerException("Failed to get remote profile", ex);
+            return null!;
+        }
+    }
+
+    private async Task<Profile> ReadLegacyProfileAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
             var profileDto = await _serverAdapter.GetProfileAsync(cancellationToken);
-            if (profileDto == null)
+            if (profileDto is null)
             {
                 return new TextProfile("");
             }
-
-            _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
             return Profile.Create(profileDto);
         }
         catch (Exception ex) when (
@@ -258,24 +306,27 @@ internal class StorageBasedServerHelper(IServiceProvider sp, IServerAdapter serv
         {
             return new TextProfile("");
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            ThrowServerException("Failed to get remote profile", ex);
-            return null!;
-        }
     }
 
     public async Task SetProfileAsync(Profile profile, IProgress<HttpDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         try
         {
-            await _serverAdapter.CleanupTempFilesAsync(cancellationToken);
-            await UploadProfileDataAsync(profile, progress, cancellationToken);
-            var profileDto = await profile.ToProfileDto(cancellationToken);
-            await _serverAdapter.SetProfileAsync(profileDto, cancellationToken);
+            var encrypted = await OpenClipboardAsync(cancellationToken);
+            if (encrypted is null)
+            {
+                await _serverAdapter.CleanupTempFilesAsync(cancellationToken);
+                await UploadProfileDataAsync(profile, progress, cancellationToken);
+                var profileDto = await profile.ToProfileDto(cancellationToken);
+                await _serverAdapter.SetProfileAsync(profileDto, cancellationToken);
+            }
+            else
+            {
+                await encrypted.PublishAsync(profile, _profileEnv.GetPersistentDir(), progress, cancellationToken);
+            }
 
-            _logger.Write($"[PUSH] Profile updated: Type={profileDto.Type} Size={profileDto.Size}");
-            _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.");
+            _logger.Write("[PUSH] Profile metadata updated.");
+            _trayIcon.SetStatusString(ServerConstants.StatusName, "Running.", false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

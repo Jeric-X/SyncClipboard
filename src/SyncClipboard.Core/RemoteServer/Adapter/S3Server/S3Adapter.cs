@@ -13,7 +13,7 @@ using System.Text.Json;
 
 namespace SyncClipboard.Core.RemoteServer.Adapter.S3Server;
 
-public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAdapter, IDisposable
+public sealed class S3Adapter : IServerAdapter<S3Config>, IEncryptedStorageAdapter, IDisposable
 {
     private const string RemoteProfilePath = "SyncClipboard.json";
     private const string RemoteFileFolder = "file";
@@ -93,6 +93,49 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
         }
     }
 
+    bool IEncryptionTarget.RequireEndToEndEncryption => _s3Config.RequireEndToEndEncryption;
+
+    Task<(string? Json, string? Version)> IEncryptedStorageAdapter.ReadStateJsonAsync(CancellationToken token) =>
+        ReadTextWithVersionAsync(IEncryptedStorageAdapter.ModePath, token);
+
+    Task<bool> IEncryptedStorageAdapter.CreateStateAsync(EncryptedState state, CancellationToken token) =>
+        PutConditionalJsonAsync(IEncryptedStorageAdapter.ModePath, state, null, token);
+
+    Task<bool> IEncryptedStorageAdapter.ReplaceStateAsync(EncryptedState state, string version, CancellationToken token) =>
+        PutConditionalJsonAsync(IEncryptedStorageAdapter.ModePath, state, version, token);
+
+    async Task<bool> IEncryptedStorageAdapter.DeleteStateAsync(string version, CancellationToken token)
+    {
+        if (IEncryptedStorageAdapter.StrongETag(version) is not { } tag)
+            return false;
+
+        ValidateConfig();
+        var request = new DeleteObjectRequest
+        {
+            BucketName = _s3Config.BucketName,
+            Key = BuildObjectKey(IEncryptedStorageAdapter.ModePath),
+            IfMatch = tag.Tag
+        };
+        try
+        {
+            var response = await _s3Client.DeleteObjectAsync(request, token);
+            return response.HttpStatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK;
+        }
+        catch (AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchKey" ||
+            ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
+        {
+            return false;
+        }
+    }
+
+    async Task IEncryptedStorageAdapter.DeleteUnusedFileAsync(string name, CancellationToken token)
+    {
+        if (_s3Config.DeletePreviousFilesOnPush)
+        {
+            await _s3Client.DeleteObjectAsync(_s3Config.BucketName, BuildObjectKey(BuildFileObjectPath(name)), token);
+        }
+    }
+
     public async Task<ProfileDto?> GetProfileAsync(CancellationToken cancellationToken = default)
     {
         return (await GetProfileSnapshotAsync(cancellationToken))?.Profile;
@@ -100,23 +143,31 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
 
     public async Task<StorageProfileSnapshot?> GetProfileSnapshotAsync(CancellationToken cancellationToken = default)
     {
+        var (json, version) = await ReadTextWithVersionAsync(RemoteProfilePath, cancellationToken);
+        if (json is null)
+            return null;
+        var profile = JsonSerializer.Deserialize<ProfileDto>(json, JsonSerializerOptions.Web)
+            ?? throw new JsonException($"Invalid JSON object: {RemoteProfilePath}");
+        return new StorageProfileSnapshot(profile, version);
+    }
+
+    private async Task<(string? Json, string? Version)> ReadTextWithVersionAsync(string path, CancellationToken cancellationToken)
+    {
         ValidateConfig();
         try
         {
             var request = new GetObjectRequest
             {
                 BucketName = _s3Config.BucketName,
-                Key = BuildObjectKey(RemoteProfilePath)
+                Key = BuildObjectKey(path)
             };
             using var response = await _s3Client.GetObjectAsync(request, cancellationToken);
             using var reader = new StreamReader(response.ResponseStream);
-            var json = await reader.ReadToEndAsync(cancellationToken);
-            var profile = JsonSerializer.Deserialize<ProfileDto>(json, JsonSerializerOptions.Web);
-            return profile is null ? null : new StorageProfileSnapshot(profile, response.ETag);
+            return (await reader.ReadToEndAsync(cancellationToken), response.ETag);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound || ex.ErrorCode == "NoSuchKey")
         {
-            return null;
+            return (null, null);
         }
     }
 
@@ -146,16 +197,22 @@ public sealed class S3Adapter : IServerAdapter<S3Config>, IStorageBasedServerAda
             return false;
         }
 
-        ValidateConfig();
         profileDto.SyncedAt ??= DateTimeOffset.Now;
-        var json = JsonSerializer.Serialize(profileDto, JsonSerializerOptions.Web);
+        return await PutConditionalJsonAsync(RemoteProfilePath, profileDto, expectedVersion, cancellationToken);
+    }
+
+    private async Task<bool> PutConditionalJsonAsync<T>(
+        string path, T value, string? expectedVersion, CancellationToken cancellationToken)
+    {
+        ValidateConfig();
         var request = new PutObjectRequest
         {
             BucketName = _s3Config.BucketName,
-            Key = BuildObjectKey(RemoteProfilePath),
-            ContentBody = json,
+            Key = BuildObjectKey(path),
+            ContentBody = JsonSerializer.Serialize(value, JsonSerializerOptions.Web),
             ContentType = "application/json; charset=utf-8",
-            IfMatch = expectedVersion
+            IfMatch = expectedVersion,
+            IfNoneMatch = expectedVersion is null ? "*" : null
         };
         ApplyCompatibilityForPut(request);
 

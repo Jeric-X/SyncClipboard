@@ -4,6 +4,7 @@ using NativeNotification.Interface;
 using SyncClipboard.Core.Clipboard;
 using SyncClipboard.Core.Commons;
 using SyncClipboard.Core.Exceptions;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -263,7 +264,7 @@ public class DownloadService : Service
 
     private void SetStopStatus()
     {
-        _trayIcon.SetStatusString(SERVICE_NAME, "Stopped.");
+        _trayIcon.SetStatusString(SERVICE_NAME, "Stopped.", false);
         _logger.Write(LOG_TAG, "Event-driven mode stopped");
     }
 
@@ -307,6 +308,10 @@ public class DownloadService : Service
     {
         switch (e.Status)
         {
+            case PollStatus.EncryptionRequired:
+                _trayIcon.SetStatusString(SERVICE_NAME, e.Message ?? I18n.Strings.EncryptionError, true);
+                break;
+
             case PollStatus.StoppedDueToNetworkIssues:
                 _trayIcon.SetStatusString(SERVICE_NAME, "Unable to query remote clipboard.", true);
                 break;
@@ -414,6 +419,10 @@ public class DownloadService : Service
         {
             await _logger.WriteAsync(LOG_TAG, "Canceled");
             throw;
+        }
+        catch (Exception ex) when (ex.GetBaseException() is EncryptionSyncException blocked)
+        {
+            ReportEncryptionBlock(blocked, _isQuickDownload);
         }
         catch (RemoteServerException ex)
         {
@@ -548,6 +557,13 @@ public class DownloadService : Service
 
     private void QuickDownloadAndPaste() => QuickDownload(true);
 
+    private void ReportEncryptionBlock(EncryptionSyncException blocked, bool notify)
+    {
+        _trayIcon.SetStatusString(SERVICE_NAME, blocked.Message, true);
+        if (notify)
+            _notificationManager.ShowText(I18n.Strings.EncryptionPaused, blocked.Message);
+    }
+
     private async void QuickDownload(bool paste)
     {
         if (!_remoteClipboardServerFactory.HasActiveServer)
@@ -588,6 +604,10 @@ public class DownloadService : Service
                     }
                 });
             }
+        }
+        catch (Exception ex) when (ex.GetBaseException() is EncryptionSyncException blocked)
+        {
+            ReportEncryptionBlock(blocked, notify: true);
         }
         catch (Exception ex)
         {

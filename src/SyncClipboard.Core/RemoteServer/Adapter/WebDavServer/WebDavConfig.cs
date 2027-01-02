@@ -25,6 +25,9 @@ public record WebDavConfig : IAdapterConfig<WebDavConfig>
     [PropertyDisplay("PreciseDelete", Description = "PreciseDeleteDescription")]
     public bool PreciseDelete { get; set; } = false;
 
+    [PropertyDisplay("EnableEndToEndEncryption", Description = "StorageEncryptionHint")]
+    public bool RequireEndToEndEncryption { get; set; }
+
     public string CustomName { get; set; } = string.Empty;
 
     [JsonIgnore]

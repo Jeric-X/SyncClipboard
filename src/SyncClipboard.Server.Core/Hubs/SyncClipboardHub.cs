@@ -11,6 +11,9 @@ public interface ISyncClipboardClient
 {
     Task RemoteProfileChanged(ProfileDto profile);
     Task RemoteHistoryChanged(HistoryRecordDto historyRecordDto);
+    Task EncryptionChanged();
+    Task EncryptedProfileChanged(ProfileDto profile);
+    Task EncryptedHistoryChanged(HistoryRecordDto historyRecordDto);
 }
 
 [SkipRequestLogging]

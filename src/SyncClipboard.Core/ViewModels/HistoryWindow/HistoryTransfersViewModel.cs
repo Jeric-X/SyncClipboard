@@ -28,6 +28,14 @@ public sealed partial class HistoryTransfersViewModel(
     private int activeCount;
     public bool HasActiveTransfers => ActiveCount > 0;
 
+    internal bool ShowEncryptionBlock()
+    {
+        if (!EnableSyncHistory || remoteServerFactory.EncryptionBlockReason is not { } reason)
+            return false;
+        notifications.Show(reason);
+        return true;
+    }
+
     internal void RefreshActiveCount() => ActiveCount = queue.ActiveTaskCount;
 
     internal event Action? SourceChanged;
@@ -75,7 +83,7 @@ public sealed partial class HistoryTransfersViewModel(
     [RelayCommand]
     private async Task DownloadRemoteProfile(HistoryRecordVM vm)
     {
-        if (!CanTransfer)
+        if (!CanTransfer || ShowEncryptionBlock())
             return;
 
         await operations.RunAsync("download remote history record", async operationToken =>
@@ -97,7 +105,7 @@ public sealed partial class HistoryTransfersViewModel(
     [RelayCommand]
     private async Task UploadLocalHistoryAsync(HistoryRecordVM vm)
     {
-        if (!CanTransfer)
+        if (!CanTransfer || ShowEncryptionBlock())
             return;
 
         var record = vm.ToHistoryRecord();

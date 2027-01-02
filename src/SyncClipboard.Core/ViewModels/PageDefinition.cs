@@ -22,6 +22,7 @@ public class PageDefinition(string name, string title, string? fontIcon = null)
     public static readonly PageDefinition NextCloudLogIn = new("NextCloudLogIn", I18n.Strings.UseNextcloud);
     public static readonly PageDefinition AddAccount = new("AddAccount", I18n.Strings.AddAccount);
     public static readonly PageDefinition DefaultAddAccount = new("AccountConfigEdit", I18n.Strings.EditAccountConfig);
+    public static readonly PageDefinition EncryptionSettings = new("EncryptionSettings", I18n.Strings.EndToEndEncryption);
     public static readonly PageDefinition NetworkAccountSwitch = new("NetworkAccountSwitch", I18n.Strings.AutoSwitchAccount);
     public static readonly PageDefinition CurrentNetworkStatus = new("CurrentNetworkStatus", I18n.Strings.CurrentNetworkStatus);
     public static readonly PageDefinition FileSyncFilterSetting =

@@ -1,3 +1,4 @@
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -35,11 +36,13 @@ public class AccountManager
         AccountConfigRegistry.Configurations;
     private readonly ConfigManager _configManager;
     private readonly ILogger _logger;
+    private readonly EncryptionManager _encryption;
 
-    public AccountManager(ConfigManager configManager, ILogger logger)
+    public AccountManager(ConfigManager configManager, ILogger logger, EncryptionManager? encryption = null)
     {
         _configManager = configManager;
         _logger = logger;
+        _encryption = encryption ?? new EncryptionManager(configManager);
 
         OnAccountConfigChanged();
         _configManager.ConfigChanged += OnAccountConfigChanged;
@@ -74,20 +77,14 @@ public class AccountManager
     {
         var registeredType = GetRegisteredType(type) ?? throw new ArgumentException($"Type '{type}' is not registered.", nameof(type));
 
-        var accountsNode = _configManager.GetNode(AccountConfig.SavedAccountsConfigKey) ?? new JsonObject();
-        if (accountsNode[type] is null)
+        var saved = JsonSerializer.SerializeToNode(config, registeredType)!.AsObject();
+        _configManager.UpdateNode(AccountConfig.SavedAccountsConfigKey, accounts =>
         {
-            accountsNode[type] = new JsonObject();
-        }
-        accountsNode[type]![accountId] = JsonSerializer.SerializeToNode(config, registeredType);
-        _configManager.SetNode(AccountConfig.SavedAccountsConfigKey, accountsNode);
-
-        if (accountId == _accountConfig?.AccountId && type == _accountConfig?.AccountType)
-        {
-            _currentAccount = config;
-            var currentConfig = new AccountConfig { AccountId = accountId, AccountType = type };
-            CurrentAccountChanged?.Invoke(currentConfig, config);
-        }
+            accounts[type] ??= new JsonObject();
+            saved[AccountKey.Property] = JsonSerializer.SerializeToNode(AccountKey.Read(accounts[type]![accountId]) ?? AccountKey.Create());
+            accounts[type]![accountId] = saved;
+            return true;
+        }, notify: true);
     }
 
     public string CreateAccountId(string type)
@@ -244,48 +241,38 @@ public class AccountManager
         }
     }
 
-    /// <summary>
-    /// 删除账户配置
-    /// </summary>
-    /// <param name="accountType">账户类型</param>
-    /// <param name="accountId">账户ID</param>
-    /// <returns>是否成功删除</returns>
-    public bool RemoveConfig(string accountType, string accountId)
+    internal bool MayHaveLocalKey(AccountConfig account) => AccountKey.Read(_configManager, account)?.Stored == true;
+
+    public async Task<bool> RemoveConfigAsync(string accountType, string accountId, bool keepLocalKey = false)
     {
+        var account = new AccountConfig { AccountType = accountType, AccountId = accountId };
         try
         {
-            var accountsNode = _configManager.GetNode(AccountConfig.SavedAccountsConfigKey);
-            if (accountsNode is null)
-                return false;
+            if (!keepLocalKey && AccountKey.Read(_configManager, account) is { } key)
+                await _encryption.RemoveAccountKeyAsync(account, key.Id);
 
-            var typeAccounts = accountsNode[accountType];
-            if (typeAccounts is null)
-                return false;
-
-            var typeAccountsObj = typeAccounts.AsObject();
-            if (!typeAccountsObj.ContainsKey(accountId))
-                return false;
-
-            typeAccountsObj.Remove(accountId);
-
-            if (typeAccountsObj.Count == 0)
+            var removed = _configManager.UpdateNode(AccountConfig.SavedAccountsConfigKey, accounts =>
             {
-                accountsNode.AsObject().Remove(accountType);
-            }
+                if (accounts[accountType] is not JsonObject group || group[accountId] is not { } saved)
+                    return false;
 
-            _configManager.SetNode(AccountConfig.SavedAccountsConfigKey, accountsNode);
+                if (!keepLocalKey && AccountKey.Read(saved) is { Stored: true })
+                    return false;
+                group.Remove(accountId);
+                if (group.Count == 0)
+                    accounts.Remove(accountType);
+                return true;
+            }, notify: true);
+            if (!removed)
+                return false;
 
-            if (_accountConfig?.AccountType == accountType && _accountConfig?.AccountId == accountId)
-            {
-                var emptyConfig = new AccountConfig { AccountId = string.Empty, AccountType = string.Empty };
-                SelectAccount(emptyConfig, AccountSelectionOrigin.Deleted);
-            }
-
+            if (_accountConfig == account)
+                SelectAccount(new AccountConfig(), AccountSelectionOrigin.Deleted);
             return true;
         }
         catch (Exception ex)
         {
-            _logger.Write($"Error removing account config: {ex.Message}");
+            _logger.Write($"Could not delete the account and its encryption key: {ex.GetType().Name}");
             return false;
         }
     }

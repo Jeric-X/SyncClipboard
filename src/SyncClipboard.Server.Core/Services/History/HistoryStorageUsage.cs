@@ -193,7 +193,7 @@ internal sealed class HistoryStorageUsage(ServerDbContext db, ILogger? logger, S
     }
 
     public async Task CheckUploadAsync(
-        string userId, Profile profile, string directory, string? path, long extractedBytes, bool addsRecord, CancellationToken token)
+        string userId, Profile? profile, string directory, string? path, long extractedBytes, bool addsRecord, CancellationToken token)
     {
         long moving = 0;
         long delta = 0;

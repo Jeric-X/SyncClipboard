@@ -55,22 +55,8 @@ public class HistorySyncer
             return [];
         }
 
-        var remoteRecords = await FetchRemoteRangeAsync(
-            remoteServer,
-            before,
-            after,
-            types,
-            searchText,
-            starred,
-            pageLimit,
-            null,
-            sortByLastAccessed,
-            token);
-
-        var supportsHistoryTags = await remoteServer.SupportsHistoryTagsAsync(token);
-        var supportsHistoryTitle = await remoteServer.SupportsHistoryTitleAsync(token);
-        var addedRecords = await _historyManager.SyncRemoteHistoryAsync(remoteRecords, supportsHistoryTags, supportsHistoryTitle, token);
-        await DetectOrphanDataAsync(before, after, remoteRecords, types, searchText, starred, token);
+        var addedRecords = await PullRemoteRangeAsync(
+            remoteServer, before, after, types, searchText, starred, pageLimit, null, sortByLastAccessed, token);
         await _historyManager.RemoveDeletedOrMissingLocalRecordsAsync(token);
         await PushLocalRangeAsync(before, after, types, searchText, starred, token);
         return addedRecords;
@@ -83,25 +69,8 @@ public class HistorySyncer
             return;
         }
 
-        var remoteRecords = await FetchRemoteRangeAsync(
-            remoteServer,
-            null,
-            null,
-            ProfileTypeFilter.All,
-            null,
-            null,
-            int.MaxValue,
-            modifiedAfter,
-            false,
-            token);
-
-        var supportsHistoryTags = await remoteServer.SupportsHistoryTagsAsync(token);
-        var supportsHistoryTitle = await remoteServer.SupportsHistoryTitleAsync(token);
-        await _historyManager.SyncRemoteHistoryAsync(remoteRecords, supportsHistoryTags, supportsHistoryTitle, token);
-        if (modifiedAfter is null)
-        {
-            await DetectOrphanDataAsync(null, null, remoteRecords, ProfileTypeFilter.All, null, null, token);
-        }
+        await PullRemoteRangeAsync(
+            remoteServer, null, null, ProfileTypeFilter.All, null, null, int.MaxValue, modifiedAfter, false, token);
         await PushLocalRangeAsync(null, null, ProfileTypeFilter.All, null, null, token);
         await SyncPendingHistoryDataAsync(token);
         await _historyTransferQueue.WaitAllTasks(token);
@@ -214,7 +183,7 @@ public class HistorySyncer
     /// <summary>
     /// 从服务器拉取指定时间范围内的所有历史记录(分页获取)
     /// </summary>
-    private static async Task<List<HistoryRecordDto>> FetchRemoteRangeAsync(
+    private async Task<List<HistoryRecord>> PullRemoteRangeAsync(
         IOfficialSyncServer remoteServer,
         DateTime? before,
         DateTime? after,
@@ -227,10 +196,9 @@ public class HistorySyncer
         CancellationToken token)
     {
         var allRecords = new List<HistoryRecordDto>();
-        var page = 1;
-
-        while (page <= pageLimit && !token.IsCancellationRequested)
+        for (var page = 1; page <= pageLimit; page++)
         {
+            token.ThrowIfCancellationRequested();
             var pageRecords = await remoteServer.GetHistoryAsync(
                 page: page,
                 before: before,
@@ -242,21 +210,19 @@ public class HistorySyncer
                 sortByLastAccessed: sortByLastAccessed,
                 token: token);
 
-            if (!pageRecords.Any())
-            {
-                break;
-            }
-
+            var previousCount = allRecords.Count;
             allRecords.AddRange(pageRecords);
-            page++;
-
-            // 如果返回少于一页的数据，说明已到末尾
-            if (pageRecords.Count() < 50) // 假设页大小为50
-            {
+            if (allRecords.Count - previousCount < HistoryQueryDto.PageSize)
                 break;
-            }
         }
-        return allRecords;
+
+        var supportsHistoryTags = await remoteServer.SupportsHistoryTagsAsync(token);
+        var supportsHistoryTitle = await remoteServer.SupportsHistoryTitleAsync(token);
+        token.ThrowIfCancellationRequested();
+        var added = await _historyManager.SyncRemoteHistoryAsync(allRecords, supportsHistoryTags, supportsHistoryTitle, token);
+        if (modifiedAfter is null)
+            await DetectOrphanDataAsync(before, after, allRecords, types, searchText, starred, token);
+        return added;
     }
 
     /// <summary>
@@ -377,7 +343,7 @@ public class HistorySyncer
     {
         try
         {
-            if (record.SyncStatus == HistorySyncStatus.NeedSync)
+            if (record.SyncStatus == HistorySyncStatus.NeedSync && _remoteServerFactory.EncryptionBlockReason == null)
             {
                 await SyncOneAsync(record, _syncSession.Token);
             }
@@ -393,7 +359,7 @@ public class HistorySyncer
     {
         try
         {
-            if (record.SyncStatus != HistorySyncStatus.LocalOnly)
+            if (record.SyncStatus != HistorySyncStatus.LocalOnly || _remoteServerFactory.EncryptionBlockReason != null)
                 return;
             var runtimeHistoryConfig = _runtimeConfig.GetConfig<RuntimeHistoryConfig>();
             if (runtimeHistoryConfig.EnableSyncHistory is false)
@@ -433,7 +399,7 @@ public class HistorySyncer
     {
         try
         {
-            if (record.SyncStatus == HistorySyncStatus.NeedSync)
+            if (record.SyncStatus == HistorySyncStatus.NeedSync && _remoteServerFactory.EncryptionBlockReason == null)
             {
                 try
                 {

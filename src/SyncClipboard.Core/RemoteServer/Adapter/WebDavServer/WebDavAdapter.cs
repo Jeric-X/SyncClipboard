@@ -7,7 +7,7 @@ using System.Net;
 
 namespace SyncClipboard.Core.RemoteServer.Adapter.WebDavServer;
 
-public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedServerAdapter, IDisposable
+public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IEncryptedStorageAdapter, IDisposable
 {
     #region constants
     private const string RemoteProfilePath = "SyncClipboard.json";
@@ -77,6 +77,38 @@ public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedS
         await _webDav.CreateDirectory(RemoteFileFolder, cancellationToken);
     }
 
+    bool IEncryptionTarget.RequireEndToEndEncryption => _webDavConfig.RequireEndToEndEncryption;
+
+    async Task<(string? Json, string? Version)> IEncryptedStorageAdapter.ReadStateJsonAsync(CancellationToken token)
+    {
+        try
+        {
+            return await _webDav.GetTextWithVersion(IEncryptedStorageAdapter.ModePath, token);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return (null, null);
+        }
+    }
+
+    Task<bool> IEncryptedStorageAdapter.CreateStateAsync(EncryptedState state, CancellationToken token) =>
+        _webDav.PutJsonIfAbsent(IEncryptedStorageAdapter.ModePath, state, token);
+
+    Task<bool> IEncryptedStorageAdapter.ReplaceStateAsync(EncryptedState state, string version, CancellationToken token) =>
+        _webDav.PutJsonIfVersion(IEncryptedStorageAdapter.ModePath, state, version, token);
+
+    Task<bool> IEncryptedStorageAdapter.DeleteStateAsync(string version, CancellationToken token) =>
+        IEncryptedStorageAdapter.StrongETag(version) is { } tag
+            ? _webDav.DeleteIfVersion(IEncryptedStorageAdapter.ModePath, tag, token)
+            : Task.FromResult(false);
+
+    Task IEncryptedStorageAdapter.DeleteUnusedFileAsync(string name, CancellationToken token)
+    {
+        return _webDavConfig.DeletePreviousFilesOnPush
+            ? _webDav.Delete(BuildRemoteFilePath(name), token)
+            : Task.CompletedTask;
+    }
+
     public async Task<ProfileDto?> GetProfileAsync(CancellationToken cancellationToken = default)
     {
         var profileDto = await _webDav.GetJson<ProfileDto>(RemoteProfilePath, cancellationToken);
@@ -85,10 +117,15 @@ public sealed class WebDavAdapter : IServerAdapter<WebDavConfig>, IStorageBasedS
 
     public async Task<StorageProfileSnapshot?> GetProfileSnapshotAsync(CancellationToken cancellationToken = default)
     {
-        var (profileDto, version) = await _webDav.GetJsonWithVersion<ProfileDto>(
-            RemoteProfilePath,
-            cancellationToken);
-        return profileDto is null ? null : new StorageProfileSnapshot(profileDto, version);
+        try
+        {
+            var (profileDto, version) = await _webDav.GetJsonWithVersion<ProfileDto>(RemoteProfilePath, cancellationToken);
+            return new StorageProfileSnapshot(profileDto ?? throw new InvalidDataException("Empty profile."), version);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
     }
 
     public async Task SetProfileAsync(ProfileDto profileDto, CancellationToken cancellationToken = default)

@@ -39,6 +39,8 @@
     <PackageReference Include="Magick.NET-Q16-AnyCPU" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="libsodium" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="AWSSDK.S3" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />

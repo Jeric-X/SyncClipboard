@@ -4,6 +4,9 @@ namespace SyncClipboard.Server.Core.Models;
 
 public class ServerCapabilitiesDto
 {
+    [JsonPropertyName("encryption")]
+    public EncryptionMode? Encryption { get; init; }
+
     [JsonPropertyName("historySync")]
     public bool HistorySync { get; init; }
 

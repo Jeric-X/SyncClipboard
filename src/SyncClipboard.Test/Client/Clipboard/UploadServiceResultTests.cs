@@ -1,6 +1,8 @@
 using Moq;
 using NativeNotification.Interface;
 using SyncClipboard.Core.Clipboard;
+using SyncClipboard.Core.Encryption;
+using SyncClipboard.Core.Exceptions;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
@@ -33,6 +35,25 @@ public class UploadServiceResultTests
         fixture.VerifyWrites(1);
         var messages = fixture.Logger.Invocations.SelectMany(call => call.Arguments).OfType<string>();
         Assert.DoesNotContain(text, string.Join('\n', messages));
+    }
+
+    [TestMethod]
+    public async Task LockedAccount_ReportsUnlockStepWithoutRetryingOrNotifyingForEveryCopy()
+    {
+        var fixture = new Fixture();
+        var blocked = new EncryptionSyncException(EncryptionStatus.Locked, storage: false);
+        fixture.Server.Setup(server => server.GetProfileAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RemoteServerException("Profile unavailable", blocked));
+
+        var result = await fixture.RunAsync(TestContext.CancellationTokenSource.Token, notifyFailure: true);
+
+        Assert.IsFalse(result.Success);
+        Assert.AreEqual(SyncClipboard.Core.I18n.Strings.EncryptionLockedPaused, result.Reason);
+        fixture.Server.Verify(server => server.GetProfileAsync(It.IsAny<CancellationToken>()), Times.Once);
+        fixture.VerifyWrites(0);
+        fixture.AssertCachesUnchanged();
+        Assert.IsFalse(fixture.Notifications.Invocations.Any(invocation => invocation.Method.Name == "Show"));
+        Assert.AreEqual(fixture.StartCount, fixture.StopCount);
     }
 
     [TestMethod]

@@ -4,6 +4,7 @@ using SyncClipboard.Core.Models;
 using SyncClipboard.Core.Models.UserConfigs;
 using SyncClipboard.Core.Utilities.History;
 using SyncClipboard.Core.RemoteServer;
+using SyncClipboard.Core.Encryption;
 using SyncClipboard.Core.Interfaces;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Core.Utilities.Runner;
@@ -165,6 +166,10 @@ public class HistoryService : ClipboardHander
         try
         {
             await syncingTask;
+        }
+        catch (Exception ex) when (ex.GetBaseException() is EncryptionSyncException blocked)
+        {
+            trayIcon.SetStatusString(SERVICE_NAME, blocked.Message, error: true);
         }
         catch (Exception ex)
         {

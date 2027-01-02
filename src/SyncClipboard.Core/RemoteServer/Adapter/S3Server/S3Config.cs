@@ -34,6 +34,9 @@ public record S3Config : IAdapterConfig<S3Config>
     [PropertyDisplay("DeleteServerTemporaryFileAutoly", Description = "DeletePreviousFilesDescription")]
     public bool DeletePreviousFilesOnPush { get; set; } = true;
 
+    [PropertyDisplay("EnableEndToEndEncryption", Description = "StorageEncryptionHint")]
+    public bool RequireEndToEndEncryption { get; set; }
+
     public string CustomName { get; set; } = string.Empty;
 
     [JsonIgnore]

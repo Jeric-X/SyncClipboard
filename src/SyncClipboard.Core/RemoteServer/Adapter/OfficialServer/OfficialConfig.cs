@@ -22,6 +22,9 @@ public record OfficialConfig : IAdapterConfig<OfficialConfig>
     [PropertyDisplay("DeleteServerTemporaryFileAutoly", Description = "DeletePreviousFilesDescription")]
     public bool DeletePreviousFilesOnPush { get; set; } = true;
 
+    [PropertyDisplay("EnableEndToEndEncryption", Description = "OfficialEncryptionHint")]
+    public bool RequireEndToEndEncryption { get; set; }
+
     public string CustomName { get; set; } = string.Empty;
 
     [JsonIgnore]

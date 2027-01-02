@@ -16,6 +16,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 [ApiController]
 [Route("api/history")]
 [Authorize]
+[SyncRequest]
 [Tags("SyncClipboard")]
 public class HistoryController(HistoryService historyService) : ControllerBase
 {
@@ -102,8 +103,6 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         if (query.Page < 1)
             query.Page = 1;
 
-        const int PAGE_SIZE = 50;
-
         DateTime? beforeDt = query.Before?.UtcDateTime;
         DateTime? afterDt = query.After?.UtcDateTime;
 
@@ -111,6 +110,9 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         {
             return BadRequest("after must be less than before");
         }
+
+        if (_historyService.Mode.Enabled && (!string.IsNullOrEmpty(query.SearchText) || query.Tags is { Length: > 0 }))
+            return BadRequest("Search encrypted content locally.");
 
         try
         {
@@ -126,7 +128,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
         var list = await _historyService.GetListAsync(
             User.GetUserId(),
             query.Page,
-            PAGE_SIZE,
+            HistoryQueryDto.PageSize,
             beforeDt,
             afterDt,
             query.Types,
@@ -152,7 +154,7 @@ public class HistoryController(HistoryService historyService) : ControllerBase
     /// <summary>
     /// POST api/history
     /// 使用 multipart/form-data 流式传输文件和元数据。
-    /// 请求头：X-SyncClipboard-Transfer-Data-Hash（存在 data 时可选，用于声明文件 SHA-256）。
+    /// X-SyncClipboard-Transfer-Data-Hash 声明实际传输的附件 SHA-256。明文附件可选，密文附件必填。
     /// Form 字段：hash, type, createTime, lastModified, starred, pinned, version, isDeleted, text, size, tags, title, data
     /// tags 为可选的 JSON 字符串数组；省略或 null 保留已有标签，[] 清空标签。
     /// data 字段为可选的二进制文件数据。
@@ -352,23 +354,16 @@ public class HistoryController(HistoryService historyService) : ControllerBase
 
         try
         {
-            if (dto.Tags is not null)
-                dto.Tags = HistoryTags.Normalize(dto.Tags);
-            dto.Title = HistoryTitles.Normalize(dto.Title);
-        }
-        catch (ArgumentException ex)
-        {
-            return BadRequest(ex.Message);
-        }
-
-        try
-        {
             var (updated, server) = await _historyService.Update(User.GetUserId(), type, hash, dto, token);
             if (updated is null)
                 return NotFound();
 
             var payload = server?.ToUpdateDto();
             return updated.Value ? Ok(payload) : Conflict(payload);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ex.Message);
         }
         catch (HistoryQuotaException ex)
         {
