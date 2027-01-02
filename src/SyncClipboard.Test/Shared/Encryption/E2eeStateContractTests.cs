@@ -5,16 +5,16 @@ using SyncClipboard.Shared;
 namespace SyncClipboard.Test.Shared.Encryption;
 
 [TestClass]
-public sealed class EncryptionModeContractTests
+public sealed class E2eeStateContractTests
 {
     private const string Salt = "AAECAwQFBgcICQoLDA0ODw==";
     private static readonly string Check = "sc1." + Convert.ToBase64String(new byte[55]);
 
     [TestMethod]
-    public void Mode_RejectsMissingEnabled()
+    public void State_RejectsMissingEnabled()
     {
         Assert.ThrowsExactly<JsonException>(() =>
-            JsonSerializer.Deserialize<EncryptionMode>("""{"version":1}""", JsonSerializerOptions.Web));
+            JsonSerializer.Deserialize<E2eeState>("""{"version":1}""", JsonSerializerOptions.Web));
     }
 
     [TestMethod]
@@ -22,39 +22,39 @@ public sealed class EncryptionModeContractTests
     [DataRow(true, false)]
     [DataRow(true, true)]
     [DataRow(false, true)]
-    public void ModeWithoutVerifier_PreservesExplicitState(bool enabled, bool pending)
+    public void StateWithoutVerifier_PreservesEnabledAndPending(bool enabled, bool pending)
     {
         var json = JsonSerializer.SerializeToElement(new { enabled, pending });
-        var mode = json.Deserialize<EncryptionMode>(JsonSerializerOptions.Web);
-        Assert.IsNotNull(mode);
-        Assert.AreEqual(new EncryptionMode(enabled, Pending: pending), mode);
-        Assert.IsTrue(mode.HasValidParameters());
+        var state = json.Deserialize<E2eeState>(JsonSerializerOptions.Web);
+        Assert.IsNotNull(state);
+        Assert.AreEqual(new E2eeState(enabled, Pending: pending), state);
+        Assert.IsTrue(state.HasValidParameters());
     }
 
     [TestMethod]
-    public void InitializedMode_RoundTripsParameters()
+    public void InitializedState_RoundTripsParameters()
     {
-        var mode = new EncryptionMode(true, Check, Salt: Salt);
-        var parameters = JsonSerializer.SerializeToElement(mode, JsonSerializerOptions.Web);
+        var state = new E2eeState(true, Check, Salt: Salt);
+        var parameters = JsonSerializer.SerializeToElement(state, JsonSerializerOptions.Web);
         Assert.IsTrue(parameters.GetProperty("enabled").GetBoolean());
         Assert.AreEqual(1, parameters.GetProperty("version").GetInt32());
         Assert.AreEqual(Salt, parameters.GetProperty("salt").GetString());
         Assert.AreEqual(Check, parameters.GetProperty("check").GetString());
 
-        var restored = parameters.Deserialize<EncryptionMode>(JsonSerializerOptions.Web);
+        var restored = parameters.Deserialize<E2eeState>(JsonSerializerOptions.Web);
         Assert.IsNotNull(restored);
-        Assert.AreEqual(mode, restored);
+        Assert.AreEqual(state, restored);
         Assert.IsTrue(restored.HasValidParameters());
-        Assert.IsTrue(EncryptionMode.IsValidCheck(restored.Check));
+        Assert.IsTrue(E2eeState.IsValidCheck(restored.Check));
     }
 
     [TestMethod]
     public void Parameters_RejectUnsupportedVersionOrInconsistentVerifier()
     {
-        Assert.IsFalse(new EncryptionMode(Version: 2).HasValidParameters());
-        Assert.IsFalse(new EncryptionMode(false, Check, Salt: Salt).HasValidParameters());
-        Assert.IsFalse(new EncryptionMode(true, Check).HasValidParameters());
-        Assert.IsFalse(new EncryptionMode(true, Salt: Salt).HasValidParameters());
+        Assert.IsFalse(new E2eeState(Version: 2).HasValidParameters());
+        Assert.IsFalse(new E2eeState(false, Check, Salt: Salt).HasValidParameters());
+        Assert.IsFalse(new E2eeState(true, Check).HasValidParameters());
+        Assert.IsFalse(new E2eeState(true, Salt: Salt).HasValidParameters());
     }
 
     [TestMethod]
@@ -63,15 +63,15 @@ public sealed class EncryptionModeContractTests
     [DataRow("AAECAwQFBgcICQoLDA0ODx==")]
     public void Parameters_RejectIncorrectLengthOrNonCanonicalSalt(string salt)
     {
-        Assert.IsFalse(new EncryptionMode(true, Check, Salt: salt).HasValidParameters());
+        Assert.IsFalse(new E2eeState(true, Check, Salt: salt).HasValidParameters());
     }
 
     [TestMethod]
     public void DamagedCheck_IsDistinguishableFromInvalidParameters()
     {
-        var mode = new EncryptionMode(true, Check[..^4], Salt: Salt);
-        Assert.IsTrue(mode.HasValidParameters());
-        Assert.IsFalse(EncryptionMode.IsValidCheck(mode.Check));
+        var state = new E2eeState(true, Check[..^4], Salt: Salt);
+        Assert.IsTrue(state.HasValidParameters());
+        Assert.IsFalse(E2eeState.IsValidCheck(state.Check));
     }
 
     [TestMethod]

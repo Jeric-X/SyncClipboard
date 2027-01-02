@@ -6,9 +6,9 @@ namespace SyncClipboard.Server.Core.Models;
 internal static class EncryptedPayload
 {
     internal static bool IsCiphertext(string? value) =>
-        value is not null && value.StartsWith(EncryptionMode.MessagePrefix, StringComparison.Ordinal)
-        && System.Buffers.Text.Base64.IsValid(value.AsSpan(EncryptionMode.MessagePrefix.Length), out var length) && length >= 40
-        && !value.AsSpan(EncryptionMode.MessagePrefix.Length).ContainsAny(" \n\r\t");
+        value is not null && value.StartsWith(E2eeState.MessagePrefix, StringComparison.Ordinal)
+        && System.Buffers.Text.Base64.IsValid(value.AsSpan(E2eeState.MessagePrefix.Length), out var length) && length >= 40
+        && !value.AsSpan(E2eeState.MessagePrefix.Length).ContainsAny(" \n\r\t");
 
     internal static bool IsValidId(ProfileType type, string hash) =>
         type is ProfileType.Text or ProfileType.Image or ProfileType.File or ProfileType.Group

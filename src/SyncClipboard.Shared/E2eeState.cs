@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace SyncClipboard.Shared;
 
 /// <summary>Public parameters of one sync destination. Check is an authenticated, non-secret marker.</summary>
-public sealed record EncryptionMode(
+public sealed record E2eeState(
     [property: JsonRequired] bool Enabled = false,
     string? Check = null, int Version = 1, bool Pending = false, string? Salt = null)
 {
@@ -28,5 +28,5 @@ public sealed record EncryptionMode(
             && length == size && value.SequenceEqual(Convert.ToBase64String(bytes));
     }
 
-    public const string EncryptedHeader = "X-SyncClipboard-Encrypted";
+    public const string HeaderName = "X-SyncClipboard-E2EE";
 }
