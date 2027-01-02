@@ -5,12 +5,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Log;
+using SyncClipboard.Server.Core.Swagger;
 using System.Security.Claims;
 using System.Text;
 
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
+[Tags(ApiTags.Session)]
+[Route("api/session")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class AccountController(DatabaseCredentialChecker credentials,
     IOptionsMonitor<CookieAuthenticationOptions> options) : ControllerBase
@@ -25,7 +28,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
 
     // A previous cookie is read only to replace that session. Its revocation must not abort this login.
     [ChangesCredentials]
-    [HttpPost("api/session")]
+    [HttpPost]
     [Consumes("application/json")]
     [RequestSizeLimit(256 * 1024)]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken token)
@@ -71,7 +74,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
     }
 
     [Authorize(Policy = WebAuthentication.Session)]
-    [HttpDelete("api/session")]
+    [HttpDelete]
     public async Task<IActionResult> Logout()
     {
         credentials.EndWebSession(User.GetUserId(), User.FindFirstValue(ClaimTypes.Sid)!);
@@ -80,7 +83,7 @@ public class AccountController(DatabaseCredentialChecker credentials,
     }
 
     [Authorize(Policy = WebAuthentication.Session)]
-    [HttpGet("api/account")]
+    [HttpGet]
     public IActionResult Account()
     {
         Response.Headers[WebAuthentication.SessionMarker] = User.FindFirstValue(WebAuthentication.SessionMarker);

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openPage, origin, restoreCachedPage, signedIn, success, unauthorized } from '../browser.mjs'
+import {
+  openPage,
+  origin,
+  restoreCachedPage,
+  routeOnce,
+  signedIn,
+  success,
+  unauthorized,
+  waitForSession,
+} from '../browser.mjs'
 
 const defaults = {
   maxSavedHistoryCount: 1000,
@@ -16,8 +25,8 @@ async function selectUnit(page, label) {
 
 async function historyPage(t, respond) {
   const page = await openPage(t, (method, path, data) => {
-    if (path === '/api/account') return signedIn
-    if (path === '/api/account/history-settings') return respond(method, data)
+    if (method === 'GET' && path === '/api/session') return signedIn
+    if (path === '/api/history/settings') return respond(method, data)
     return { status: 404 }
   })
   await page.goto(origin + 'settings')
@@ -143,7 +152,7 @@ test('Undo reloads the committed settings after a lost save response', async t =
   const { page, count, save, undo } = await historyPage(t, () => ({ json: stored }))
   await count.fill('2')
   await page.route(
-    '**/api/account/history-settings',
+    '**/api/history/settings',
     route => {
       stored = route.request().postDataJSON()
       return route.abort()
@@ -168,7 +177,7 @@ test('Undo after a timed-out save allows retrying a failed reload', { timeout: 1
   await count.fill('5')
   await page.clock.install()
   const pending = Promise.withResolvers()
-  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await page.route('**/api/history/settings', route => pending.resolve(route), { times: 1 })
   await save.click()
   const write = await pending.promise
   await page.clock.fastForward(60000)
@@ -194,7 +203,7 @@ test('Signing out cancels an unfinished history load', { timeout: 15000 }, async
     return active ? signedIn : unauthorized
   })
   const pending = Promise.withResolvers()
-  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await page.route('**/api/history/settings', route => pending.resolve(route), { times: 1 })
   await page.goto(origin + 'settings/history')
   const read = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', request => request === read.request())
@@ -211,7 +220,7 @@ test('A failed sign-out during a history save keeps the draft and rechecks the i
   const { page, count, save, undo } = await historyPage(t, () => ({ json: stored }))
   await count.fill('27')
   const pending = Promise.withResolvers()
-  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await page.route('**/api/history/settings', route => pending.resolve(route), { times: 1 })
   await save.click()
   const write = await pending.promise
   stored = write.request().postDataJSON()
@@ -272,7 +281,7 @@ test(
     })
 
     const signOut = Promise.withResolvers()
-    await page.route('**/api/session', route => signOut.resolve(route), { times: 1 })
+    await routeOnce(page, 'DELETE', '**/api/session', route => signOut.resolve(route))
     await page.getByRole('button', { name: 'Sign out' }).click()
     const logout = await signOut.promise
     await account.click()
@@ -281,7 +290,7 @@ test(
     await page.getByText(/Could not sign out/).waitFor()
 
     const pending = Promise.withResolvers()
-    await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+    await page.route('**/api/history/settings', route => pending.resolve(route), { times: 1 })
     await save.click()
     const write = await pending.promise
     assert.equal(await save.getAttribute('aria-busy'), 'true')
@@ -330,7 +339,7 @@ test('Cache restoration cancels a pending save and reloads server values', { tim
   const { page, count, save } = await historyPage(t, () => ({ json: stored }))
   await count.fill('27')
   const pending = Promise.withResolvers()
-  await page.route('**/api/account/history-settings', route => pending.resolve(route), { times: 1 })
+  await page.route('**/api/history/settings', route => pending.resolve(route), { times: 1 })
   await save.click()
   const write = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', request => request === write.request())
@@ -347,7 +356,7 @@ test('Revocation during save returns to sign-in even with unsaved changes', asyn
   const page = await openPage(t, (method, path) => {
     if (method === 'PUT') active = false
     if (!active) return unauthorized
-    return path === '/api/account' ? signedIn : { json: defaults }
+    return method === 'GET' && path === '/api/session' ? signedIn : { json: defaults }
   })
   await page.goto(origin + 'settings/history')
   await page.getByLabel('Record limit').fill('7')
@@ -367,7 +376,7 @@ test('Settings navigation keeps the shared controls while rechecking the session
   const navigation = await page.getByRole('navigation').elementHandle()
   const signOut = await page.getByRole('button', { name: 'Sign out' }).elementHandle()
   const pending = Promise.withResolvers()
-  await page.route('**/api/account', route => pending.resolve(route), { times: 1 })
+  await routeOnce(page, 'GET', '**/api/session', route => pending.resolve(route))
   await page.getByRole('link', { name: 'Account and security' }).click()
   const check = await pending.promise
   assert(await navigation.isVisible())
@@ -395,7 +404,7 @@ test('An old tab cannot replay a history draft after switching sign-ins', async 
   assert.equal((await write).headers()['x-syncclipboard-session'], 'login-one')
   await page.getByText(/sign-in has changed/).waitFor()
   assert.equal(await count.count(), 0)
-  await page.route('**/api/account', route =>
+  await routeOnce(page, 'GET', '**/api/session', route =>
     route.fulfill({
       json: { ...signedIn.json, userName: 'other' },
       headers: { 'X-SyncClipboard-Session': 'login-two' },
@@ -411,13 +420,13 @@ test('Returning to a tab preserves drafts only for the same sign-in', async t =>
   const { page, count } = await historyPage(t, () => ({ json: defaults }))
   await count.fill('321')
   async function resume() {
-    const checked = page.waitForResponse('**/api/account')
+    const checked = waitForSession(page)
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     return checked
   }
   await resume()
   assert.equal(await count.inputValue(), '321')
-  await page.route('**/api/account', route =>
+  await routeOnce(page, 'GET', '**/api/session', route =>
     route.fulfill({ status: 409, json: { code: 'session_changed' } }),
   )
   const response = await resume()

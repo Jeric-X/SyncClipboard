@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openPage, origin, restoreCachedPage, signedIn, success, unauthorized } from '../browser.mjs'
+import {
+  openPage,
+  origin,
+  restoreCachedPage,
+  routeOnce,
+  signedIn,
+  success,
+  unauthorized,
+} from '../browser.mjs'
 
-const users = '/api/admin/users'
+const users = '/api/users'
 const owner = {
   ...signedIn.json,
   isOwner: true,
@@ -15,9 +23,9 @@ const button = (root, name) => root.getByRole('button', { name, exact: true })
 
 async function visit(t, respond, account = () => ({ json: owner })) {
   const page = await openPage(t, (method, path, body) => {
-    if (path === '/api/account') return account()
+    if (method === 'GET' && path === '/api/session') return account()
+    if (path.endsWith('/storage')) return { status: 503 }
     if (path.startsWith(users)) return respond(method, path, body)
-    if (path.startsWith('/api/admin/storage/users/')) return { status: 503 }
     return { status: 404 }
   })
   await page.goto(origin + 'admin/users')
@@ -102,7 +110,7 @@ test('Disable, enable and deletion use the confirmed version and track cleanup t
   let member = user
   let deletes = 0
   let failed = false
-  const page = await visit(t, (method, path) => {
+  const page = await visit(t, (method, path, body) => {
     if (method === 'GET') {
       if (failed) member = { ...member, deletionFailed: true }
       return { json: member ? [owner, member] : [owner] }
@@ -113,16 +121,15 @@ test('Disable, enable and deletion use the confirmed version and track cleanup t
       member = deletes === 1 ? { ...member, state: 'deleting' } : null
       return { status: 202 }
     }
-    if (method !== 'POST') return { status: 400 }
-    member = {
-      ...member,
-      state: path.endsWith('/disable') ? 'disabled' : 'enabled',
-      revision: 'c'.repeat(32),
-    }
+    if (method !== 'PATCH' || path !== users + '/member') return { status: 400 }
+    assert.deepEqual(body, { state: member.state === 'enabled' ? 'disabled' : 'enabled' })
+    member = { ...member, state: body.state, revision: 'c'.repeat(32) }
     return success
   })
   await confirm(page, 'Disable', 'Cancel')
+  const patch = page.waitForRequest(r => r.method() === 'PATCH')
   await confirm(page, 'Disable')
+  assert.equal((await patch).headers()['if-match'], '"' + user.revision + '"')
   await confirm(page, 'Enable')
   await confirm(page, 'Disable')
   const request = page.waitForRequest(r => r.method() === 'DELETE')
@@ -170,7 +177,7 @@ test('Leaving cancels old reads and a revoked session cannot retain the list', a
   )
   await page.getByText(user.userName).waitFor()
   const pending = Promise.withResolvers()
-  await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
+  await page.route('**/api/users', route => pending.resolve(route), { times: 1 })
   await page.reload({ waitUntil: 'domcontentloaded' })
   const read = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', r => r === read.request())
@@ -236,8 +243,8 @@ test(
     await page.getByText('member-1').waitFor()
     const pending = Promise.withResolvers()
     const logout = Promise.withResolvers()
-    await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
-    await page.route('**/api/session', route => logout.resolve(route), { times: 1 })
+    await page.route('**/api/users', route => pending.resolve(route), { times: 1 })
+    await routeOnce(page, 'DELETE', '**/api/session', route => logout.resolve(route))
     await page.reload({ waitUntil: 'domcontentloaded' })
     const read = await pending.promise
     const cancelled = page.waitForEvent('requestfailed', r => r === read.request())
@@ -262,7 +269,7 @@ test('A lost sign-out response with an invalidated session returns to login with
     () => (active ? { json: owner } : unauthorized),
   )
   await page.getByText(user.userName).waitFor()
-  await page.route('**/api/session', route => {
+  await routeOnce(page, 'DELETE', '**/api/session', route => {
     active = false
     return route.abort()
   })
@@ -352,21 +359,21 @@ test('Account IDs distinguish visually identical usernames in the list and confi
 test('A dropped or timed-out list update keeps existing users but revoked access clears them', async t => {
   const deleting = { ...user, state: 'deleting' }
   let list = { json: [owner, deleting] }
-  const page = await openPage(t, (_, path) => {
-    if (path === '/api/account') return { json: owner }
+  const page = await openPage(t, (method, path) => {
+    if (method === 'GET' && path === '/api/session') return { json: owner }
     if (path === users) return list
     return { status: 503 }
   })
   await page.clock.install()
   await page.goto(origin + 'admin/users')
   await page.getByText('Deleting…').waitFor()
-  await page.route('**/api/admin/users', route => route.abort(), { times: 1 })
+  await page.route('**/api/users', route => route.abort(), { times: 1 })
   await page.clock.fastForward(3000)
   await page.getByText(/Could not update users/).waitFor()
   assert(await page.getByText(user.userName).isVisible())
 
   const pending = Promise.withResolvers()
-  await page.route('**/api/admin/users', route => pending.resolve(route), { times: 1 })
+  await page.route('**/api/users', route => pending.resolve(route), { times: 1 })
   await page.clock.fastForward(3000)
   const read = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', request => request === read.request())

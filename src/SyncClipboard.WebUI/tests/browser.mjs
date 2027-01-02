@@ -38,7 +38,8 @@ async function openPage(t, respond) {
     }
     const path = new URL(request.url()).pathname
     const response = await respond(request.method(), path, request.postDataJSON())
-    return route.fulfill(path === '/api/account' ? { headers: sessionHeaders, ...response } : response)
+    const session = request.method() === 'GET' && path === '/api/session'
+    return route.fulfill(session ? { headers: sessionHeaders, ...response } : response)
   })
   return page
 }
@@ -48,8 +49,24 @@ const signedIn = { headers: sessionHeaders, json: { userName: 'owner', passwordC
 const unauthorized = { status: 401 }
 const success = { status: 204 }
 
+// Playwright's times option counts every method on a shared URL.
+async function routeOnce(page, method, endpoint, handle) {
+  async function intercept(route) {
+    if (route.request().method() !== method) return route.fallback()
+    await page.unroute(endpoint, intercept)
+    return handle(route)
+  }
+  await page.route(endpoint, intercept)
+}
+
+function waitForSession(page) {
+  return page.waitForResponse(
+    response => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/session',
+  )
+}
+
 async function restoreCachedPage(page) {
-  const checked = page.waitForResponse('**/api/account')
+  const checked = waitForSession(page)
   await page.evaluate(() => {
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
@@ -57,4 +74,4 @@ async function restoreCachedPage(page) {
   await checked
 }
 
-export { openPage, origin, restoreCachedPage, signedIn, success, unauthorized }
+export { openPage, origin, restoreCachedPage, routeOnce, signedIn, success, unauthorized, waitForSession }

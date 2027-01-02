@@ -11,7 +11,7 @@ namespace SyncClipboard.Test.Server.Authentication;
 
 internal sealed class PasswordRecoveryScenario(AuthenticationTestHost host, CancellationToken token)
 {
-    private const string Settings = "/api/account/history-settings";
+    private const string Settings = "/api/history/settings";
     private const string Clipboard = "/SyncClipboard.json";
     private const string Attachment = "/file/saved.txt";
 
@@ -89,7 +89,7 @@ internal sealed class PasswordRecoveryScenario(AuthenticationTestHost host, Canc
         client.DefaultRequestHeaders.Authorization = null;
 
         var change = new { userName = "recovered", newPassword = "changed" };
-        using var changed = await client.PutAsJsonAsync("/api/account/initial-credentials", change, token);
+        using var changed = await client.PutAsJsonAsync("/api/credentials/initial", change, token);
         Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
         using var again = await client.PostAsJsonAsync("/api/session", new { change.userName, password = change.newPassword }, token);
         Assert.AreEqual(HttpStatusCode.NoContent, again.StatusCode);

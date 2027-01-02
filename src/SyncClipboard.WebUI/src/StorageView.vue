@@ -42,7 +42,11 @@ if (page.aborted) panel.abort()
 else page.addEventListener('abort', () => panel.abort(), { signal })
 onBeforeUnmount(() => panel.abort())
 const server = useRoute().meta.owner === true && !target
-const path = target ? 'admin/storage/users/' + encodeURIComponent(target.userId) : 'account/storage'
+const path = target
+  ? `users/${encodeURIComponent(target.userId)}/storage`
+  : server
+    ? 'server/storage'
+    : 'storage'
 const instance = shallowRef<Instance>()
 const personal = shallowRef<Personal>()
 const loading = ref(false)
@@ -92,7 +96,7 @@ function validLimits(limits?: Limits) {
 }
 
 async function refresh() {
-  const response = await request(signal, server ? 'admin/storage' : path)
+  const response = await request(signal, path)
   if (signal.aborted) return
   check(response.status)
   if (!validUsage(response.data?.usage)) return check(500)
@@ -312,8 +316,7 @@ const changes = computed(() => {
 })
 
 function save() {
-  if (changes.value?.modified)
-    void write('PUT', server ? 'admin/storage/limits' : path, changes.value.body, target?.revision)
+  if (changes.value?.modified) void write('PUT', path + '/limits', changes.value.body, target?.revision)
 }
 
 function recalculate() {

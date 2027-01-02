@@ -39,7 +39,7 @@ public class OfficialAdapterAuthenticationTests
             using var login = await browser.PostAsJsonAsync("/api/session", new { userName, password }, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, login.StatusCode);
             var change = new { userName = newName, newPassword };
-            using var response = await browser.PutAsJsonAsync("/api/account/initial-credentials", change, Token);
+            using var response = await browser.PutAsJsonAsync("/api/credentials/initial", change, Token);
             Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
 
             await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);

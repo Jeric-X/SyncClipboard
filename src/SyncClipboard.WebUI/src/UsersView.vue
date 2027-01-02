@@ -26,13 +26,9 @@ const result = ref<Message>()
 let listStale = false
 let poll: ReturnType<typeof setTimeout> | undefined
 
-const actions = {
-  resetUser: 'reset-password',
-  disableUser: 'disable',
-  enableUser: 'enable',
-  deleteUser: '',
-}
-type Operation = { kind: 'createUser' } | { kind: keyof typeof actions; target: AdminUser }
+type Operation =
+  | { kind: 'createUser' }
+  | { kind: 'resetUser' | 'disableUser' | 'enableUser' | 'deleteUser'; target: AdminUser }
 const dialog = ref<HTMLDialogElement>()
 const operation = shallowRef<Operation>()
 const draft = ref('')
@@ -117,17 +113,14 @@ function cancel() {
 }
 
 function write(action: Operation) {
-  const path = 'admin/users'
-  if (action.kind === 'createUser') return request(signal, path, 'POST', { userName: draft.value })
-  const target = path + '/' + encodeURIComponent(action.target.userId)
-  const suffix = actions[action.kind]
-  return request(
-    signal,
-    suffix ? target + '/' + suffix : target,
-    suffix ? 'POST' : 'DELETE',
-    undefined,
-    action.target.revision,
-  )
+  if (action.kind === 'createUser') return request(signal, 'users', 'POST', { userName: draft.value })
+  const { userId, revision } = action.target
+  const path = 'users/' + encodeURIComponent(userId)
+  if (action.kind === 'resetUser')
+    return request(signal, path + '/reset-password', 'POST', undefined, revision)
+  if (action.kind === 'deleteUser') return request(signal, path, 'DELETE', undefined, revision)
+  const state = action.kind === 'disableUser' ? 'disabled' : 'enabled'
+  return request(signal, path, 'PATCH', { state }, revision)
 }
 
 function confirm(action: Operation) {

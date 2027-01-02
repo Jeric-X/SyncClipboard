@@ -33,7 +33,7 @@ function isHistorySettings(value: unknown): value is HistorySettings {
 const { t } = useI18n()
 const { busy, savingHistory, historyDirty, saveUnconfirmed, submit, activeAction, pageSignal, endSession } =
   useSession()
-const historyPath = 'account/history-settings'
+const historyPath = 'history/settings'
 const historySettings = shallowRef<HistorySettings>()
 const historyError = ref<Message>()
 const day = 1440

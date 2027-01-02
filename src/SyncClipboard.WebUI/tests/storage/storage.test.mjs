@@ -10,9 +10,11 @@ const owner = {
   revision: 'a'.repeat(32),
 }
 const member = { ...owner, userName: 'other', isOwner: false, userId: 'stable-id' }
-const admin = '/api/admin/storage'
-const target = admin + '/users/stable-id'
-const account = '/api/account/storage'
+const admin = '/api/server/storage'
+const target = '/api/users/stable-id/storage'
+const targetLimits = target + '/limits'
+const ownerStorage = '/api/users/default_user/storage'
+const account = '/api/storage'
 const usage = { usedBytes: 1024, activeHistoryCount: 5, state: 'ready', measuredAt: '2026-01-01T00:00:00Z' }
 const effectiveLimits = { storageBytes: 2048, historyCount: 10 }
 const inherited = {
@@ -36,7 +38,7 @@ test('Members can repair unavailable usage, without requesting any admin data', 
   let measured = false
   const page = await openPage(t, (method, path, body) => {
     paths.push(path)
-    if (path === '/api/account') return { json: member }
+    if (method === 'GET' && path === '/api/session') return { json: member }
     if (path === account + '/recalculate' && method === 'POST') {
       assert.deepEqual(body, {})
       measured = true
@@ -53,7 +55,7 @@ test('Members can repair unavailable usage, without requesting any admin data', 
   await page.getByText('1 KiB / 2 KiB').waitFor()
   assert.equal(await page.getByText('Edit account limits').count(), 0)
   assert.equal(await page.getByText('Server management').count(), 0)
-  assert(!paths.some(path => path.startsWith('/api/admin')))
+  assert(!paths.some(path => path.startsWith('/api/server/') || path.startsWith('/api/users')))
 })
 
 test('Selected account, independent overrides, lower defaults and server totals are read back after writes', async t => {
@@ -61,18 +63,18 @@ test('Selected account, independent overrides, lower defaults and server totals 
   let overrides = { storageBytes: null, historyCount: 0 }
   let usedBytes = 1024
   const page = await openPage(t, (method, path, body) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: [member, owner] }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: [member, owner] }
     if (path === admin) return { json: { ...limits, usage: { ...usage, usedBytes: usedBytes + 1024 } } }
     if (path === admin + '/limits' && method === 'PUT') return { json: (limits = body) }
-    if (path === admin + '/users/default_user') return { json: inherited }
+    if (path === ownerStorage) return { json: inherited }
     if (path === target + '/recalculate' && method === 'POST') {
       assert.deepEqual(body, {})
       usedBytes = 3072
       return { json: { usage: { ...usage, usedBytes } } }
     }
-    if (path !== target) return { status: 404 }
-    if (method === 'PUT') return { json: (overrides = body) }
+    if (method === 'PUT' && path === targetLimits) return { json: (overrides = body) }
+    if (method !== 'GET' || path !== target) return { status: 404 }
     return {
       json: {
         usage: { ...usage, usedBytes },
@@ -138,17 +140,16 @@ test('Editing a healthy account refreshes only its quota when another measuremen
   const requests = []
   let quota = inherited
   const page = await openPage(t, (method, path, body) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: [owner, member] }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: [owner, member] }
     requests.push([method, path])
-    if (path === admin || path === admin + '/users/default_user') return { status: 503 }
-    if (path !== target) return { status: 404 }
-    if (method === 'PUT') {
+    if (path === admin || path === ownerStorage) return { status: 503 }
+    if (method === 'PUT' && path === targetLimits) {
       assert.deepEqual(body, { storageBytes: null, historyCount: 0 })
       quota = { ...quota, overrides: body, effectiveLimits: { storageBytes: 4096, historyCount: 0 } }
       return { json: body }
     }
-    return { json: quota }
+    return method === 'GET' && path === target ? { json: quota } : { status: 404 }
   })
   await page.goto(origin + 'admin/users')
   await row(page, owner.userId).getByText('Usage unavailable').waitFor()
@@ -172,16 +173,16 @@ test('Editing a healthy account refreshes only its quota when another measuremen
   await row(page).getByText('5 / Unlimited').waitFor()
   assert.deepEqual(requests, [
     ['GET', target],
-    ['PUT', target],
+    ['PUT', targetLimits],
     ['GET', target],
   ])
 })
 
 test('A cached page rechecks permissions and an expired recalculation cannot redirect a later page', async t => {
   let user = owner
-  const page = await openPage(t, (_, path) => {
-    if (path === '/api/account') return { json: user }
-    if (path === '/api/admin/users') return { json: [owner] }
+  const page = await openPage(t, (method, path) => {
+    if (method === 'GET' && path === '/api/session') return { json: user }
+    if (path === '/api/users') return { json: [owner] }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
     if (path === account) return { json: { usage, effectiveLimits } }
     return { status: 503 }
@@ -193,7 +194,7 @@ test('A cached page rechecks permissions and an expired recalculation cannot red
   await page.waitForURL(origin + 'settings/history')
   await page.getByRole('link', { name: 'My storage' }).click()
   const pending = Promise.withResolvers()
-  await page.route('**/api/account/storage/recalculate', route => pending.resolve(route))
+  await page.route('**/api/storage/recalculate', route => pending.resolve(route))
   await page.getByRole('button', { name: 'Recalculate usage' }).click()
   const route = await pending.promise
   const cancelled = page.waitForEvent('requestfailed', request => request === route.request())
@@ -206,7 +207,7 @@ test('A cached page rechecks permissions and an expired recalculation cannot red
 
 test('A failed sign-out does not hide subsequent limit warnings', async t => {
   const page = await openPage(t, (method, path) => {
-    if (path === '/api/account') return { json: owner }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
     if (method === 'DELETE' && path === '/api/session') return { status: 500 }
     return { status: 404 }
@@ -227,7 +228,7 @@ test('A failed sign-out does not hide subsequent limit warnings', async t => {
 
 test('Editing a failed save shows the warning for the new limit before retrying', async t => {
   const page = await openPage(t, (method, path) => {
-    if (path === '/api/account') return { json: owner }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
     if (method === 'PUT' && path === admin + '/limits') return { status: 500 }
     return { status: 404 }
@@ -243,8 +244,8 @@ test('Editing a failed save shows the warning for the new limit before retrying'
 
 test('Loss of access during a save removes the previous admin data and controls', async t => {
   const page = await openPage(t, (method, path) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: [owner, member] }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: [owner, member] }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
     if (method === 'PUT') return { status: 403 }
     return { json: inherited }
@@ -270,8 +271,8 @@ test('Loss of access during a save removes the previous admin data and controls'
 async function delayEditor(t) {
   let signedIn = true
   const page = await openPage(t, (method, path) => {
-    if (path === '/api/account') return signedIn ? { json: owner } : unauthorized
-    if (path === '/api/admin/users') return { json: [member] }
+    if (method === 'GET' && path === '/api/session') return signedIn ? { json: owner } : unauthorized
+    if (path === '/api/users') return { json: [member] }
     if (path === target) return { json: inherited }
     if (method === 'DELETE' && path === '/api/session') {
       signedIn = false
@@ -312,15 +313,15 @@ test('A capacity edit preserves the history limit changed before opening the dia
   let historyCount = 100
   let storageBytes = null
   const page = await openPage(t, (method, path, body) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: [member] }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: [member] }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
-    if (path !== target) return { status: 404 }
-    if (method === 'PUT') {
+    if (method === 'PUT' && path === targetLimits) {
       historyCount = body.historyCount
       storageBytes = body.storageBytes
       return { json: body }
     }
+    if (method !== 'GET' || path !== target) return { status: 404 }
     return {
       json: {
         usage,
@@ -358,10 +359,10 @@ test('A stale account limit edit is rejected and only a new edit uses the replac
   let revision = 'b'.repeat(32)
   let count = null
   const page = await openPage(t, (method, path, body) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: [owner, { ...member, revision }] }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: [owner, { ...member, revision }] }
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
-    if (method === 'PUT' && path === target) {
+    if (method === 'PUT' && path === targetLimits) {
       if (body.historyCount === 12) return { status: 412, json: { code: 'stale_revision' } }
       count = body.historyCount
       return { json: body }
@@ -378,7 +379,9 @@ test('A stale account limit edit is rejected and only a new edit uses the replac
   await page.goto(origin + 'admin/users')
   const save = async value => {
     await page.getByRole('textbox', { name: 'Record limit' }).fill(value)
-    const sent = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith(target))
+    const sent = page.waitForRequest(
+      request => request.method() === 'PUT' && request.url().endsWith(targetLimits),
+    )
     await page.getByRole('button', { name: 'Save limits' }).click()
     return (await sent).headers()['if-match']
   }
@@ -397,7 +400,7 @@ test('Recalculation keeps the last measurement visible until the updated account
   const read = Promise.withResolvers()
   let scanning = false
   const page = await openPage(t, (method, path) => {
-    if (path === '/api/account') return { json: member }
+    if (method === 'GET' && path === '/api/session') return { json: member }
     if (method === 'POST' && path === account + '/recalculate') {
       scanning = true
       return { json: {} }
@@ -408,7 +411,7 @@ test('Recalculation keeps the last measurement visible until the updated account
   await page.goto(origin + 'settings/storage')
   await page.getByText('1 KiB / 2 KiB').waitFor()
   const recalculate = page.getByRole('button', { name: 'Recalculate usage' })
-  const refresh = page.waitForRequest('**/api/account/storage')
+  const refresh = page.waitForRequest('**/api/storage')
   await recalculate.click()
   await refresh
   assert(await recalculate.isDisabled())
@@ -423,7 +426,7 @@ test('A delayed server save keeps the same fields visible and prevents duplicate
   let limits = { instanceBytes: 4096, defaults: effectiveLimits }
   const saved = Promise.withResolvers()
   const page = await openPage(t, (method, path, body) => {
-    if (path === '/api/account') return { json: owner }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
     if (path === admin) return { json: { usage, ...limits } }
     if (method === 'PUT' && path === admin + '/limits') {
       limits = body
@@ -435,7 +438,7 @@ test('A delayed server save keeps the same fields visible and prevents duplicate
   const capacity = page.getByRole('textbox', { name: 'Server capacity' })
   await capacity.fill('8')
   const save = page.getByRole('button', { name: 'Save limits' })
-  const sent = page.waitForRequest('**/api/admin/storage/limits')
+  const sent = page.waitForRequest('**/api/server/storage/limits')
   await save.click()
   await sent
   const cursor = () => save.evaluate(button => getComputedStyle(button).cursor)
@@ -458,10 +461,10 @@ test('A delayed server save keeps the same fields visible and prevents duplicate
 test('A slow quota read does not hide other rows and is cancelled when the account disappears', async t => {
   const deleting = { ...member, userId: 'removed', state: 'deleting' }
   let users = [owner, member, deleting]
-  const page = await openPage(t, (_, path) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: users }
-    if (path === admin + '/users/default_user') return { json: inherited }
+  const page = await openPage(t, (method, path) => {
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: users }
+    if (path === ownerStorage) return { json: inherited }
     return { status: 404 }
   })
   await page.addInitScript(() => {
@@ -485,8 +488,8 @@ test('Recalculating unavailable usage shows progress on the affected account', a
   const scan = Promise.withResolvers()
   let ready = false
   const page = await openPage(t, (method, path) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return { json: [member] }
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return { json: [member] }
     if (path === target + '/recalculate' && method === 'POST') {
       ready = true
       return scan.promise
@@ -516,9 +519,9 @@ test('Recalculating unavailable usage shows progress on the affected account', a
 test('A temporary user list failure preserves a quota draft until deletion tracking recovers', async t => {
   const deleting = { ...member, userId: 'removing', userName: 'removed', state: 'deleting' }
   let list = { json: [member, deleting] }
-  const page = await openPage(t, (_, path) => {
-    if (path === '/api/account') return { json: owner }
-    if (path === '/api/admin/users') return list
+  const page = await openPage(t, (method, path) => {
+    if (method === 'GET' && path === '/api/session') return { json: owner }
+    if (path === '/api/users') return list
     if (path === admin) return { json: { usage, instanceBytes: 4096, defaults: effectiveLimits } }
     if (path === target) return { json: inherited }
     return { status: 404 }

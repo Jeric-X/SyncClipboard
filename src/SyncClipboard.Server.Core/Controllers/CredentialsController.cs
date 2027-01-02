@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SyncClipboard.Server.Core.CredentialChecker;
 using SyncClipboard.Server.Core.Log;
+using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Server.Core.Utilities;
 using System.Data.Common;
 using System.Security.Claims;
@@ -11,6 +12,8 @@ using System.Text.Json.Serialization;
 namespace SyncClipboard.Server.Core.Controllers;
 
 [ApiController]
+[Tags(ApiTags.Credentials)]
+[Route("api/credentials")]
 [Consumes("application/json")]
 [RequestSizeLimit(256 * 1024)]
 public class CredentialsController(DatabaseCredentialChecker credentials, ServerDbContext db,
@@ -33,7 +36,7 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
 
     [Authorize(Policy = WebAuthentication.Cookie)]
     [ChangesCredentials]
-    [HttpPut("api/account/username")]
+    [HttpPut("username")]
     public Task<IActionResult> ChangeUserName(UserNameChangeRequest request, CancellationToken token) =>
         SaveChange((version, session) =>
             (credentials.ChangeUserName(db, User.GetUserId(), version, session, request.UserName, token), TimeSpan.Zero));
@@ -49,14 +52,14 @@ public class CredentialsController(DatabaseCredentialChecker credentials, Server
 
     [Authorize(Policy = WebAuthentication.Session)]
     [ChangesCredentials]
-    [HttpPut("api/account/initial-credentials")]
+    [HttpPut("initial")]
     public Task<IActionResult> SetInitialCredentials(InitialCredentialsRequest request, CancellationToken token) =>
         SaveChange((version, session) => credentials.SetInitialCredentials(db, User.GetUserId(), version, session,
             AuthenticationSource.GetIpAddress(HttpContext), request.UserName, request.NewPassword, token));
 
     [Authorize(Policy = WebAuthentication.Cookie)]
     [ChangesCredentials]
-    [HttpPut("api/account/password")]
+    [HttpPut("password")]
     public Task<IActionResult> ChangePassword(PasswordChangeRequest request, CancellationToken token) =>
         SaveChange((version, session) => credentials.ChangePassword(db, User.GetUserId(), version, session,
             AuthenticationSource.GetIpAddress(HttpContext), request.CurrentPassword, request.NewPassword, token));

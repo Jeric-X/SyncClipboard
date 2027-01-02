@@ -9,6 +9,7 @@ using SyncClipboard.Server.Core.Exceptions;
 using SyncClipboard.Server.Core.Log;
 using SyncClipboard.Server.Core.Models;
 using SyncClipboard.Server.Core.Services.History;
+using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Shared.Utilities;
 
 namespace SyncClipboard.Server.Core.Controllers;
@@ -16,7 +17,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 [ApiController]
 [Route("api/history")]
 [Authorize]
-[Tags("SyncClipboard")]
+[Tags(ApiTags.History)]
 public class HistoryController(HistoryService historyService) : ControllerBase
 {
     private readonly HistoryService _historyService = historyService;

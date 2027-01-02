@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.AspNetCore.Authorization;
 using SyncClipboard.Server.Core.Services.History;
 using SyncClipboard.Server.Core.Services;
+using SyncClipboard.Server.Core.Swagger;
 using SyncClipboard.Shared.Utilities;
 
 namespace SyncClipboard.Server.Core.Controllers;
@@ -15,7 +16,7 @@ namespace SyncClipboard.Server.Core.Controllers;
 [ApiController]
 [Authorize]
 [AllowLegacySyncBeforePasswordChange]
-[Tags("SyncClipboard")]
+[Tags(ApiTags.Clipboard)]
 public class SyncClipboardController(
     IHubContext<SyncClipboardHub, ISyncClipboardClient> _hubContext,
     CurrentClipboardStore _clipboard,
@@ -29,18 +30,21 @@ public class SyncClipboardController(
     }
 
     [SkipRequestLogging]
+    [Tags(ApiTags.Server)]
     [HttpGet("api/time")]
     public DateTimeOffset GetServerTime()
     {
         return DateTimeOffset.Now;
     }
 
+    [Tags(ApiTags.Server)]
     [HttpGet("api/version")]
     public IActionResult GetVersion()
     {
         return Ok(SyncClipboardProperty.AppVersion);
     }
 
+    [Tags(ApiTags.Server)]
     [HttpGet("api/capabilities")]
     public ActionResult<ServerCapabilitiesDto> GetCapabilities()
     {
