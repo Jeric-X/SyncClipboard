@@ -399,6 +399,7 @@ namespace SyncClipboard.Core
             services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV0ToV1>();
             services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV1ToV2>();
             services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV2ToV3>();
+            services.AddSingleton<ISyncClipboardConfigMigration, SyncClipboardConfigMigrationV3ToV4>();
             services.AddSingleton<SyncClipboardConfigUpgrader>();
             services.AddSingleton<ConfigRecoveryService>();
             services.AddSingleton<AccountManager>();
