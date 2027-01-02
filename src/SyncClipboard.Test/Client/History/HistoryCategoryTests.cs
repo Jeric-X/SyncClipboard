@@ -27,7 +27,7 @@ public class HistoryCategoryTests
     [DataRow("A1️⃣", "A")]
     public void SidebarInitialsUseTwoAsciiLettersOrDigitsOrOneWholeCharacter(string name, string expected)
     {
-        var option = new HistoryCategoryOption(HistoryFilterType.Custom, name, "");
+        var option = new HistoryCategoryOption(HistoryFilterType.Custom, name);
         Assert.AreEqual(expected, option.Initials);
     }
 

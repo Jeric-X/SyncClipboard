@@ -10,20 +10,12 @@ using System.Globalization;
 
 namespace SyncClipboard.Core.ViewModels;
 
-public sealed record HistoryCategoryOption(HistoryFilterType Kind, string Name, string Glyph,
+public sealed record HistoryCategoryOption(HistoryFilterType Kind, string Name, string? IconPath = null,
     ProfileTypeFilter Types = ProfileTypeFilter.All, HistoryCategory? Custom = null)
 {
     internal string OrderKey => Custom?.Id.ToString() ?? Kind.ToString();
     public bool IncludeLinks => Kind == HistoryFilterType.Link || Custom?.IncludeLinks == true;
     public bool IsCustom => Custom is not null;
-    public string? IconPath => Kind switch
-    {
-        HistoryFilterType.Text => HugeiconsEmbeddedIconProvider.GetPathData(EmbeddedIconCategory.Text),
-        HistoryFilterType.Image => HugeiconsEmbeddedIconProvider.GetPathData(EmbeddedIconCategory.Image),
-        HistoryFilterType.Transferring => "M7,21 V3 M2,8 L7,3 L12,8 M17,3 V21 M12,16 L17,21 L22,16",
-        _ => null
-    };
-    public bool HasGlyph => Glyph.Length > 0;
     public string Initials
     {
         get
@@ -43,12 +35,12 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     private readonly Action changed;
     private readonly List<HistoryCategoryOption> builtIns =
     [
-        new(HistoryFilterType.All, Strings.HistoryFilterAll, "\uE8FD"),
-        new(HistoryFilterType.Text, Strings.HistoryFilterText, "", ProfileTypeFilter.Text),
-        new(HistoryFilterType.Link, Strings.HistoryFilterLink, "\uE71B", ProfileTypeFilter.None),
-        new(HistoryFilterType.Image, Strings.HistoryFilterImage, "", ProfileTypeFilter.Image),
-        new(HistoryFilterType.File, Strings.HistoryFilterFile, "\uE8B7", ProfileTypeFilter.FileAndGroup),
-        new(HistoryFilterType.Starred, Strings.HistoryFilterStarred, "\uE734")
+        new(HistoryFilterType.All, Strings.HistoryFilterAll, HistorySidebarIcons.All),
+        new(HistoryFilterType.Text, Strings.HistoryFilterText, HistorySidebarIcons.Text, ProfileTypeFilter.Text),
+        new(HistoryFilterType.Link, Strings.HistoryFilterLink, HistorySidebarIcons.Link, ProfileTypeFilter.None),
+        new(HistoryFilterType.Image, Strings.HistoryFilterImage, HistorySidebarIcons.Image, ProfileTypeFilter.Image),
+        new(HistoryFilterType.File, Strings.HistoryFilterFile, HistorySidebarIcons.File, ProfileTypeFilter.FileAndGroup),
+        new(HistoryFilterType.Starred, Strings.HistoryFilterStarred, HistorySidebarIcons.Starred)
     ];
 
     public HistoryCategoriesViewModel(ConfigBase config, Action changed)
@@ -60,7 +52,9 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     }
 
     public ObservableCollection<HistoryCategoryOption> Options { get; private set; }
-    public HistoryCategoryOption Transfers { get; } = new(HistoryFilterType.Transferring, Strings.HistoryFilterTransferring, "");
+    public HistoryCategoryOption Transfers { get; } =
+        new(HistoryFilterType.Transferring, Strings.HistoryFilterTransferring, HistorySidebarIcons.Transfers);
+    public string SettingsIconPath { get; } = HistorySidebarIcons.Settings;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsImageOnly))]
@@ -116,7 +110,7 @@ public sealed partial class HistoryCategoriesViewModel : ObservableObject
     {
         var options = new List<HistoryCategoryOption>(builtIns);
         foreach (var rule in settings.Categories)
-            options.Add(new(HistoryFilterType.Custom, rule.Name, "", rule.Types, rule));
+            options.Add(new(HistoryFilterType.Custom, rule.Name, Types: rule.Types, Custom: rule));
         var positions = new Dictionary<string, int>();
         foreach (var key in settings.CategoryOrder)
             positions.TryAdd(key, positions.Count);
