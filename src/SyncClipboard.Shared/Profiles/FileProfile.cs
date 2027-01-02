@@ -1,6 +1,8 @@
 using SyncClipboard.Shared.Models;
 using SyncClipboard.Shared.Profiles.Models;
 using SyncClipboard.Shared.Utilities;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace SyncClipboard.Shared.Profiles;
 
@@ -93,11 +95,10 @@ public class FileProfile : Profile
         };
     }
 
-    protected async static Task<string> CombineHash(string fileName, string contentHash, CancellationToken token)
+    public static string CombineHash(string fileName, string contentHash)
     {
         var combinedString = $"{fileName}|{contentHash.ToUpperInvariant()}";
-        var hash = await Utility.CalculateSHA256(combinedString, token);
-        return hash;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(combinedString)));
     }
 
     private protected async static Task<(string ProfileHash, string TransferDataHash)> GetHashesFromFile(
@@ -105,7 +106,8 @@ public class FileProfile : Profile
     {
         var contentSha256Hex = await Utility.CalculateFileSHA256(filePath, token);
         var fileName = Path.GetFileName(filePath);
-        var hash = await CombineHash(fileName, contentSha256Hex, token);
+        token.ThrowIfCancellationRequested();
+        var hash = CombineHash(fileName, contentSha256Hex);
         return (hash, contentSha256Hex);
     }
 
@@ -170,7 +172,8 @@ public class FileProfile : Profile
         var fileName = Path.GetFileName(path);
         if (transferDataHash is not null)
         {
-            var profileHash = await CombineHash(fileName, transferDataHash, token);
+            token.ThrowIfCancellationRequested();
+            var profileHash = CombineHash(fileName, transferDataHash);
             if (verify && Hash is not null && !Utility.SHA256Same(profileHash, Hash))
             {
                 throw new InvalidDataException("Hash mismatch for the provided file.");
@@ -250,11 +253,7 @@ public class FileProfile : Profile
         return valid;
     }
 
-    public override string GetTransferDataSavePath(string persistentDir)
-    {
-        var workingDir = QueryGetWorkingDir(persistentDir, Type, Hash ?? string.Empty);
-        return Path.Combine(workingDir, FileName);
-    }
+    public override string GetTransferDataSavePath(string persistentDir) => GetTransferPath(persistentDir, FileName);
 
     public override async Task<ProfilePersistentInfo> Persist(string persistentDir, CancellationToken token)
     {
